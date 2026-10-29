@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export DEVBOX="$ROOT/devbox"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-REAL_HOME="$HOME"; export HOME="$T/home"; mkdir -p "$HOME"
+export REAL_HOME="$HOME"; export HOME="$T/home"; mkdir -p "$HOME"
 FAILS=0
 
 ok()   { echo "  ok   $*"; }
