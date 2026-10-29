@@ -665,6 +665,8 @@ job_info() {
   case "$J_STATE" in
     running) end="$(date +%s)" ;;
     exited)  end="$(date -d "$end" +%s)"; J_STATE="exit $code"
+             # The exit code of a stopped job is the command's (143, 1, …); `job stop` leaves a mark.
+             [ -f "$PROJECT/.devbox/logs/$1.stopped" ] && code=143
              case "$code" in
                143) J_STATE+=" (stopped)" ;;
                137) if [ "$oom" = true ]; then J_STATE+=" (out of memory)"; else J_STATE+=" (killed)"; fi ;;
@@ -707,6 +709,7 @@ job_stop() {
   if [ "$(docker inspect -f '{{.State.Running}}' "$j" 2>/dev/null)" != true ]; then
     job_info "$j"; echo "devbox: $j is not running ($J_STATE)"; return 0
   fi
+  touch "$PROJECT/.devbox/logs/$j.stopped"
   docker stop -t 30 "$j" >/dev/null
   job_info "$j"; echo "devbox: stopped $j ($J_STATE after $J_RAN)"
 }

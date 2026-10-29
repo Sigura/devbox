@@ -29,7 +29,7 @@ case "$1" in
   wait) [ -f "$f" ] || exit 1   # a job started here: until the test ends it, at most 3 s
         for _ in $(seq 30); do [ -f "$f.new" ] && [ "$(cut -d' ' -f1 "$f")" = running ] || break; sleep 0.1; done
         cut -d' ' -f2 "$f" ;;
-  stop) sed -i 's/^running 0/exited 143/' "$f" ;;
+  stop) sed -i "s/^running 0/exited ${STUB_STOP_CODE:-1}/" "$f" ;;   # what a command exits with varies
   logs) echo "from docker logs" ;;
 esac
 exit 0
@@ -100,7 +100,8 @@ has "logs -f on a finished job" "$("$DEVBOX" job logs -f 100000)" "line 30 of pr
 # job stop: running ones only.
 : > "$STUB_LOG"; out="$("$DEVBOX" job stop 110000)"
 has "stop: docker stop with grace" "$(cat "$STUB_LOG")" "docker stop -t 30 proj-job-20261029-110000"
-has "stop: reports" "$out" "stopped proj-job-20261029-110000 (exit 143 (stopped)"
+has "stop: reports, whatever the exit code" "$out" "stopped proj-job-20261029-110000 (exit 1 (stopped)"
+has "jobs: stopped stays stopped" "$("$DEVBOX" jobs | grep 110000)" "exit 1 (stopped)"
 has "stop: finished job left alone" "$("$DEVBOX" job stop 100000)" "is not running (exit 3)"
 has "stop needs an ID" "$("$DEVBOX" job stop 2>&1 || true)" "job stop ID"
 

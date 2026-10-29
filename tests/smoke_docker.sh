@@ -121,5 +121,6 @@ has "jobs: exit code" "$("$DEVBOX" jobs)" "exit 3"
 has "job logs: newest" "$("$DEVBOX" job logs)" "$(id -un)"
 "$DEVBOX" job --gpus none -- sleep 300 >/dev/null
 jid="$("$DEVBOX" jobs | awk '/running/ {print $1}' | head -1)"
-has "job stop" "$("$DEVBOX" job stop "${jid##*-job-}")" "stopped $jid (exit 143 (stopped)"
+has "job stop" "$("$DEVBOX" job stop "${jid##*-job-}")" "stopped $jid (exit"
+has "jobs: marked stopped" "$("$DEVBOX" jobs | grep "$jid")" "(stopped)"
 done_
