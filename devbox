@@ -1,0 +1,329 @@
+#!/usr/bin/env bash
+# devbox: run Claude Code (+ Telegram channel) for the current project inside a Docker container.
+# One image for everything; one container per project, named after the project folder (+ -session).
+# Paths inside == paths on the host, so conda envs, symlinks and Claude's per-project history (~/.claude/projects/<path>) work unchanged.
+#
+#   devbox [-s NAME] up [--continue|--resume ID] [SAMPLE OPTS]
+#                                                   create/start the container, claude runs in tmux
+#   devbox samples DIR[:N] [SAMPLE OPTS]            only (re)fill the samples, no container
+#     SAMPLE OPTS: --samples DIR[:N] (repeatable)   N random entries of DIR -> inputs/samples/<DIR name>
+#                  --samples-n N  --samples-glob '*.txp'  --samples-seed S  --samples-copy  --samples-refresh
+#   devbox [-s NAME] attach                         attach to tmux (detach: C-b d)
+#   devbox [-s NAME] sh                             login shell with conda env
+#   devbox [-s NAME] code                           open VS Code attached to the container (Dev Containers)
+#   devbox [-s NAME] run -- CMD...                  long job in a new tmux window, log in .devbox/logs
+#   devbox [-s NAME] restart                        recreate (picks up config/mount changes) + --continue
+#   devbox [-s NAME] mount SRC [rw]                 live-mount SRC at /mnt/devbox/<name> (needs sudo)
+#   devbox [-s NAME] umount NAME
+#   devbox [-s NAME] stop                           stop, keep the container (`up` starts it again)
+#   devbox [-s NAME] down                           stop and remove (history stays in ~/.claude)
+#   devbox logs | config
+#
+# Any container from anywhere: devbox -n CONTAINER <cmd>   (e.g. devbox -n ml2modules attach)
+# Fleet:  devbox ls                    all devbox containers, state, image current/outdated
+#         devbox stats                 CPU / memory / GPU per container
+#         devbox stop|down|restart --all   (restart: running ones)
+#         devbox build [--no-cache]    new image, tagged :latest and :<date>
+#         devbox upgrade               build, then restart running containers on it (--continue)
+#         devbox images                image tags, size, used by
+#         devbox prune [--cache]       remove stopped containers, unused old tags, stale mount dirs
+set -euo pipefail
+shopt -s extglob
+
+DEVBOX_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+SELF="$(readlink -f "$0")"
+IMAGE_REPO=devbox-claude
+KEEP_IMAGES=2            # prune keeps this many newest dated tags (plus any in use)
+die() { echo "devbox: $*" >&2; exit 1; }
+label() { docker inspect -f "{{index .Config.Labels \"$2\"}}" "$1"; }
+all_boxes() { docker ps -a --filter label=devbox=1 --format '{{.Names}}' | sort; }
+
+SESSION=""
+case "${1:-}" in
+  -s) [ -n "${2:-}" ] || die "-s needs a name"; SESSION="$2"; shift 2 ;;
+  -n) # target a container by name: run in its project dir with its session
+      [ -n "${2:-}" ] || die "-n needs a container name"
+      [ "$(label "$2" devbox 2>/dev/null)" = 1 ] || die "$2 is not a devbox container (devbox ls)"
+      cd "$(label "$2" devbox.project)" || die "project dir of $2 is gone"
+      SESSION="$(label "$2" devbox.session)"; shift 2 ;;
+esac
+cmd="${1:-up}"; shift || true
+
+# Fleet commands: --all runs the command for every devbox container in its own project.
+if [ "${1:-}" = --all ]; then
+  case "$cmd" in
+    stop|down|restart)   # restart --all: only the running ones
+      shift; rc=0
+      for c in $(if [ "$cmd" = restart ]; then docker ps --filter label=devbox=1 --format '{{.Names}}'; else all_boxes; fi); do
+        "$SELF" -n "$c" "$cmd" "$@" || rc=1
+      done; exit $rc ;;
+    *) die "--all works with stop, down, restart" ;;
+  esac
+fi
+
+PROJECT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+
+# --- config: defaults < ~/.config/devbox/default.conf < <project>/.devbox.conf ----------------
+CONDA_ROOT="${CONDA_ROOT:-$(conda info --base 2>/dev/null || echo "$HOME/miniconda3")}"
+CONDA_ENV="${CONDA_DEFAULT_ENV:-base}"
+CONDA_MODE=ro            # ro: Claude can't break the env; rw: env dir writable (pip install)
+GPUS=all                 # all | '"device=0,1"' | none
+NVIDIA_CAPS=all          # compute,utility,graphics(EGL rendering),video(nvenc)
+SHM_SIZE=16g MEMORY="" CPUS=""
+RO_MOUNTS=() RW_MOUNTS=() PORTS=()
+ENV_FILE=""              # secrets: GEMINI_API_KEY=..., never in the image or CLI args
+FIREWALL=1
+ALLOW_DOMAINS=""
+CONTAINER_NAME=""        # default: project folder name
+TG_BOT=""                # tg-claude.sh -s <bot>; give every concurrent container its own bot/topic
+CLAUDE_ARGS="--permission-mode acceptEdits"
+PROTECT_HOST=1           # ro-overlay files that would run on the host later (hooks, settings)
+BASE=""
+SAMPLES=()               # "DIR[:N]" entries, e.g. "/mnt/ml2datasets/segm:100"
+SAMPLES_N=100            # default N
+SAMPLES_GLOB='*'         # what counts as one sample at the top of DIR: '*.txp', 'case_*', ...
+SAMPLES_DEST=inputs/samples   # relative to the project; kept out of git via .git/info/exclude
+SAMPLES_SEED=""          # empty: random; set it for a reproducible pick
+SAMPLES_COPY=0           # 0: symlink (DIR gets mounted ro); 1: copy (Claude may modify them)
+SAMPLES_REFRESH=0        # 0: keep an existing pick across up/restart; 1: pick again
+# shellcheck disable=SC1090
+for f in "$HOME/.config/devbox/default.conf" "$PROJECT/.devbox.conf"; do [ -f "$f" ] && . "$f"; done
+[ -n "$BASE" ] || BASE="$(. /etc/os-release; echo "${ID}:${VERSION_ID}")"
+IMAGE="${IMAGE:-$IMAGE_REPO:latest}"
+
+# Container name = project folder name (+ -session); CONTAINER_NAME in .devbox.conf overrides it.
+NAME="${CONTAINER_NAME:-$(basename "$PROJECT")}${SESSION:+-$SESSION}"
+NAME="$(printf '%s' "$NAME" | tr -c 'a-zA-Z0-9_.-' '-' | sed 's/^[^a-zA-Z0-9]*//')"
+case "$cmd" in build|upgrade|ls|stats|images|prune) ;;   # fleet commands work from any dir
+  *) [ -n "$NAME" ] || die "can't make a container name from $PROJECT; set CONTAINER_NAME" ;; esac
+LIVE_DIR="$HOME/.devbox/mounts/$NAME"
+
+exists()  { docker inspect "$NAME" >/dev/null 2>&1; }
+running() { [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = true ]; }
+need()    { running || die "$NAME is not running (devbox ${SESSION:+-s $SESSION }up)"; }
+# Without a prefix the name can clash (a "postgres" folder, two clones of ml2cv): never touch a
+# container that isn't this project's devbox.
+mine() {
+  exists || return 0
+  local owner; owner="$(docker inspect -f '{{index .Config.Labels "devbox.project"}}' "$NAME")"
+  [ "$owner" = "$PROJECT" ] || die "container '$NAME' belongs to ${owner:-something that is not a devbox}; set CONTAINER_NAME in $PROJECT/.devbox.conf or use -s NAME"
+}
+
+build() {
+  local tag; tag="$IMAGE_REPO:$(date +%Y%m%d-%H%M)"
+  docker build --build-arg BASE="$BASE" \
+    ${CLAUDE_VERSION:+--build-arg CLAUDE_VERSION="$CLAUDE_VERSION"} \
+    --label devbox.image=1 -t "$tag" -t "$IMAGE" "$@" "$DEVBOX_DIR"
+  echo "devbox: built $tag (= $IMAGE)"
+}
+
+ls_boxes() {
+  local cur c img state; cur="$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null || true)"
+  printf '%-28s %-9s %-9s %s\n' CONTAINER STATE IMAGE PROJECT
+  for c in $(all_boxes); do
+    img="$(docker inspect -f '{{.Image}}' "$c")"; state="$(docker inspect -f '{{.State.Status}}' "$c")"
+    printf '%-28s %-9s %-9s %s\n' "$c" "$state" "$([ "$img" = "$cur" ] && echo current || echo OUTDATED)" \
+      "$(label "$c" devbox.project)"
+  done
+}
+
+stats() {
+  local running; running="$(docker ps --filter label=devbox=1 --format '{{.Names}}')"
+  [ -n "$running" ] || { echo "devbox: nothing running"; return; }
+  # shellcheck disable=SC2086
+  docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.PIDs}}' $running
+  command -v nvidia-smi >/dev/null || return 0
+  echo; echo "GPU processes:"
+  local pid gpu mem c
+  nvidia-smi --query-compute-apps=pid,gpu_uuid,used_memory --format=csv,noheader 2>/dev/null \
+    | while IFS=', ' read -r pid gpu mem _; do
+        c="$(grep -ao 'docker[-/][0-9a-f]\{12\}' "/proc/$pid/cgroup" 2>/dev/null | head -1 | grep -o '[0-9a-f]\{12\}$' || true)"
+        c="${c:+$(docker inspect -f '{{.Name}}' "$c" 2>/dev/null | tr -d /)}"
+        printf '  %-28s pid %-8s %s MiB on %s\n' "${c:-host}" "$pid" "$mem" "${gpu:0:12}"
+      done
+}
+
+images() {
+  local id used
+  docker images "$IMAGE_REPO" --format '{{.Tag}} {{.ID}} {{.Size}} {{.CreatedSince}}' | sort -r \
+    | while read -r tag id size created; do
+        used="$(docker ps -a --filter label=devbox=1 --filter "ancestor=$id" --format '{{.Names}}' | paste -sd, -)"
+        printf '%-28s %s %8s  %-16s %s\n' "$IMAGE_REPO:$tag" "$id" "$size" "$created" "${used:+used by $used}"
+      done
+}
+
+prune() {
+  local c stopped
+  stopped="$(docker ps -a --filter label=devbox=1 --filter status=exited --filter status=created --format '{{.Names}}')"
+  for c in $stopped; do docker rm "$c" >/dev/null && echo "devbox: removed stopped $c"; done
+  # dated tags beyond the newest $KEEP_IMAGES; docker refuses to remove ones a container still uses
+  docker images "$IMAGE_REPO" --format '{{.Tag}}' | grep -E '^[0-9]{8}-[0-9]{4}$' | sort -r \
+    | tail -n +"$((KEEP_IMAGES + 1))" | while read -r t; do
+        docker rmi "$IMAGE_REPO:$t" >/dev/null 2>&1 && echo "devbox: removed image $IMAGE_REPO:$t"
+      done
+  docker image prune -f --filter label=devbox.image=1 >/dev/null
+  for d in "$HOME"/.devbox/mounts/*/; do
+    [ -d "$d" ] || continue; c="$(basename "$d")"
+    if ! docker inspect "$c" >/dev/null 2>&1 && rmdir "$d" 2>/dev/null; then echo "devbox: removed stale $d"; fi
+  done
+  if [ "${1:-}" = --cache ]; then
+    docker volume rm "devbox-cache-$(id -un)" "devbox-vscode-$(id -un)" >/dev/null && echo "devbox: removed cache volumes"
+  fi
+}
+
+# Fills $SAMPLES_DEST/<DIR name>/ with N random top-level entries of DIR and writes SAMPLES.txt
+# (source, seed, picked names) so the pick can be reproduced and the full run can find the dataset.
+# Deterministic byte stream for shuf, so a seed reproduces the same pick (mawk's srand ignores seeds).
+seeded() { openssl enc -aes-256-ctr -pass pass:"$1" -nosalt </dev/zero 2>/dev/null || yes "$1"; }
+
+sample() {
+  local spec="$1" src n="$SAMPLES_N" dest seed total p
+  if [[ $spec =~ ^(.+):([0-9]+)$ ]]; then src="${BASH_REMATCH[1]}" n="${BASH_REMATCH[2]}"; else src="$spec"; fi
+  src="$(readlink -f "$src")"; [ -d "$src" ] || die "samples: $src is not a directory"
+  dest="$PROJECT/$SAMPLES_DEST/$(basename "$src")"
+
+  if [ -f "$dest/SAMPLES.txt" ] && [ "$SAMPLES_REFRESH" != 1 ]; then
+    echo "devbox: samples: keeping $(grep -vc '^#' "$dest/SAMPLES.txt") in ${dest#"$PROJECT"/} (--samples-refresh to re-pick)"
+  else
+    [ -e "$dest" ] && [ ! -f "$dest/SAMPLES.txt" ] && [ -n "$(ls -A "$dest")" ] \
+      && die "samples: $dest exists and was not made by devbox; refusing to overwrite"
+    seed="${SAMPLES_SEED:-$((RANDOM * 32768 + RANDOM))}"
+    local all=(); mapfile -t all < <(find "$src" -mindepth 1 -maxdepth 1 -name "$SAMPLES_GLOB" ! -name '.*' -printf '%f\n' | LC_ALL=C sort)
+    total=${#all[@]}; [ "$total" -gt 0 ] || die "samples: nothing matches '$SAMPLES_GLOB' in $src"
+    local picks=(); mapfile -t picks < <(printf '%s\n' "${all[@]}" | shuf -n "$n" --random-source=<(seeded "$seed"))
+    rm -rf "$dest"; mkdir -p "$dest"
+    for p in "${picks[@]}"; do
+      if [ "$SAMPLES_COPY" = 1 ]; then cp -a --reflink=auto "$src/$p" "$dest/"; else ln -s "$src/$p" "$dest/$p"; fi
+    done
+    { echo "# source: $src"; echo "# picked: ${#picks[@]} of $total matching '$SAMPLES_GLOB'"
+      echo "# seed: $seed  mode: $([ "$SAMPLES_COPY" = 1 ] && echo copy || echo symlink)  date: $(date -Is)"
+      printf '%s\n' "${picks[@]}"; } > "$dest/SAMPLES.txt"
+    echo "devbox: samples: ${#picks[@]} of $total from $src -> ${dest#"$PROJECT"/} (seed $seed$([ "$SAMPLES_COPY" = 1 ] && echo ", $(du -sh "$dest" | cut -f1)"))"
+  fi
+
+  local excl="$PROJECT/.git/info/exclude"
+  if [ -d "$PROJECT/.git" ] && ! grep -qxF "/$SAMPLES_DEST/" "$excl" 2>/dev/null; then
+    mkdir -p "$(dirname "$excl")"; echo "/$SAMPLES_DEST/" >> "$excl"
+  fi
+  # Symlinks resolve inside only if the source is mounted at the same path.
+  src="$(sed -n 's/^# source: //p' "$dest/SAMPLES.txt")"
+  if ! grep -q '^# seed: .*mode: copy' "$dest/SAMPLES.txt"; then
+    for m in "${RO_MOUNTS[@]}" "${RW_MOUNTS[@]}"; do [[ $src/ == "$(readlink -f "$m")"/* ]] && return 0; done
+    RO_MOUNTS+=("$src")
+    running && echo "devbox: samples: $src is not mounted in the running container — devbox restart"
+  fi
+  return 0
+}
+
+# Parses up/restart/samples options into globals.
+RESUME="" REST=()
+parse_opts() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --continue)        RESUME=--continue ;;
+      --resume)          RESUME="--resume ${2:?--resume ID}"; shift ;;
+      --samples)         SAMPLES+=("${2:?--samples DIR[:N]}"); shift ;;
+      --samples-n)       SAMPLES_N="${2:?}"; shift ;;
+      --samples-glob)    SAMPLES_GLOB="${2:?}"; shift ;;
+      --samples-seed)    SAMPLES_SEED="${2:?}"; shift ;;
+      --samples-copy)    SAMPLES_COPY=1 ;;
+      --samples-refresh) SAMPLES_REFRESH=1 ;;
+      -*)                die "unknown option $1" ;;
+      *)                 REST+=("$1") ;;
+    esac
+    shift
+  done
+  [[ $SAMPLES_N == +([0-9]) ]] || die "--samples-n needs a number"
+}
+
+fill_samples() { local s; for s in "${SAMPLES[@]}"; do sample "$s"; done; }
+
+up() {
+  parse_opts "$@"; [ ${#REST[@]} -eq 0 ] || die "up: unexpected ${REST[*]}"
+  fill_samples
+  local resume="$RESUME"
+  if exists; then
+    running || docker start "$NAME" >/dev/null
+    echo "devbox: $NAME is up — devbox ${SESSION:+-s $SESSION }attach"; return
+  fi
+  docker image inspect "$IMAGE" >/dev/null 2>&1 || build
+  [ -d "$CONDA_ROOT/envs/$CONDA_ENV" ] || [ "$CONDA_ENV" = base ] || die "no conda env $CONDA_ROOT/envs/$CONDA_ENV"
+  mkdir -p "$LIVE_DIR" "$HOME/.claude"
+
+  local a=(run -d --init --name "$NAME" --hostname "$NAME"
+    --label devbox=1 --label devbox.project="$PROJECT" --label devbox.session="$SESSION"
+    --security-opt no-new-privileges --cap-drop ALL --pids-limit 8192 --shm-size "$SHM_SIZE"
+    -w "$PROJECT" -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)"
+    --cap-add SETUID --cap-add SETGID --cap-add CHOWN -e TERM=xterm-256color -e TZ="$(cat /etc/timezone 2>/dev/null || echo UTC)"
+    -e CLAUDE_CONFIG_DIR="$HOME/.claude" -e DEVBOX_PROJECT="$PROJECT"
+    -e DEVBOX_CONDA_ROOT="$CONDA_ROOT" -e DEVBOX_CONDA_ENV="$CONDA_ENV"
+    -e DEVBOX_TG_BOT="$TG_BOT" -e DEVBOX_CLAUDE_ARGS="$CLAUDE_ARGS" -e DEVBOX_RESUME="$resume"
+    -v "$PROJECT:$PROJECT"
+    -v "$HOME/.claude:$HOME/.claude"
+    -v "$CONDA_ROOT:$CONDA_ROOT:ro"
+    -v "devbox-cache-$(id -un):$HOME/.cache"
+    -v "devbox-vscode-$(id -un):$HOME/.vscode-server"
+    --label devcontainer.metadata="[{\"remoteUser\":\"$(id -un)\"}]"
+    --mount "type=bind,src=$LIVE_DIR,dst=/mnt/devbox,bind-propagation=rslave")
+
+  [ "$FIREWALL" = 1 ] && a+=(--cap-add NET_ADMIN --cap-add NET_RAW
+    -e DEVBOX_FIREWALL=1 -e DEVBOX_ALLOW_DOMAINS="$ALLOW_DOMAINS")
+  [ "$CONDA_MODE" = rw ] && [ "$CONDA_ENV" != base ] && a+=(-v "$CONDA_ROOT/envs/$CONDA_ENV:$CONDA_ROOT/envs/$CONDA_ENV")
+  [ "$GPUS" != none ] && a+=(--gpus "$GPUS" -e NVIDIA_DRIVER_CAPABILITIES="$NVIDIA_CAPS")
+  [ -n "$MEMORY" ] && a+=(--memory "$MEMORY")
+  [ -n "$CPUS" ] && a+=(--cpus "$CPUS")
+  [ -n "$ENV_FILE" ] && a+=(--env-file "$ENV_FILE")
+  [ -f "$HOME/.gitconfig" ] && a+=(-v "$HOME/.gitconfig:$HOME/.gitconfig:ro")
+  local m p
+  for m in "${RO_MOUNTS[@]}"; do [ -e "$m" ] || die "missing $m"; a+=(-v "$m:$m:ro"); done
+  for m in "${RW_MOUNTS[@]}"; do [ -e "$m" ] || die "missing $m"; a+=(-v "$m:$m"); done
+  for p in "${PORTS[@]}"; do a+=(-p "$p"); done
+  if [ "$PROTECT_HOST" = 1 ]; then
+    # Things the container could edit that later execute on the host outside the sandbox.
+    for m in "$HOME/.claude/settings.json" "$HOME/.claude/hooks" "$PROJECT/.git/hooks" "$PROJECT/.git/config"; do
+      [ -e "$m" ] && a+=(-v "$m:$m:ro")
+    done
+  fi
+
+  docker "${a[@]}" "$IMAGE" >/dev/null
+  echo "devbox: started $NAME — devbox ${SESSION:+-s $SESSION }attach"
+}
+
+case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples) ;; *) mine ;; esac
+case "$cmd" in
+  build)   build "$@" ;;
+  upgrade) build "$@"
+           for c in $(docker ps --filter label=devbox=1 --format '{{.Names}}'); do "$SELF" -n "$c" restart; done ;;
+  ls)      ls_boxes ;;
+  stats)   stats ;;
+  images)  images ;;
+  prune)   prune "$@" ;;
+  stop)    docker stop "$NAME" >/dev/null && echo "devbox: stopped $NAME (devbox up to start)" ;;
+  up)      up "$@" ;;
+  attach)  need; exec docker exec -it "$NAME" tmux attach -t claude ;;
+  sh)      need; exec docker exec -it -w "$PROJECT" "$NAME" bash -l "$@" ;;
+  code)    # attached-container URI: hex of {"containerName":"/<name>"} + folder (same path inside)
+    need; command -v code >/dev/null || die "no 'code' CLI here; in VS Code: Dev Containers: Attach to Running Container… → $NAME"
+    hex="$(printf '{"containerName":"/%s"}' "$NAME" | od -An -tx1 | tr -d ' \n')"
+    exec code --folder-uri "vscode-remote://attached-container+$hex$PROJECT" ;;
+  run)
+    need; [ "${1:-}" = -- ] && shift; [ $# -gt 0 ] || die "run -- CMD..."
+    ts="$(date +%Y%m%d-%H%M%S)"; log="$PROJECT/.devbox/logs/job-$ts.log"; mkdir -p "$(dirname "$log")"
+    docker exec "$NAME" tmux new-window -d -n "job-$ts" -c "$PROJECT" \
+      "bash -lc $(printf '%q' "$(printf '%q ' "$@") 2>&1 | tee $(printf '%q' "$log")"); exec bash -l"
+    echo "devbox: job-$ts started, log: $log" ;;
+  restart) docker rm -f "$NAME" >/dev/null 2>&1 || true; up --continue "$@" ;;
+  samples) parse_opts "$@"; for d in "${REST[@]}"; do SAMPLES+=("$d"); done
+           [ ${#SAMPLES[@]} -gt 0 ] || die "samples DIR[:N] (or SAMPLES=() in .devbox.conf)"; fill_samples ;;
+  down)    docker rm -f "$NAME" >/dev/null && echo "devbox: removed $NAME" ;;
+  logs)    exec docker logs -f "$NAME" ;;
+  mount)
+    src="$(readlink -f "${1:?mount SRC [rw]}")"; dst="$LIVE_DIR/$(basename "$src")"
+    mkdir -p "$dst"; sudo mount --bind "$src" "$dst"
+    [ "${2:-ro}" = rw ] || sudo mount -o remount,bind,ro "$dst"
+    echo "devbox: $src -> /mnt/devbox/$(basename "$src") (${2:-ro}); permanent: add it to .devbox.conf" ;;
+  umount)  sudo umount "$LIVE_DIR/${1:?umount NAME}" && rmdir "$LIVE_DIR/$1" ;;
+  config)  declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT CONDA_ENV CONDA_MODE GPUS FIREWALL TG_BOT \
+             CLAUDE_ARGS RO_MOUNTS RW_MOUNTS PORTS SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST 2>/dev/null ;;
+  *)       sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

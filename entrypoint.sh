@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# PID 1 (under docker --init), starts as root with only SETUID/SETGID/CHOWN (+NET_ADMIN/NET_RAW
+# for the firewall): creates the host user (DEVBOX_UID/GID/USER, HOME), applies the optional
+# egress firewall, then drops to that user for good.
+set -euo pipefail
+: "${DEVBOX_UID:?}" "${DEVBOX_GID:?}" "${DEVBOX_USER:?}" "${HOME:?}"
+
+getent group "$DEVBOX_GID" >/dev/null || groupadd -g "$DEVBOX_GID" "$DEVBOX_USER" 2>/dev/null \
+  || groupadd -g "$DEVBOX_GID" devbox
+getent passwd "$DEVBOX_UID" >/dev/null || useradd -u "$DEVBOX_UID" -g "$DEVBOX_GID" -d "$HOME" -M -s /bin/bash "$DEVBOX_USER" 2>/dev/null \
+  || useradd -u "$DEVBOX_UID" -g "$DEVBOX_GID" -d "$HOME" -M -s /bin/bash devbox
+DEVBOX_USER="$(getent passwd "$DEVBOX_UID" | cut -d: -f1)"; export DEVBOX_USER
+# Docker creates $HOME (parent of the mounts) and fresh volumes as root.
+for d in "$HOME" "$HOME/.cache" "$HOME/.vscode-server"; do mkdir -p "$d"; [ "$(stat -c %u "$d")" = "$DEVBOX_UID" ] || chown "$DEVBOX_UID:$DEVBOX_GID" "$d"; done
+
+[ "${DEVBOX_FIREWALL:-0}" = 1 ] && /usr/local/bin/firewall.sh
+exec setpriv --reuid="$DEVBOX_UID" --regid="$DEVBOX_GID" --init-groups --inh-caps=-all /usr/local/bin/session.sh

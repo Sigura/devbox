@@ -1,0 +1,82 @@
+# ml2claude-devbox: Claude Code in a sandbox
+
+`devbox` runs Claude Code for a project inside its own Docker container. Claude can only see what
+you mount and can only reach allowlisted hosts, but it still works with your real tools: the host
+conda env, NVIDIA GPUs, read-only datasets and sibling repos. You drive it from Telegram, or attach
+from VS Code.
+
+- **Same paths inside and out.** The project, `~/.claude`, conda and datasets are mounted at their
+  host paths, and the container runs as your user. Conda envs, symlinks, file ownership and
+  Claude's session history (`--continue` / `--resume`) work unchanged.
+- **Safe by default.**
+  - Conda and datasets are mounted read-only.
+  - All capabilities are dropped, with `no-new-privileges`.
+  - Outbound traffic is limited to a domain allowlist.
+  - Files that would later run on the host (git hooks, `.git/config`, Claude hooks and settings)
+    are read-only.
+- **Telegram.** [`tg-claude.sh`](tg-claude.sh) runs in tmux, with `/restart` support and one bot or
+  topic per container.
+- **Develop on samples, run at full size.**
+  - `--samples DIR:100` symlinks a reproducible random sample of a dataset, kept out of git.
+  - `devbox run -- …` starts the full job in the same env, with logs.
+- **GPU-ready.** `--gpus`, EGL/video capabilities for rendering, and a large `/dev/shm` for PyTorch.
+- **VS Code.** `devbox code` attaches through Dev Containers, with no SSH into the container.
+- **One image, many containers.** `ls`, `stats`, `upgrade`, `images`, `prune`, and `--all` across
+  projects.
+
+## Requirements
+- A Linux workstation with Docker (your user in the `docker` group, or rootless Docker).
+- [nvidia-container-toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/) for GPUs.
+- conda (optional; the host env is mounted, not rebuilt).
+- `~/.claude` set up on the host. For Telegram: the official plugin configured once
+  (`/telegram:configure <token>`).
+
+## Quick start
+```bash
+git clone git@github.com:smile2impress/ml2claude-devbox.git ~/ml2claude-devbox
+ln -s ~/ml2claude-devbox/devbox ~/.local/bin/devbox
+devbox build
+```
+```bash
+cd ~/ml2perfect-smile
+cp ~/ml2claude-devbox/devbox.conf.example .devbox.conf   # conda env, mounts, GPUs, bot
+devbox up --samples /mnt/ml2datasets/<anonymised-set>:100 --samples-glob '*.txp'
+devbox attach        # tmux with Claude; detach with C-b d
+```
+
+## Commands
+| Per project (run in the project, or `devbox -n <container> …` from anywhere) | |
+|---|---|
+| `devbox up [--continue\|--resume ID] [--samples DIR[:N] …]` | create or start the container; Claude runs in tmux |
+| `devbox attach` / `sh` / `code` | tmux / login shell with conda / VS Code attached |
+| `devbox run -- CMD…` | long job in a new tmux window, log in `.devbox/logs/` |
+| `devbox samples DIR[:N]` | only (re)fill `inputs/samples/<DIR>`; `--samples-refresh` re-picks |
+| `devbox mount SRC [rw]` / `umount NAME` | live-mount a folder at `/mnt/devbox/<name>` (sudo) |
+| `devbox restart` / `stop` / `down` | recreate with `--continue` / stop / remove (history stays in `~/.claude`) |
+
+| Fleet | |
+|---|---|
+| `devbox ls` / `stats` | all containers, current or outdated image / CPU, memory, GPU |
+| `devbox build` / `upgrade` | new image (`:latest` + `:<date>`) / build, then restart the running containers |
+| `devbox images` / `prune [--cache]` | tags and who uses them / clean up stopped containers, old tags, caches |
+| `devbox stop\|down\|restart --all` | whole fleet |
+
+The container name is the project folder name (plus `-<session>` with `-s`). Every setting is in
+[`devbox.conf.example`](devbox.conf.example).
+
+## Security in one paragraph
+The container sees only its mounts. It has no `~/.ssh`, no `~/.aws`, no docker socket, and no
+push credentials. Network egress is allowlisted, and there are no capabilities after start-up. What
+remains is shown in the [design doc](docs/design.md#4-security-model-and-what-you-may-have-missed):
+project files that you later run on the host, shared `~/.claude`, and VS Code Dev Containers
+forwarding your git credentials by default (turn that off, see
+[VS Code](docs/design.md#36-vs-code)). **Patient data:** anything Claude reads goes to the API, so
+sample from anonymised datasets.
+
+## Development
+```bash
+make check   # shellcheck + unit tests, no Docker (~5 s)
+make smoke   # build the image and run real containers, with and without the firewall
+```
+CI runs both on every push. The design, the trade-offs and the rollout plan are in
+[docs/design.md](docs/design.md).

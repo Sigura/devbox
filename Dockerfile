@@ -1,0 +1,35 @@
+# Claude Code devbox: one image for all projects and users. The user (uid/gid/home of whoever
+# runs `devbox up`) is created by entrypoint.sh at start, so paths and ownership match the host.
+# Project dependencies live in the mounted conda env, not here.
+# BASE should match the host OS: the host conda env is mounted as-is and needs the same glibc.
+ARG BASE=ubuntu:22.04
+FROM ${BASE}
+
+ARG CLAUDE_VERSION=latest
+ARG NODE_MAJOR=22
+
+ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 LC_ALL=C.UTF-8
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates curl gnupg git git-lfs openssh-client tmux less vim-tiny jq zip unzip \
+        procps iproute2 iptables ipset dnsutils util-linux \
+        build-essential ffmpeg libgl1 libegl1 libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Claude Code (node) + Bun (the Telegram channel plugin runs on Bun)
+RUN curl -fsSL https://deb.nodesource.com/setup_${NODE_MAJOR}.x | bash - \
+    && apt-get install -y --no-install-recommends nodejs && rm -rf /var/lib/apt/lists/* \
+    && npm install -g @anthropic-ai/claude-code@${CLAUDE_VERSION} \
+    && curl -fsSL https://bun.sh/install | BUN_INSTALL=/usr/local bash
+
+# ubuntu:24.04 ships "ubuntu" with uid 1000, which would shadow the host user
+RUN if id -u ubuntu >/dev/null 2>&1; then userdel -r ubuntu || true; fi
+
+COPY entrypoint.sh session.sh firewall.sh tg-claude.sh /usr/local/bin/
+COPY profile.sh /etc/profile.d/devbox.sh
+# VS Code terminals are non-login shells: they read bash.bashrc, not profile.d
+RUN echo '. /etc/profile.d/devbox.sh' >> /etc/bash.bashrc
+
+# Version is pinned by the image; rebuild to upgrade.
+ENV DISABLE_AUTOUPDATER=1
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

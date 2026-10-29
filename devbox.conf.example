@@ -1,0 +1,37 @@
+# Copy to <project>/.devbox.conf (add to .gitignore) or ~/.config/devbox/default.conf.
+# Plain bash, sourced by `devbox`. Changes apply on `devbox restart`.
+
+CONDA_ENV=perfectsmile          # env name under $CONDA_ROOT/envs
+CONDA_MODE=ro                   # rw only for a dedicated clone: conda create -n perfectsmile-box --clone perfectsmile
+
+GPUS=all                        # or '"device=1"' to leave GPU 0 for yourself, or none
+SHM_SIZE=32g                    # PyTorch DataLoader workers live in /dev/shm
+MEMORY=96g
+CPUS=16
+
+# Read-only data and sibling repos (ml2perfect-smile loads ../ml2cv etc. by relative path).
+RO_MOUNTS=(
+  /mnt/ml2datasets
+  "$HOME/ml2cv" "$HOME/ml2txparser" "$HOME/ml2maps2d" "$HOME/ml2idealpositions"
+)
+# Writable: where full-size dataset builds write their output.
+RW_MOUNTS=(
+  /data/scratch/perfectsmile
+)
+
+PORTS=(127.0.0.1:6006:6006)     # tensorboard; bind to localhost only
+ENV_FILE="$HOME/.config/devbox/secrets.env"   # GEMINI_API_KEY=..., PERFECTSMILE_API_TOKEN=...
+
+FIREWALL=1
+ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com generativelanguage.googleapis.com"
+
+# CONTAINER_NAME=ps          # default: the project folder name
+TG_BOT=perfectsmile             # separate bot (or topic) per concurrently running container
+CLAUDE_ARGS="--dangerously-skip-permissions"   # acceptable only with FIREWALL=1 and ro data
+
+# Random samples to develop on: N top-level entries of each DIR -> inputs/samples/<DIR name>/
+# (symlinks; DIR is mounted ro automatically). Kept across restarts; `devbox up --samples-refresh` re-picks.
+# Real patient data: point this at an anonymised dataset, see README 3.2.
+SAMPLES=( /mnt/ml2datasets/anonymised/txp:100 )
+SAMPLES_GLOB='*.txp'
+SAMPLES_SEED=42                 # same seed = same 100 cases on every machine

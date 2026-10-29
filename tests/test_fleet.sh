@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Naming, ownership guard and fleet commands against a stub `docker` (no daemon needed).
+. "$(dirname "$0")/lib.sh"
+echo "test_fleet"
+
+# Two fake containers: "alpha" (running, current image) and "beta-exp" (exited, old image).
+mkdir -p "$T/bin" "$T/alpha" "$T/beta"; (cd "$T/alpha" && git init -q); (cd "$T/beta" && git init -q)
+export STUB_LOG="$T/docker.log" STUB_ALPHA="$T/alpha" STUB_BETA="$T/beta" STUB_OWNER_ALPHA="$T/alpha"
+cat > "$T/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+echo "docker $*" >> "$STUB_LOG"
+declare -A PROJ=([alpha]="$STUB_OWNER_ALPHA" [beta-exp]="$STUB_BETA" [postgres]="")
+declare -A SESS=([alpha]="" [beta-exp]=exp [postgres]="")
+declare -A RUN=([alpha]=true [beta-exp]=false [postgres]=true)
+declare -A IMG=([alpha]=sha:new [beta-exp]=sha:old [postgres]=sha:pg)
+last="${*: -1}"
+case "$1" in
+  image) echo sha:new ;;
+  inspect)
+    [ -n "${PROJ[$last]+x}" ] || exit 1
+    [ "$2" = -f ] || exit 0
+    case "$3" in
+      *'"devbox.project"'*) echo "${PROJ[$last]}" ;;
+      *'"devbox.session"'*) echo "${SESS[$last]}" ;;
+      *'"devbox"'*) [ "$last" = postgres ] || echo 1 ;;
+      *State.Running*) echo "${RUN[$last]}" ;;
+      *State.Status*) [ "${RUN[$last]}" = true ] && echo running || echo exited ;;
+      *'{{.Image}}'*) echo "${IMG[$last]}" ;;
+    esac ;;
+  ps)
+    if [[ $* == *status=exited* ]]; then echo beta-exp
+    elif [[ $* == *ancestor* ]]; then :
+    elif [[ $* == *" -a "* ]]; then printf '%s\n' alpha beta-exp
+    else echo alpha; fi ;;
+  images) [[ $* == *'{{.Tag}}' ]] && printf '%s\n' latest 20261029-1200 20261020-0900 20261001-0800 ;;
+esac
+exit 0
+EOF
+chmod +x "$T/bin/docker"; export PATH="$T/bin:$PATH"
+
+cd "$T/alpha" || exit 1
+eq "name = project folder" "$("$DEVBOX" config | sed -n 's/^declare -- NAME="\(.*\)"/\1/p')" alpha
+eq "name with session" "$("$DEVBOX" -s exp config | sed -n 's/^declare -- NAME="\(.*\)"/\1/p')" alpha-exp
+
+out="$("$DEVBOX" ls)"
+has "ls current" "$out" "alpha"; has "ls outdated" "$(grep beta-exp <<<"$out")" "OUTDATED"
+
+cd /
+eq "-n resolves project" "$("$DEVBOX" -n beta-exp config | sed -n 's/^declare -- PROJECT="\(.*\)"/\1/p')" "$T/beta"
+has "-n rejects non-devbox" "$("$DEVBOX" -n postgres attach 2>&1 || true)" "not a devbox container"
+
+: > "$STUB_LOG"; "$DEVBOX" stop --all >/dev/null
+eq "stop --all" "$(grep -c '^docker stop' "$STUB_LOG")" 2
+: > "$STUB_LOG"; "$DEVBOX" restart --all >/dev/null 2>&1 || true
+eq "restart --all only running" "$(grep '^docker rm -f' "$STUB_LOG")" "docker rm -f alpha"
+
+# A clone elsewhere with the same folder name must not touch alpha's container.
+mkdir -p "$T/other/alpha"; (cd "$T/other/alpha" && git init -q)
+: > "$STUB_LOG"; out="$(cd "$T/other/alpha" && "$DEVBOX" down 2>&1 || true)"
+has "guard: other clone" "$out" "belongs to $T/alpha"
+eq "guard: nothing removed" "$(grep -c '^docker rm' "$STUB_LOG" || true)" 0
+
+mkdir -p "$HOME/.devbox/mounts/ghost" "$HOME/.devbox/mounts/alpha"
+: > "$STUB_LOG"; out="$("$DEVBOX" prune)"
+has "prune stopped" "$out" "removed stopped beta-exp"
+has "prune old tag" "$out" "devbox-claude:20261001-0800"
+eq "prune keeps 2 newest" "$(grep -c '^docker rmi' "$STUB_LOG")" 1
+[ ! -d "$HOME/.devbox/mounts/ghost" ] && ok "prune stale mount dir" || fail "prune stale mount dir"
+[ -d "$HOME/.devbox/mounts/alpha" ] && ok "prune keeps live mount dir" || fail "prune keeps live mount dir"
+done_
