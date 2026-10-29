@@ -1,0 +1,353 @@
+#!/usr/bin/env bun
+// Single getUpdates poller for the Telegram channel (Telegram allows one per
+// token). Each session's server.ts connects over a Unix socket and gets a
+// topic per project dir in every allowlisted DM; the daemon routes each update
+// by topic to that session, which handles it with its own bot logic. Started
+// on demand by server.ts and exits once no session has been connected for a while.
+//
+// Socket protocol, one JSON object per line:
+//   session → daemon  {type: 'hello', pid, cwd, notice, silent}
+//   daemon → session  {type: 'topic', name, threads: {chat_id: thread_id}} | {type: 'update', update} | {type: 'error', message}
+import { createServer, type Socket } from 'net'
+import { readFileSync, writeFileSync, rmSync, renameSync, linkSync } from 'fs'
+import { homedir } from 'os'
+import { join, basename } from 'path'
+
+const STATE_DIR = process.env.TELEGRAM_STATE_DIR
+  ?? join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'channels', 'telegram')
+const SOCKET = join(STATE_DIR, 'daemon.sock')
+const PID_FILE = join(STATE_DIR, 'daemon.pid')
+const TOPICS_FILE = join(STATE_DIR, 'topics.json')
+const ACCESS_FILE = join(STATE_DIR, 'access.json')
+// Long enough to bridge a /restart or a tg-claude.sh relaunch.
+const IDLE_EXIT_MS = 10 * 60_000
+const TOKEN = process.env.TELEGRAM_BOT_TOKEN
+
+function log(msg: string): void {
+  process.stderr.write(`${new Date().toISOString()} tg-daemon[${process.pid}]: ${msg}\n`)
+}
+
+if (!TOKEN) {
+  log('TELEGRAM_BOT_TOKEN not set')
+  process.exit(1)
+}
+
+function isDaemon(pid: number): boolean {
+  try {
+    return readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('tg-daemon')
+  } catch {
+    return false
+  }
+}
+
+// link() is atomic and fails if the target exists, so the pid file is never seen half-written.
+function claimPidFile(): boolean {
+  const tmp = `${PID_FILE}.${process.pid}`
+  writeFileSync(tmp, String(process.pid), { mode: 0o600 })
+  try {
+    for (let i = 0; i < 2; i++) {
+      try {
+        linkSync(tmp, PID_FILE)
+        return true
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+      }
+      const holder = parseInt(readFileSync(PID_FILE, 'utf8'), 10)
+      if (isDaemon(holder)) return false
+      rmSync(PID_FILE, { force: true })
+    }
+    return false
+  } finally {
+    rmSync(tmp, { force: true })
+  }
+}
+
+if (!claimPidFile()) {
+  log('another daemon is running')
+  process.exit(0)
+}
+
+class ApiError extends Error {
+  constructor(readonly method: string, readonly code: number, readonly description: string) {
+    super(`${method}: ${code} ${description}`)
+  }
+}
+
+async function api<T>(method: string, params: object = {}): Promise<T> {
+  const res = await fetch(`https://api.telegram.org/bot${TOKEN}/${method}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(params),
+  })
+  const body = await res.json() as { ok: boolean; result: T; error_code: number; description: string }
+  if (!body.ok) throw new ApiError(method, body.error_code, body.description)
+  return body.result
+}
+
+type Msg = {
+  message_id: number
+  message_thread_id?: number
+  chat: { id: number; type: string }
+  [key: string]: unknown
+}
+type Update = { update_id: number; message?: Msg; callback_query?: { id: string; message?: Msg } }
+
+type Session = {
+  socket: Socket
+  connected: number
+  pid?: number
+  cwd?: string
+  key?: string
+  name?: string
+  threads?: Record<string, number>
+}
+const sessions = new Set<Session>()
+
+// chat_id → topic key (cwd, or cwd#n for the nth concurrent session there) → thread id
+type Topics = Record<string, Record<string, number>>
+
+function loadTopics(): Topics {
+  try {
+    return JSON.parse(readFileSync(TOPICS_FILE, 'utf8'))
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {}
+    throw err
+  }
+}
+
+function saveTopics(t: Topics): void {
+  const tmp = TOPICS_FILE + '.tmp'
+  writeFileSync(tmp, JSON.stringify(t, null, 2) + '\n', { mode: 0o600 })
+  renameSync(tmp, TOPICS_FILE)
+}
+
+function allowedChats(): string[] {
+  try {
+    return (JSON.parse(readFileSync(ACCESS_FILE, 'utf8')).allowFrom ?? []) as string[]
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw err
+  }
+}
+
+function write(s: Session, msg: object): void {
+  if (!s.socket.destroyed) s.socket.write(JSON.stringify(msg) + '\n')
+}
+
+function ago(ms: number): string {
+  const m = Math.round(ms / 60_000)
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60}m`
+}
+
+async function getMe(): Promise<{ username: string; has_topics_enabled?: boolean }> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const me = await api<{ username: string; has_topics_enabled?: boolean }>('getMe')
+      log(`bot @${me.username}, topics ${me.has_topics_enabled ? 'on' : 'OFF — enable them in @BotFather'}`)
+      if (!me.has_topics_enabled) {
+        for (const chat of allowedChats()) {
+          await api('sendMessage', {
+            chat_id: chat,
+            text: 'Topics are off for this bot, so no session can receive messages. Turn on topics for the bot in @BotFather, then relaunch the session.',
+          }).catch(err => log(`topics-off notice to ${chat} failed: ${err}`))
+        }
+      }
+      return me
+    } catch (err) {
+      log(`getMe failed: ${err}`)
+      await new Promise(r => setTimeout(r, Math.min(1000 * attempt, 15_000)))
+    }
+  }
+}
+let me = getMe()
+
+let topicsLock = Promise.resolve()
+
+// The notice doubles as a check that a stored topic still exists; the user
+// may have deleted it, and Telegram has no call to look a topic up.
+async function ensureTopic(topics: Topics, chat: string, key: string, name: string, notice: string, silent: boolean): Promise<number> {
+  const known = topics[chat]?.[key]
+  if (known != null) {
+    try {
+      await api('sendMessage', { chat_id: chat, message_thread_id: known, text: notice, disable_notification: silent })
+      return known
+    } catch (err) {
+      if (!(err instanceof ApiError && /thread|topic/i.test(err.description))) throw err
+      log(`topic ${known} for ${key} in ${chat} is gone (${err.description}), creating a new one`)
+    }
+  }
+  const topic = await api<{ message_thread_id: number }>('createForumTopic', { chat_id: chat, name: name.slice(0, 128) })
+  ;(topics[chat] ??= {})[key] = topic.message_thread_id
+  await api('sendMessage', { chat_id: chat, message_thread_id: topic.message_thread_id, text: notice, disable_notification: silent })
+  return topic.message_thread_id
+}
+
+async function onHello(s: Session, m: { pid: number; cwd: string; notice: string; silent: boolean }): Promise<void> {
+  // Topics may have been turned on in @BotFather since the daemon started.
+  if (!(await me).has_topics_enabled) me = getMe()
+  if (!(await me).has_topics_enabled) {
+    write(s, { type: 'error', message: 'topic mode is off for this bot; enable topics for it in @BotFather, then relaunch' })
+    return
+  }
+  s.pid = m.pid
+  s.cwd = m.cwd
+  // Picked synchronously so concurrent hellos from the same dir get different keys.
+  const used = new Set([...sessions].map(o => o.key))
+  let n = 1
+  while (used.has(n === 1 ? m.cwd : `${m.cwd}#${n}`)) n++
+  s.key = n === 1 ? m.cwd : `${m.cwd}#${n}`
+  s.name = `${basename(m.cwd) || m.cwd}${n === 1 ? '' : ` (${n})`}`
+
+  const run = topicsLock.then(async () => {
+    const topics = loadTopics()
+    const threads: Record<string, number> = {}
+    try {
+      for (const chat of allowedChats()) {
+        threads[chat] = await ensureTopic(topics, chat, s.key!, s.name!, m.notice, m.silent)
+      }
+    } finally {
+      saveTopics(topics)
+    }
+    s.threads = threads
+    write(s, { type: 'topic', name: s.name, threads })
+    log(`session pid ${m.pid} in ${m.cwd} → ${JSON.stringify(threads)}`)
+  })
+  topicsLock = run.catch(() => {})
+  try {
+    await run
+  } catch (err) {
+    log(`hello from ${m.cwd} failed: ${err}`)
+    write(s, { type: 'error', message: `topic setup failed: ${err}` })
+  }
+}
+
+function ready(): Session[] {
+  return [...sessions].filter(s => s.threads).sort((a, b) => b.connected - a.connected)
+}
+
+async function sessionList(chat: string): Promise<void> {
+  const live = ready()
+  const text = live.length
+    ? `Running sessions — open a session's topic to talk to it:\n\n${live.map(s => `• ${s.name} — ${s.cwd}, up ${ago(Date.now() - s.connected)}`).join('\n')}`
+    : !(await me).has_topics_enabled
+      ? 'Topics are off for this bot, so sessions can\'t register. Turn on topics for the bot in @BotFather, then relaunch the session.'
+      : 'No Claude Code sessions are running. Start one with ~/.claude/scripts/tg-claude.sh in the project directory.'
+  await api('sendMessage', { chat_id: chat, text })
+}
+
+async function orphanTopic(u: Update, chat: string, thread: number): Promise<void> {
+  if (u.callback_query) {
+    await api('answerCallbackQuery', { callback_query_id: u.callback_query.id, text: 'That session has ended.' })
+    return
+  }
+  const key = Object.entries(loadTopics()[chat] ?? {}).find(([, id]) => id === thread)?.[0]
+  const cwd = key?.replace(/#\d+$/, '')
+  await api('sendMessage', {
+    chat_id: chat,
+    message_thread_id: thread,
+    text: cwd
+      ? `No session is running for ${cwd}. Start one there with ~/.claude/scripts/tg-claude.sh.`
+      : 'This topic has no session. Send a message outside topics to see the running ones.',
+  })
+}
+
+async function route(u: Update): Promise<void> {
+  const msg = u.message ?? u.callback_query?.message
+  if (!msg) return
+  if (Object.keys(msg).some(k => k.startsWith('forum_topic_'))) return
+  const chat = String(msg.chat.id)
+  const allowed = allowedChats().includes(chat)
+  if (msg.chat.type === 'private' && allowed) {
+    const thread = msg.message_thread_id
+    if (thread == null) {
+      if (u.callback_query) await api('answerCallbackQuery', { callback_query_id: u.callback_query.id, text: 'That session has ended.' })
+      else await sessionList(chat)
+      return
+    }
+    const s = ready().find(s => s.threads![chat] === thread)
+    if (s) write(s, { type: 'update', update: u })
+    else await orphanTopic(u, chat, thread)
+    return
+  }
+  // Pairing requests and groups run through the access gate of the newest session.
+  const newest = ready()[0]
+  if (newest) write(newest, { type: 'update', update: u })
+}
+
+let idleTimer: ReturnType<typeof setTimeout> | undefined
+function armIdle(): void {
+  clearTimeout(idleTimer)
+  idleTimer = setTimeout(() => {
+    log('no sessions, exiting')
+    shutdown()
+  }, IDLE_EXIT_MS)
+}
+
+const server = createServer(socket => {
+  const s: Session = { socket, connected: Date.now() }
+  sessions.add(s)
+  clearTimeout(idleTimer)
+  let buf = ''
+  socket.setEncoding('utf8')
+  socket.on('data', chunk => {
+    buf += chunk
+    for (let i; (i = buf.indexOf('\n')) >= 0;) {
+      const line = buf.slice(0, i)
+      buf = buf.slice(i + 1)
+      let m: { type?: string }
+      try {
+        m = JSON.parse(line)
+      } catch {
+        log(`bad line from session: ${line.slice(0, 200)}`)
+        continue
+      }
+      if (m.type === 'hello') void onHello(s, m as Parameters<typeof onHello>[1])
+    }
+  })
+  socket.on('close', () => {
+    sessions.delete(s)
+    if (s.pid) log(`session pid ${s.pid} in ${s.cwd} disconnected`)
+    if (!sessions.size) armIdle()
+  })
+  socket.on('error', err => log(`socket error: ${err}`))
+})
+
+let shuttingDown = false
+function shutdown(): void {
+  if (shuttingDown) return
+  shuttingDown = true
+  server.close()
+  try {
+    if (parseInt(readFileSync(PID_FILE, 'utf8'), 10) === process.pid) {
+      rmSync(PID_FILE)
+      rmSync(SOCKET, { force: true })
+    }
+  } catch {}
+  process.exit(0)
+}
+process.on('SIGTERM', shutdown)
+process.on('SIGINT', shutdown)
+process.on('SIGHUP', shutdown)
+
+// Holding the pid file means any socket left behind belongs to a dead daemon.
+rmSync(SOCKET, { force: true })
+server.listen(SOCKET, () => log(`listening on ${SOCKET}`))
+armIdle()
+
+await me
+let offset = 0
+for (let attempt = 0; !shuttingDown;) {
+  try {
+    const updates = await api<Update[]>('getUpdates', { offset, timeout: 30, allowed_updates: ['message', 'callback_query'] })
+    attempt = 0
+    for (const u of updates) {
+      offset = u.update_id + 1
+      await route(u).catch(err => log(`update ${u.update_id} failed: ${err}`))
+    }
+  } catch (err) {
+    attempt++
+    const conflict = err instanceof ApiError && err.code === 409
+    log(conflict ? 'getUpdates 409: another poller holds the token (an old unpatched server.ts?)' : `getUpdates failed: ${err}`)
+    await new Promise(r => setTimeout(r, Math.min(1000 * attempt, 15_000)))
+  }
+}
