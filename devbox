@@ -14,7 +14,11 @@
 #   devbox [-s NAME] sh                             login shell with conda env
 #   devbox [-s NAME] code                           open VS Code attached to the container (Dev Containers)
 #   devbox [-s NAME] run -- CMD...                  long job in a new tmux window, log in .devbox/logs
-#   devbox [-s NAME] job -- CMD...                  full run in its own container: same env/mounts/GPU, no Claude
+#   devbox [-s NAME] job [--gpus G] -- CMD...       full run in its own container: same env/mounts/GPU, no Claude;
+#                                                   --gpus overrides GPUS for this job (device=1, device=0,1, none)
+#   devbox jobs                                     this project's jobs: state/exit code, started, run time, GPUs, log
+#   devbox job logs [-f] [ID] | stop ID             a job's log (-f: until it ends) / stop it; ID = name or its
+#                                                   timestamp suffix, none = newest. A finished job posts to Telegram
 #   devbox [-s NAME] setup [--force]                build the project env with ENV_SETUP (up/job run it when deps change)
 #   devbox ide list | import FILE|code|cursor | sync   VS Code / Cursor extensions for the containers
 #   devbox [-s NAME] restart                        recreate (picks up config/mount changes) + --continue
@@ -84,7 +88,7 @@ CONDA_ENV="${CONDA_DEFAULT_ENV:-base}"   # env name under $CONDA_ROOT/envs, or a
 CONDA_MODE=ro            # ro: Claude can't break the env; rw: env dir writable (pip install)
 ENV_SETUP=""             # command that builds CONDA_ENV (a path) in a one-off container, e.g.
                          # 'conda env create -p "$DEVBOX_ENV" -f environment.yaml && conda run -p "$DEVBOX_ENV" pip install -r requirements.txt'
-ENV_SETUP_FILES="environment.yml environment.yaml requirements*.txt setup.py setup.cfg pyproject.toml"   # changes re-run it
+ENV_SETUP_FILES="environment.yml environment.yaml requirements*.txt setup.py setup.cfg pyproject.toml uv.lock"   # changes re-run it
 GPUS=all                 # all | '"device=0,1"' | none
 NVIDIA_CAPS=all          # compute,utility,graphics(EGL rendering),video(nvenc)
 SHM_SIZE=16g MEMORY="" CPUS=""
@@ -114,6 +118,8 @@ SAMPLES_COPY=0           # 0: symlink (DIR gets mounted ro); 1: copy (Claude may
 SAMPLES_REFRESH=0        # 0: keep an existing pick across up/restart; 1: pick again
 SAMPLES_ANONYMIZE=""     # command run on the host per sample with IN OUT as $1 $2; Claude sees only OUT
 IDE_EXTENSIONS=""        # VS Code / Cursor extension IDs for the containers (+ the project's .vscode/extensions.json)
+JOB_NOTIFY=auto          # auto: a finished `devbox job` posts exit code, run time and log tail to the
+                         # project's Telegram topic (when Telegram is set up); off
 # shellcheck disable=SC1090
 for f in "$HOME/.config/devbox/default.conf" "$PROJECT/.devbox.conf"; do [ -f "$f" ] && . "$f"; done
 case "$FIREWALL" in 0|1|proxy) ;; *) die "FIREWALL must be 0, 1 or proxy" ;; esac
@@ -589,17 +595,193 @@ env_ready() {
 }
 
 # Full-size run in its own container: same image, env, mounts and GPU as Claude's, but no Claude,
-# conda read-only, output only to the project and RW_MOUNTS. Listed by `devbox ls`.
+# conda read-only, output only to the project and RW_MOUNTS. Listed by `devbox jobs` and `devbox ls`.
+# --gpus G overrides GPUS for this job only: all, none, a count, device=1, device=0,1.
 job() {
-  [ "${1:-}" = -- ] && shift; [ $# -gt 0 ] || die "job -- CMD..."
+  local gpus="" re='^(all|none|[0-9]+|"?device=[A-Za-z0-9,:-]+"?)$'
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --gpus)   gpus="${2:?job --gpus all|none|device=N}"; shift 2 ;;
+      --gpus=*) gpus="${1#--gpus=}"; shift ;;
+      --)       shift; break ;;
+      *)        break ;;
+    esac
+  done
+  [ $# -gt 0 ] || die "job [--gpus G] -- CMD..."
+  if [ -n "$gpus" ]; then
+    [[ $gpus =~ $re ]] || die "job: --gpus takes all, none, a count or device=0,1"
+    [[ $gpus == device=*,* ]] && gpus="\"$gpus\""   # docker reads --gpus as CSV: quote a device list
+    GPUS="$gpus"
+  fi
   docker image inspect "$IMAGE" >/dev/null 2>&1 || build
   env_ready
   local ts jname log; ts="$(date +%Y%m%d-%H%M%S)"; jname="$NAME-job-$ts"
   log="$PROJECT/.devbox/logs/$jname.log"; mkdir -p "$(dirname "$log")"
-  local a=(run -d --name "$jname" --hostname "$jname" --label devbox.job=1 -e DEVBOX_CONDA_ENV="$CONDA_ENV")
+  local a=(run -d --name "$jname" --hostname "$jname" --label devbox.job=1
+    --label devbox.job.cmd="$*" --label devbox.job.gpus="$GPUS" -e DEVBOX_CONDA_ENV="$CONDA_ENV")
   CONDA_MODE=ro; box_args job "$jname"
   docker "${a[@]}" "$IMAGE" bash -lc "set -o pipefail; $(printf '%q ' "$@") 2>&1 | tee $(printf '%q' "$log")" >/dev/null
-  echo "devbox: $jname started, log: $log (devbox ls; docker logs -f $jname)"
+  echo "devbox: $jname started${gpus:+ (GPUs $GPUS)}, log: $log (devbox jobs; devbox job logs -f $ts)"
+  job_watch "$jname"
+}
+
+# This project's jobs, oldest first: their containers, and the logs of those `devbox prune` removed.
+job_names() {
+  { docker ps -a --filter label=devbox.job=1 --filter "label=devbox.project=$PROJECT" --format '{{.Names}}'
+    find "$PROJECT/.devbox/logs" -maxdepth 1 -name '*-job-*.log' -printf '%f\n' 2>/dev/null | sed 's/\.log$//' || true
+  } | awk 'NF && !seen[$0]++ {n = split($0, p, "-job-"); print p[n], $0}' | sort | cut -d' ' -f2
+}
+
+# A job by its name or a suffix of its timestamp (20261029-101500, 101500); no ID: the newest.
+job_find() {
+  local id="${1:-}" j all=() m=()
+  mapfile -t all < <(job_names)
+  [ ${#all[@]} -gt 0 ] || die "no jobs in $PROJECT yet (devbox job -- CMD)"
+  [ -n "$id" ] || { echo "${all[-1]}"; return 0; }
+  for j in "${all[@]}"; do
+    [ "$j" = "$id" ] && { echo "$j"; return 0; }
+    [[ $j == *-job-*"$id" ]] && m+=("$j")
+  done
+  [ ${#m[@]} -gt 0 ] || die "no job '$id' in $PROJECT (devbox jobs)"
+  [ ${#m[@]} -eq 1 ] || die "'$id' matches ${m[*]}; give more of it"
+  echo "${m[0]}"
+}
+
+dur() {
+  local s="$1"
+  if [ "$s" -lt 60 ]; then echo "${s}s"; elif [ "$s" -lt 3600 ]; then printf '%dm%02ds\n' $((s / 60)) $((s % 60))
+  elif [ "$s" -lt 86400 ]; then printf '%dh%02dm\n' $((s / 3600)) $((s % 3600 / 60))
+  else printf '%dd%02dh\n' $((s / 86400)) $((s % 86400 / 3600)); fi
+}
+
+# Sets J_STATE (running, exit N, removed…), J_RAN (how long it ran or has been running) and J_GPUS for job $1.
+job_info() {
+  local code oom start end
+  J_RAN="" J_GPUS=""
+  read -r J_STATE code oom start end < <(docker inspect -f \
+    '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}} {{.State.StartedAt}} {{.State.FinishedAt}}' "$1" 2>/dev/null) \
+    || { J_STATE=removed; return 0; }
+  J_GPUS="$(label "$1" devbox.job.gpus)"; [ "$J_GPUS" != "<no value>" ] || J_GPUS=""
+  case "$J_STATE" in
+    running) end="$(date +%s)" ;;
+    exited)  end="$(date -d "$end" +%s)"; J_STATE="exit $code"
+             case "$code" in
+               143) J_STATE+=" (stopped)" ;;
+               137) if [ "$oom" = true ]; then J_STATE+=" (out of memory)"; else J_STATE+=" (killed)"; fi ;;
+             esac ;;
+    *)       return 0 ;;
+  esac
+  J_RAN="$(dur $((end - $(date -d "$start" +%s))))"
+}
+
+jobs_ls() {
+  local j ts all; all="$(job_names)"
+  [ -n "$all" ] || { echo "devbox: no jobs in $PROJECT yet (devbox job -- CMD)"; return 0; }
+  printf '%-40s %-18s %-12s %-8s %-12s %s\n' JOB STATE STARTED RAN GPUS LOG
+  for j in $all; do
+    job_info "$j"; ts="${j##*-job-}"
+    printf '%-40s %-18s %-12s %-8s %-12s %s\n' "$j" "$J_STATE" "${ts:4:2}-${ts:6:2} ${ts:9:2}:${ts:11:2}" \
+      "${J_RAN:--}" "${J_GPUS:--}" "$([ -f "$PROJECT/.devbox/logs/$j.log" ] && echo ".devbox/logs/$j.log" || echo -)"
+  done
+}
+
+# The job's log (it sits in the project, same path as inside); -f follows it until the job ends.
+job_logs() {
+  local follow="" j log t
+  [ "${1:-}" = -f ] && { follow=1; shift; }
+  j="$(job_find "${1:-}")"; log="$PROJECT/.devbox/logs/$j.log"
+  [ -f "$log" ] || exec docker logs ${follow:+-f} "$j"
+  if [ -n "$follow" ] && [ "$(docker inspect -f '{{.State.Running}}' "$j" 2>/dev/null)" = true ]; then
+    tail -n 50 -F "$log" & t=$!
+    docker wait "$j" >/dev/null 2>&1 || true
+    sleep 1; kill "$t" 2>/dev/null; wait "$t" 2>/dev/null || true
+    job_info "$j"; echo "devbox: $j ended: $J_STATE after $J_RAN"
+  else
+    cat "$log"
+  fi
+}
+
+job_stop() {
+  [ -n "${1:-}" ] || die "job stop ID (devbox jobs lists them)"
+  local j; j="$(job_find "$1")"
+  if [ "$(docker inspect -f '{{.State.Running}}' "$j" 2>/dev/null)" != true ]; then
+    job_info "$j"; echo "devbox: $j is not running ($J_STATE)"; return 0
+  fi
+  docker stop -t 30 "$j" >/dev/null
+  job_info "$j"; echo "devbox: stopped $j ($J_STATE after $J_RAN)"
+}
+
+# --- job end notice in Telegram ---------------------------------------------------------------
+# The daemon's socket only registers Claude sessions (a hello opens a topic), and the hook bridge is
+# each Claude's own loopback port, so neither carries a message from outside Claude. sendMessage
+# doesn't compete with the daemon's getUpdates poller, so the notice goes straight to the Bot API,
+# into the thread topics.json keeps for the project folder (its Claude session's topic). It is sent
+# from the host: the token never enters the job container.
+tg_notify_wanted() { [ "$JOB_NOTIFY" != off ] && [ -f "$TG_STATE/.env" ] && [ -f "$TG_STATE/access.json" ]; }
+
+# A detached host process waits for job $1 and posts how it ended. It survives the terminal
+# closing; after a reboot there is nothing to report (the job is gone too).
+job_watch() {
+  tg_notify_wanted || return 0
+  command -v python3 >/dev/null || { echo "devbox: no python3 on the host: no Telegram message when $1 ends" >&2; return 0; }
+  (cd "$PROJECT" || exit; setsid "$SELF" _job-notify "$1" </dev/null >>"$PROJECT/.devbox/logs/notify.log" 2>&1 &)
+}
+
+# The notice for finished job $1: how it ended, how long it ran, the command, the log's last lines.
+job_report() {
+  local log="$PROJECT/.devbox/logs/$1.log" cmd
+  job_info "$1"; cmd="$(label "$1" devbox.job.cmd 2>/dev/null || true)"
+  printf '%s %s: %s after %s\n' "$([ "$J_STATE" = "exit 0" ] && echo ✅ || echo ❌)" "$1" "$J_STATE" "${J_RAN:-?}"
+  [ -z "$cmd" ] || [ "$cmd" = "<no value>" ] || printf '$ %.300s\n' "$cmd"
+  [ -f "$log" ] || return 0
+  printf '%s, last lines:\n\n' "${log#"$PROJECT"/}"
+  # Progress bars (\r), colours and long lines would drown the message.
+  { tr '\r' '\n' < "$log" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | grep -v '^[[:space:]]*$' | tail -n 20 | cut -c1-300; } || true
+}
+
+# Posts stdin to every paired chat: in the project's topic, or in the chat itself when the project
+# has no topic (yet, or it was deleted). DEVBOX_TG_API points the tests at a local stub.
+tg_post() {
+  python3 -I -c '
+import json, os, sys, urllib.request
+state, key = sys.argv[1], sys.argv[2]
+text = sys.stdin.buffer.read().decode("utf-8", "replace").strip()
+if len(text) > 4000:  # Telegram takes 4096 characters
+    text = text[:600] + "\n…\n" + text[-3300:]
+env = dict(l.split("=", 1) for l in open(os.path.join(state, ".env")).read().splitlines() if "=" in l)
+token = env.get("TELEGRAM_BOT_TOKEN", "").strip().strip("\"\x27")
+chats = json.load(open(os.path.join(state, "access.json"))).get("allowFrom", [])
+try:
+    topics = json.load(open(os.path.join(state, "topics.json")))
+except FileNotFoundError:
+    topics = {}
+api = os.environ.get("DEVBOX_TG_API") or "https://api.telegram.org"
+def send(chat, thread):
+    body = {"chat_id": chat, "text": text, "disable_web_page_preview": True}
+    if thread is not None:
+        body["message_thread_id"] = thread
+    req = urllib.request.Request(f"{api}/bot{token}/sendMessage", json.dumps(body).encode(),
+                                 {"content-type": "application/json"})
+    urllib.request.urlopen(req, timeout=20).read()
+rc = 0
+for chat in chats:
+    thread = topics.get(str(chat), {}).get(key)
+    for t in ([thread, None] if thread is not None else [None]):
+        try:
+            send(chat, t)
+            break
+        except OSError as e:
+            err = e
+    else:
+        rc = 1
+        print(f"devbox: telegram {chat}: {err}", file=sys.stderr)
+sys.exit(rc)
+' "$TG_STATE" "$(readlink -f "$PROJECT")"
+}
+
+job_notify() {
+  local code; code="$(docker wait "$1")" || return 1
+  job_report "$1" | tg_post && echo "$(date -Is) $1: exit $code, posted to Telegram"
 }
 
 up() {
@@ -637,7 +819,7 @@ up() {
   echo "devbox: started $NAME — devbox ${SESSION:+-s $SESSION }attach"
 }
 
-case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net|ide) ;; *) mine ;; esac
+case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net|ide|_job-notify) ;; *) mine ;; esac
 
 # First run on a terminal: menus instead of flags, then start over with the new settings.
 if [ "$cmd" = up ] && [ -t 0 ] && [ -t 1 ] && { [ ! -f "$HOME/.config/devbox/default.conf" ] || [ ! -f "$PROJECT/.devbox.conf" ]; }; then
@@ -719,7 +901,13 @@ case "$cmd" in
       "bash -lc $(printf '%q' "$(printf '%q ' "$@") 2>&1 | tee $(printf '%q' "$log")"); exec bash -l"
     echo "devbox: job-$ts started, log: $log" ;;
   restart) docker rm -f "$NAME" >/dev/null 2>&1 || true; up --continue "$@" ;;
-  job)     job "$@" ;;
+  job)     case "${1:-}" in
+             logs) shift; job_logs "$@" ;;
+             stop) shift; job_stop "$@" ;;
+             *)    job "$@" ;;
+           esac ;;
+  jobs)    jobs_ls ;;
+  _job-notify) job_notify "${1:?_job-notify JOB}" ;;   # the watcher job_watch starts
   setup)   if [ "${1:-}" != --force ] && [ -n "$ENV_SETUP" ] && env_current && [ -d "$(env_prefix)" ]; then
              echo "devbox: env up to date: $(env_prefix) (setup --force rebuilds it)"
            else env_setup; fi ;;
@@ -736,6 +924,6 @@ case "$cmd" in
   config)
     # shellcheck disable=SC2090  # names, not expansions
     declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT CONDA_ENV CONDA_MODE ENV_SETUP GPUS FIREWALL TG_BOT TG_DAEMON TG_NAME CLAUDE_RULES CLAUDE_HOME \
-             CLAUDE_ARGS ALLOW_DOMAINS IDE_EXTENSIONS RO_MOUNTS RW_MOUNTS PORTS SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
-  *)       sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+             CLAUDE_ARGS ALLOW_DOMAINS IDE_EXTENSIONS JOB_NOTIFY RO_MOUNTS RW_MOUNTS PORTS SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
+  *)       awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 1 ;;
 esac

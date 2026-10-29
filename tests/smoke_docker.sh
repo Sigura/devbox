@@ -52,6 +52,11 @@ has "claude takes --append-system-prompt" "$(ux bash -lc 'claude --help')" "--ap
 has "rules in the image" "$(ux cat /etc/devbox/CLAUDE.md)" "devbox container"
 has "telegram setup in the image" "$(ux sh -c 'command -v tg-setup.sh; ls /usr/local/share/devbox/')" "settings.telegram.json"
 has "jq in the image" "$(ux jq --version)" "jq-"
+has "uv in the image" "$(ux bash -lc 'uv --version')" "uv 0."
+# uv fetches a Python the image lacks (CI's base has no 3.10) through the allowlist / proxy.
+has "uv venv downloads Python" "$(ux bash -lc 'uv venv -q -p 3.10 /tmp/uv-smoke && /tmp/uv-smoke/bin/python -V' 2>&1)" "Python 3.10"
+has "uv Python on the cache volume" "$(ux bash -lc 'ls "$UV_PYTHON_INSTALL_DIR"')" "cpython-3.10"
+[ "$FIREWALL" != proxy ] || has "proxy let uv's Python mirror through" "$(cat "$HOME/.devbox/proxy/proxy.log")" "ALLOW $NAME CONNECT releases.astral.sh:443"
 ux touch "$proj/made-inside"
 eq "files owned by host user" "$(stat -c %u "$proj/made-inside")" "$(id -u)"
 eq "git hooks read-only" "$(ux sh -c "touch '$proj/.git/hooks/x' 2>/dev/null && echo rw || echo ro")" ro
@@ -112,4 +117,9 @@ eq "job exit code" "$(timeout 120 docker wait "$jc")" 3
 [ -f "$proj/job-ran" ] && ok "job wrote into the project" || fail "job wrote into the project"
 has "job log" "$(cat "$proj"/.devbox/logs/smokeproj-job-*.log 2>/dev/null)" "$(id -un)"
 has "ls lists the job" "$("$DEVBOX" ls)" "exited(3)"
+has "jobs: exit code" "$("$DEVBOX" jobs)" "exit 3"
+has "job logs: newest" "$("$DEVBOX" job logs)" "$(id -un)"
+"$DEVBOX" job --gpus none -- sleep 300 >/dev/null
+jid="$("$DEVBOX" jobs | awk '/running/ {print $1}' | head -1)"
+has "job stop" "$("$DEVBOX" job stop "${jid##*-job-}")" "stopped $jid (exit 143 (stopped)"
 done_

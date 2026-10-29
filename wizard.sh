@@ -54,7 +54,16 @@ w_array() {  # w_array NAME item... → NAME=( 'item' ... ) quoted for bash
 
 # Build command for a new project env, from the files the project has (edited in the menu).
 w_setup_guess() {
-  local c f
+  local c f py
+  # uv projects: a lock file, or a Makefile that makes its venv with uv (ml2modules: make setup)
+  if [ -f "$PROJECT/uv.lock" ]; then
+    printf '%s' 'UV_PROJECT_ENVIRONMENT="$DEVBOX_ENV" uv sync --frozen --all-extras'; return
+  elif grep -qsE '^\s+uv venv' "$PROJECT/Makefile"; then
+    py="$(grep -soE 'uv venv +(-p|--python)[ =]*[0-9.]+' "$PROJECT/Makefile" | grep -oE '[0-9.]+$' | head -1)"
+    c="uv venv ${py:+-p $py }\"\$DEVBOX_ENV\" && uv pip install -p \"\$DEVBOX_ENV/bin/python\" -e "
+    if grep -qsF '.[dev]' "$PROJECT/Makefile"; then c+='".[dev]"'; else c+=.; fi
+    printf '%s' "$c"; return
+  fi
   if [ -f "$PROJECT/environment.yaml" ] || [ -f "$PROJECT/environment.yml" ]; then
     f=environment.yaml; [ -f "$PROJECT/$f" ] || f=environment.yml
     c="conda env create -p \"\$DEVBOX_ENV\" -f $f"

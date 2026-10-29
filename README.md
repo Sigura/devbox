@@ -25,10 +25,12 @@ from VS Code.
 - **Develop on samples, run at full size.**
   - `--samples DIR:100` symlinks a reproducible random sample of a dataset, kept out of git.
   - `devbox job -- …` starts the full run in its own container (same env, mounts and GPU, no
-    Claude), with logs. `devbox run -- …` runs it in a tmux window of Claude's container.
-- **Project env built in a container.** `ENV_SETUP` builds the project's conda env from its own
-  files (`environment.yaml`, `requirements.txt`) inside a sandboxed container, and rebuilds it when
-  they change. See [Project env](#project-env-conda).
+    Claude), with logs; `--gpus device=1` picks its GPU. `devbox jobs` lists them, and when one
+    ends its exit code, run time and last log lines arrive in the project's Telegram topic.
+    `devbox run -- …` runs it in a tmux window of Claude's container. See [Jobs](#jobs).
+- **Project env built in a container.** `ENV_SETUP` builds the project's conda env or venv from its
+  own files (`environment.yaml`, `requirements.txt`, `pyproject.toml`) inside a sandboxed container,
+  and rebuilds it when they change. `uv` is in the image. See [Project env](#project-env-conda-or-uv).
 - **GPU-ready.** `--gpus`, EGL/video capabilities for rendering, and a large `/dev/shm` for PyTorch.
 - **VS Code and Cursor.** `devbox code` attaches through Dev Containers, with no SSH into the
   container. Your extensions come along: pick them once from your editor's list (`devbox init` or
@@ -74,7 +76,9 @@ The first `devbox up` asks, with numbered menus where Enter takes the recommende
 | `devbox up [--continue\|--resume ID] [--samples DIR[:N] …]` | create or start the container; Claude runs in tmux |
 | `devbox attach` / `sh` / `code` | tmux / login shell with conda / VS Code attached |
 | `devbox run -- CMD…` | long job in a new tmux window, log in `.devbox/logs/` |
-| `devbox job -- CMD…` | full run in its own container (same env/mounts/GPU, no Claude), log in `.devbox/logs/`; `devbox ls` shows it |
+| `devbox job [--gpus G] -- CMD…` | full run in its own container (same env/mounts/GPU, no Claude), log in `.devbox/logs/`; `--gpus` for this job only |
+| `devbox jobs` | this project's jobs: state or exit code, start, run time, GPUs, log |
+| `devbox job logs [-f] [ID]` / `job stop ID` | a job's log (`-f` follows it until the job ends) / stop it; ID = name or timestamp suffix, none = the newest |
 | `devbox setup [--force]` | build the project env with `ENV_SETUP` (`up` and `job` do it when the deps change) |
 | `devbox samples DIR[:N]` | only (re)fill `inputs/samples/<DIR>`; `--samples-refresh` re-picks |
 | `devbox mount SRC [rw]` / `umount NAME` | live-mount a folder at `/mnt/devbox/<name>` (sudo) |
@@ -167,7 +171,7 @@ so one bot serves everyone). To log in once for every container, run **`devbox l
 `claude setup-token` and stores the long-lived token in `~/.config/devbox/claude.env` (mode 600).
 The first-run menus offer it.
 
-## Project env (conda)
+## Project env (conda or uv)
 Two ways to give the container a Python env:
 - **Reuse a host env** (`CONDA_ENV=perfectsmile`): `$CONDA_ROOT` is mounted read-only at its path.
   Nothing to build, but the env must already exist on this machine.
@@ -182,11 +186,48 @@ Two ways to give the container a Python env:
   ```
   `devbox up` and `devbox job` run it when the env is missing, or when `ENV_SETUP` or one of
   `ENV_SETUP_FILES` (`environment.y*ml requirements*.txt setup.py setup.cfg pyproject.toml`) has
-  changed since the last build. So when Claude edits `requirements.txt`, `devbox restart` brings the
-  env in line. The log goes to `.devbox/logs/setup-*.log`. The package cache lives on the
+  changed since the last build (`ENV_SETUP_FILES` also covers `uv.lock`). So when Claude edits
+  `requirements.txt`, `devbox restart` brings the env in line. The log goes to `.devbox/logs/setup-*.log`. The package cache lives on the
   `devbox-cache-<user>` volume, so rebuilds don't download everything again. The env is rebuilt
   from scratch, never patched: what Claude installed by hand (with `CONDA_MODE=rw`) is gone after
   a rebuild. Put lasting changes in the project's files.
+
+**venv projects (uv).** The image has [uv](https://docs.astral.sh/uv/) (pinned, `UV_VERSION` in the
+Dockerfile), so a repo whose `make setup` runs `uv venv -p 3.10 .venv && uv pip install -e '.[dev]'`
+(ml2modules) works in two ways:
+- **By hand:** `devbox sh`, then `make setup`. The `.venv` lives in the project and survives restarts.
+- **With `ENV_SETUP`:** `CONDA_ENV` is then the venv's path, and the containers activate it like a
+  conda env. `devbox init` proposes the command from the project's Makefile or `uv.lock`:
+  ```bash
+  CONDA_ENV=~/.devbox/envs/ml2modules/env
+  ENV_SETUP='uv venv -p 3.10 "$DEVBOX_ENV" && uv pip install -p "$DEVBOX_ENV/bin/python" -e ".[dev]"'
+  ```
+
+uv downloads a Python the image doesn't have (3.10 on an Ubuntu 24.04 image) from
+`releases.astral.sh`, falling back to GitHub releases; both are on the allowlist. Downloaded Pythons
+and uv's package cache live on the cache volume (`~/.cache/uv`), so venvs keep working after
+`devbox restart`. Such a venv points at that Python, which exists only in containers: on the host,
+run `make setup` again.
+
+## Jobs
+`devbox job -- CMD` starts `<name>-job-<date>-<time>`: the same image, env, mounts, GPUs, firewall
+and secrets as Claude's container, but no Claude, no `~/.claude`, no ports and the env read-only.
+The output goes to `.devbox/logs/<job>.log` (same path inside and out).
+```bash
+devbox job --gpus device=1 -- python train.py --epochs 50   # GPU 1 only; GPUS stays for Claude
+devbox jobs                                                 # name, running / exit N, started, ran, GPUs, log
+devbox job logs -f 101500                                   # follow until it ends (ID: timestamp suffix or name)
+devbox job stop 101500                                      # SIGTERM, SIGKILL after 30 s
+```
+`--gpus` takes what docker takes (`all`, `none`, a count, `device=1`, `device=0,1`) and overrides
+`GPUS` for that job only. `devbox prune` removes finished job containers; their logs stay, and
+`devbox jobs` still lists them as `removed`.
+
+**Telegram notice.** If Telegram is set up, a finished job posts its exit code, how long it ran,
+the command and the last 20 log lines to the project's topic. It goes to the chat itself if the
+project has no topic yet. A small process on the host (`setsid`, survives closing the terminal)
+waits for the job, then calls the Bot API with the bot's token. The token never enters the job
+container. `JOB_NOTIFY=off` turns it off. Its own log is `.devbox/logs/notify.log`.
 
 ## Samples and patient data
 Claude builds and tests the scripts on samples; you run them on the full data with

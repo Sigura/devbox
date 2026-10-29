@@ -6,6 +6,8 @@ api.telegram.org
 github.com api.github.com codeload.github.com objects.githubusercontent.com raw.githubusercontent.com
 release-assets.githubusercontent.com
 pypi.org files.pythonhosted.org download.pytorch.org
+# uv's Python downloads: its mirror first, then GitHub releases (github.com, release-assets above)
+releases.astral.sh
 repo.anaconda.com conda.anaconda.org
 registry.npmjs.org
 # VS Code server + extensions (Dev Containers attach)

@@ -109,4 +109,14 @@ has "bucket suggested" "$out" "S3 buckets ml2datasets"
   eq "domains" "$ALLOW_DOMAINS" "generativelanguage.googleapis.com s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com"
   exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
 has "devbox reads ENV_SETUP" "$("$DEVBOX" config)" 'ENV_SETUP='
+
+# uv projects get a uv build command: from the Makefile's `uv venv` (ml2modules), or uv.lock.
+mkdir -p "$T/uvmk" "$T/uvlock"; touch "$T/uvlock/uv.lock"
+printf 'setup:\n\tuv venv -p 3.10 $(VENV)\n\tuv pip install -p $(PY) -e %s\n' "'.[dev]'" > "$T/uvmk/Makefile"
+# shellcheck disable=SC2030,SC2031  # PROJECT only for the guess
+eq "uv Makefile: venv + editable install" "$(PROJECT="$T/uvmk"; . "$ROOT/wizard.sh"; w_setup_guess)" \
+  "uv venv -p 3.10 \"\$DEVBOX_ENV\" && uv pip install -p \"\$DEVBOX_ENV/bin/python\" -e \".[dev]\""
+# shellcheck disable=SC2030,SC2031
+eq "uv.lock: uv sync into the env" "$(PROJECT="$T/uvlock"; . "$ROOT/wizard.sh"; w_setup_guess)" \
+  'UV_PROJECT_ENVIRONMENT="$DEVBOX_ENV" uv sync --frozen --all-extras'
 done_

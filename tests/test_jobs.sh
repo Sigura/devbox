@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# Job management against a stub docker: `devbox jobs`, `job logs`, `job stop`, `job --gpus`, and the
+# Telegram notice when a job ends (to a local stub of the Bot API, no network).
+. "$(dirname "$0")/lib.sh"
+echo "test_jobs"
+unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy
+
+mkdir -p "$T/bin" "$T/proj/.devbox/logs" "$T/st" "$T/conda"; (cd "$T/proj" && git init -q)
+P="$(readlink -f "$T/proj")"
+export STUB_LOG="$T/docker.log" STUB_ST="$T/st" STUB_PROJ="$P"
+# Each job is a file in $STUB_ST: "status exitcode oomkilled started finished", plus .cmd and .gpus labels.
+cat > "$T/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "docker $*" >> "$STUB_LOG"
+last="${*: -1}"; f="$STUB_ST/$last"
+case "$1" in
+  image) exit 0 ;;
+  ps) [[ $* == *devbox.job=1*"devbox.project=$STUB_PROJ"* ]] && ls "$STUB_ST" | grep -v '\.' ; exit 0 ;;
+  inspect)
+    [ -f "$f" ] || exit 1
+    case "${3:-}" in
+      *State.Status*)      cat "$f" ;;
+      *State.Running*)     [ "$(cut -d' ' -f1 "$f")" = running ] && echo true || echo false ;;
+      *devbox.job.gpus*)   cat "$f.gpus" 2>/dev/null || echo '<no value>' ;;
+      *devbox.job.cmd*)    cat "$f.cmd" 2>/dev/null || echo '<no value>' ;;
+    esac ;;
+  run) n="$(sed -n 's/.*--name \([^ ]*\) .*--label devbox.job=1.*/\1/p' <<<"$*")"
+       [ -z "$n" ] || { echo "running 0 false $(date -u +%Y-%m-%dT%H:%M:%SZ) 0001-01-01T00:00:00Z" > "$STUB_ST/$n"; touch "$STUB_ST/$n.new"; } ;;
+  wait) [ -f "$f" ] || exit 1   # a job started here: until the test ends it, at most 3 s
+        for _ in $(seq 30); do [ -f "$f.new" ] && [ "$(cut -d' ' -f1 "$f")" = running ] || break; sleep 0.1; done
+        cut -d' ' -f2 "$f" ;;
+  stop) sed -i 's/^running 0/exited 143/' "$f" ;;
+  logs) echo "from docker logs" ;;
+esac
+exit 0
+STUB
+chmod +x "$T/bin/docker"; export PATH="$T/bin:$PATH"
+cd "$T/proj" || exit 1
+printf 'GPUS=all\nCONDA_ROOT=%s\nCONDA_ENV=base\n' "$T/conda" > .devbox.conf
+
+# --gpus: this job only, docker's own syntax; a device list gets the quotes docker needs.
+run_line() { grep -- '--label devbox.job=1' "$STUB_LOG" | tail -1; }
+: > "$STUB_LOG"; out="$("$DEVBOX" job --gpus device=1 -- python train.py --lr 1e-3 2>&1)" || fail "job --gpus: $out"
+has "--gpus overrides GPUS" "$(run_line)" "--gpus device=1 "
+eq "--gpus: only one" "$(run_line | grep -o -- '--gpus' | wc -l)" 1
+has "gpus label" "$(run_line)" "--label devbox.job.gpus=device=1 "
+has "command label" "$(run_line)" "--label devbox.job.cmd=python train.py --lr 1e-3 "
+has "says which GPUs" "$out" "(GPUs device=1)"
+has "points at job logs -f" "$out" "devbox job logs -f 20"
+: > "$STUB_LOG"; "$DEVBOX" job --gpus device=0,1 -- true >/dev/null 2>&1
+has "device list quoted" "$(run_line)" '--gpus "device=0,1" '
+: > "$STUB_LOG"; "$DEVBOX" job --gpus=none -- true >/dev/null 2>&1
+eq "--gpus=none: no GPU" "$(run_line | grep -c -- '--gpus' || true)" 0
+: > "$STUB_LOG"; "$DEVBOX" job -- true >/dev/null 2>&1
+has "default GPUS without --gpus" "$(run_line)" "--gpus all "
+has "bad --gpus refused" "$("$DEVBOX" job --gpus 'all;rm' -- true 2>&1 || true)" "--gpus takes"
+has "--gpus needs a command" "$("$DEVBOX" job --gpus 1 2>&1 || true)" "job [--gpus G] -- CMD"
+[ ! -e .devbox/logs/notify.log ] && ok "no Telegram: no watcher" || fail "no Telegram: no watcher"
+
+# Four jobs: one failed, one running, one killed for memory, one whose container prune removed.
+rm -f .devbox/logs/* "$T"/st/*
+ago="$(date -u -d '-125 sec' +%Y-%m-%dT%H:%M:%SZ)"
+echo "exited 3 false 2026-10-29T10:00:00.5Z 2026-10-29T11:23:00Z" > "$T/st/proj-job-20261029-100000"
+echo "python train.py" > "$T/st/proj-job-20261029-100000.cmd"; echo "device=1" > "$T/st/proj-job-20261029-100000.gpus"
+echo "running 0 false $ago 0001-01-01T00:00:00Z" > "$T/st/proj-job-20261029-110000"
+echo "exited 137 true 2026-10-28T09:00:00Z 2026-10-28T09:00:42Z" > "$T/st/proj-job-20261028-090000"
+for j in proj-job-20261029-100000 proj-job-20261029-110000 proj-job-20261027-080000; do
+  { for i in $(seq 30); do echo "line $i of $j"; done; } > ".devbox/logs/$j.log"
+done
+printf 'epoch 1\r\033[32m50%%\033[0m\rdone\n' >> .devbox/logs/proj-job-20261029-100000.log
+echo "stray" > .devbox/logs/job-20261029-120000.log   # devbox run's log: not a job
+
+out="$("$DEVBOX" jobs)"
+eq "jobs: oldest first" "$(awk 'NR > 1 {print $1}' <<<"$out" | paste -sd' ')" \
+  "proj-job-20261027-080000 proj-job-20261028-090000 proj-job-20261029-100000 proj-job-20261029-110000"
+has "jobs: exit code and run time" "$(grep 100000 <<<"$out")" "exit 3"
+has "jobs: run time" "$(grep 100000 <<<"$out")" "1h23m"
+has "jobs: GPUs" "$(grep 100000 <<<"$out")" "device=1"
+has "jobs: started" "$(grep 100000 <<<"$out")" "10-29 10:00"
+has "jobs: log" "$(grep 100000 <<<"$out")" ".devbox/logs/proj-job-20261029-100000.log"
+has "jobs: running" "$(grep 110000 <<<"$out")" "running"
+has "jobs: running for" "$(grep 110000 <<<"$out")" "2m0"
+has "jobs: out of memory" "$(grep 090000 <<<"$out")" "exit 137 (out of memory)"
+has "jobs: pruned one from its log" "$(grep 080000 <<<"$out")" "removed"
+eq "jobs: devbox run logs are not jobs" "$(grep -c stray <<<"$out" || true)" 0
+
+# job logs: by suffix, by name, newest by default; ambiguous and unknown IDs refused.
+has "logs by timestamp" "$("$DEVBOX" job logs 20261029-100000)" "line 30 of proj-job-20261029-100000"
+has "logs by short suffix" "$("$DEVBOX" job logs 080000)" "line 1 of proj-job-20261027-080000"
+has "logs by name" "$("$DEVBOX" job logs proj-job-20261027-080000)" "line 1 of proj-job-20261027-080000"
+has "logs: newest by default" "$("$DEVBOX" job logs)" "line 1 of proj-job-20261029-110000"
+has "ambiguous id" "$("$DEVBOX" job logs 0000 2>&1 || true)" "matches"
+has "unknown id" "$("$DEVBOX" job logs 999 2>&1 || true)" "no job '999'"
+has "no log file: docker logs" "$("$DEVBOX" job logs 090000)" "from docker logs"
+out="$("$DEVBOX" job logs -f 110000 2>&1)"
+has "logs -f prints the log" "$out" "line 30 of proj-job-20261029-110000"
+has "logs -f says how it ended" "$out" "devbox: proj-job-20261029-110000 ended:"
+has "logs -f on a finished job" "$("$DEVBOX" job logs -f 100000)" "line 30 of proj-job-20261029-100000"
+
+# job stop: running ones only.
+: > "$STUB_LOG"; out="$("$DEVBOX" job stop 110000)"
+has "stop: docker stop with grace" "$(cat "$STUB_LOG")" "docker stop -t 30 proj-job-20261029-110000"
+has "stop: reports" "$out" "stopped proj-job-20261029-110000 (exit 143 (stopped)"
+has "stop: finished job left alone" "$("$DEVBOX" job stop 100000)" "is not running (exit 3)"
+has "stop needs an ID" "$("$DEVBOX" job stop 2>&1 || true)" "job stop ID"
+
+# Telegram notice: a local stub of the Bot API records each sendMessage; thread 99 is "deleted".
+cat > "$T/tgapi.py" <<'PY'
+import json, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class H(BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        gone = body.get("message_thread_id") == 99
+        with open(sys.argv[1], "a") as f:
+            f.write(json.dumps({"path": self.path, "gone": gone, **body}) + "\n")
+        self.send_response(400 if gone else 200); self.end_headers()
+        self.wfile.write(b'{"ok":false}' if gone else b'{"ok":true,"result":{}}')
+    def log_message(self, *a): pass
+s = HTTPServer(("127.0.0.1", 0), H)
+open(sys.argv[2], "w").write(str(s.server_port))
+s.serve_forever()
+PY
+python3 "$T/tgapi.py" "$T/sent.jsonl" "$T/port" & srv=$!
+trap 'kill $srv 2>/dev/null; rm -rf "$T"' EXIT
+for _ in $(seq 50); do [ -s "$T/port" ] && break; sleep 0.1; done
+DEVBOX_TG_API="http://127.0.0.1:$(cat "$T/port")"; export DEVBOX_TG_API
+tg="$HOME/.claude/channels/telegram"; mkdir -p "$tg"
+echo 'TELEGRAM_BOT_TOKEN="123:abc"' > "$tg/.env"
+echo '{"dmPolicy": "allowlist", "allowFrom": ["111", "222"]}' > "$tg/access.json"
+printf '{"111": {"%s": 7, "/other": 8}, "222": {"/other": 9}}\n' "$P" > "$tg/topics.json"
+sent() { python3 -c 'import json,sys; [print(json.dumps(json.loads(l), ensure_ascii=False)) for l in open(sys.argv[1])]' "$T/sent.jsonl" 2>/dev/null; }
+
+: > "$T/sent.jsonl"; "$DEVBOX" _job-notify proj-job-20261029-100000 >/dev/null || fail "_job-notify"
+msgs="$(sent)"
+eq "one message per paired chat" "$(wc -l <<<"$msgs")" 2
+has "token in the API path" "$msgs" '"path": "/bot123:abc/sendMessage"'
+has "project's topic" "$(grep '"chat_id": "111"' <<<"$msgs")" '"message_thread_id": 7'
+eq "no topic: the chat itself" "$(grep '"chat_id": "222"' <<<"$msgs" | grep -c message_thread_id || true)" 0
+text="$(head -1 "$T/sent.jsonl" | python3 -c 'import json,sys; print(json.load(sys.stdin)["text"])')"
+has "notice: failed, exit code" "$text" "❌ proj-job-20261029-100000: exit 3 after 1h23m"
+has "notice: command" "$text" '$ python train.py'
+has "notice: log path" "$text" ".devbox/logs/proj-job-20261029-100000.log, last lines:"
+has "notice: last lines" "$text" "line 30 of proj-job-20261029-100000"
+eq "notice: only the last 20 lines" "$(grep -c '^line ' <<<"$text")" 17
+has "notice: progress bar split, colours gone" "$text" $'50%\ndone'
+eq "notice: no escape codes" "$(grep -c $'\033' <<<"$text" || true)" 0
+
+printf '{"111": {"%s": 99}}\n' "$P" > "$tg/topics.json"
+: > "$T/sent.jsonl"; "$DEVBOX" _job-notify proj-job-20261029-100000 >/dev/null || fail "_job-notify, deleted topic"
+eq "deleted topic: tried, then the chat itself" "$(grep '"chat_id": "111"' "$T/sent.jsonl" | python3 -c 'import json,sys; print(" ".join(str(json.loads(l).get("message_thread_id")) for l in sys.stdin))')" "99 None"
+rm "$tg/topics.json"
+: > "$T/sent.jsonl"; "$DEVBOX" _job-notify proj-job-20261027-080000 >/dev/null 2>&1 \
+  && fail "removed job: nothing to wait for" || ok "removed job: nothing to wait for"
+
+# `devbox job` with Telegram set up starts the watcher, which posts once the job ends.
+: > "$T/sent.jsonl"; s0=$SECONDS; out="$("$DEVBOX" job -- python ok.py 2>&1)" || fail "job with Telegram: $out"
+eq "job returns at once, the watcher stays behind" "$((SECONDS - s0 < 3))" 1
+j="$(grep -o 'proj-job-[0-9-]*' <<<"$out" | head -1)"
+echo "exited 0 false 2026-10-29T10:00:00Z 2026-10-29T10:00:42Z" > "$T/st/$j"
+for _ in $(seq 50); do [ "$(wc -l < "$T/sent.jsonl")" -ge 2 ] && break; sleep 0.1; done
+has "watcher posts when the job ends" "$(sent)" "✅ $j: exit 0 after 42s"
+has "watcher logs it" "$(cat .devbox/logs/notify.log 2>/dev/null)" "$j: exit 0, posted to Telegram"
+echo 'JOB_NOTIFY=off' >> .devbox.conf
+: > "$T/sent.jsonl"; rm -f .devbox/logs/notify.log; "$DEVBOX" job -- true >/dev/null 2>&1; sleep 0.5
+[ ! -e .devbox/logs/notify.log ] && ok "JOB_NOTIFY=off: no watcher" || fail "JOB_NOTIFY=off: no watcher"
+done_

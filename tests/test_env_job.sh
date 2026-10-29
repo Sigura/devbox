@@ -105,7 +105,13 @@ eq "job: no ports" "$(grep -c -- ' -p 127' <<<"$job" || true)" 0
 has "job: tells where the log is" "$out" ".devbox/logs/proj-job-"
 has "ls lists jobs" "$("$DEVBOX" ls)" "proj-job-1"
 has "ls shows exit code" "$("$DEVBOX" ls)" "exited(3)"
-has "job needs a command" "$("$DEVBOX" job 2>&1 || true)" "job -- CMD"
+has "job needs a command" "$("$DEVBOX" job 2>&1 || true)" "-- CMD..."
+
+# profile.sh: a venv env (ENV_SETUP with uv venv) is activated as a venv; uv keeps Pythons on the cache volume.
+venv="$T/venv"; mkdir -p "$venv/bin"; echo 'home = /usr/bin' > "$venv/pyvenv.cfg"
+echo 'export VIRTUAL_ENV="'"$venv"'" PROMPT_SEEN="${VIRTUAL_ENV_DISABLE_PROMPT:-}"' > "$venv/bin/activate"
+out="$(DEVBOX_CONDA_ENV="$venv" bash -c '. "$1"; echo "$VIRTUAL_ENV $PROMPT_SEEN $UV_PYTHON_INSTALL_DIR $UV_LINK_MODE"' _ "$ROOT/profile.sh")"
+eq "profile: venv activated, uv dirs" "$out" "$venv 1 $HOME/.cache/uv/python copy"
 
 # Without ENV_SETUP and without the env: a clear error, no container.
 printf 'GPUS=none\nCONDA_ROOT=%s\nCONDA_ENV=%s/nope\n' "$T/conda" "$T" > .devbox.conf
