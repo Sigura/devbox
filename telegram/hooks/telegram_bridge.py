@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import json
 import os
+import socket
 import sys
 import urllib.request
 
@@ -35,7 +36,8 @@ def main():
     if pid is None:
         return 0
     try:
-        with open(os.path.join(state_dir, f"bridge-{pid}.json")) as f:
+        # Host name + pid, as the server writes it: pids repeat across devbox containers.
+        with open(os.path.join(state_dir, f"bridge-{socket.gethostname()}-{pid}.json")) as f:
             bridge = json.load(f)
     except FileNotFoundError:
         # No Telegram server in this session.

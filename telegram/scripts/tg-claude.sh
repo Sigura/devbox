@@ -11,14 +11,16 @@ if [ "${1:-}" = -s ]; then
 fi
 
 STATE_DIR="${TELEGRAM_STATE_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/channels/telegram}"
-# Keyed by our pid: several wrappers can share one state dir (one bot, a topic per session).
-RESTART_FILE="$STATE_DIR/restart-$$"
-RESTARTED_FILE="$STATE_DIR/restarted-$$"
+# Keyed by host name + pid: several wrappers share one state dir (one bot, a topic per session),
+# including wrappers in devbox containers, where pids repeat across containers.
+WRAPPER_ID="${HOSTNAME:-$(hostname)}-$$"
+RESTART_FILE="$STATE_DIR/restart-$WRAPPER_ID"
+RESTARTED_FILE="$STATE_DIR/restarted-$WRAPPER_ID"
 
 command -v claude >/dev/null || { echo "tg-claude: claude not found in PATH" >&2; exit 1; }
 [ -d "$STATE_DIR" ] || { echo "tg-claude: $STATE_DIR missing — run TELEGRAM_STATE_DIR=$STATE_DIR claude, then /telegram:configure <token>" >&2; exit 1; }
 
-export TG_CLAUDE_WRAPPER=$$
+export TG_CLAUDE_WRAPPER="$WRAPPER_ID"
 rm -f "$RESTART_FILE"
 extra=()
 

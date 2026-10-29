@@ -14,8 +14,12 @@ from VS Code.
   - Outbound traffic is limited to a domain allowlist.
   - Files that would later run on the host (git hooks, `.git/config`, Claude hooks and settings)
     are read-only.
-- **Telegram.** [`tg-claude.sh`](tg-claude.sh) runs in tmux, with `/restart` support and one bot or
-  topic per container.
+- **Telegram, one bot for everything.** Each project gets its own DM topic. A single poller runs
+  in a small daemon container; sessions in containers and on the host share it. `/restart`, `/new`
+  and `/resume` work, and questions and tool events reach Telegram. See [telegram/](telegram/README.md).
+- **House rules for Claude.** [`devbox-rules.md`](devbox-rules.md) is appended to Claude's prompt
+  in every container: use samples, print full runs instead of starting them, don't push, don't
+  work around the sandbox. The project's and your own CLAUDE.md take precedence.
 - **Develop on samples, run at full size.**
   - `--samples DIR:100` symlinks a reproducible random sample of a dataset, kept out of git.
   - `devbox run -- …` starts the full job in the same env, with logs.
@@ -61,6 +65,12 @@ devbox attach        # tmux with Claude; detach with C-b d
 | `devbox images` / `prune [--cache]` | tags and who uses them / clean up stopped containers, old tags, caches |
 | `devbox stop\|down\|restart --all` | whole fleet |
 
+| Telegram ([setup](telegram/README.md)) | |
+|---|---|
+| `devbox tg install` | copy `telegram/` scripts and hooks into `~/.claude`, patch the plugin |
+| `devbox tg check` | token, topics on, paired chats, patch, daemon |
+| `devbox tg up\|down\|restart\|status\|logs` | the daemon container (`devbox up` starts it when needed) |
+
 The container name is the project folder name (plus `-<session>` with `-s`). Every setting is in
 [`devbox.conf.example`](devbox.conf.example).
 
@@ -72,6 +82,13 @@ project files that you later run on the host, shared `~/.claude`, and VS Code De
 forwarding your git credentials by default (turn that off, see
 [VS Code](docs/design.md#36-vs-code)). **Patient data:** anything Claude reads goes to the API, so
 sample from anonymised datasets.
+
+## Who decides what Claude does
+1. The **project's CLAUDE.md**, for its conventions and guardrails.
+2. **Your `~/.claude/CLAUDE.md`**, for personal preferences.
+3. **[`devbox-rules.md`](devbox-rules.md)**, the container defaults. These apply only where the two
+   above say nothing. Use `CLAUDE_RULES=none` or `CLAUDE_RULES=/path/to/rules.md` in
+   `.devbox.conf` to replace them.
 
 ## Development
 ```bash

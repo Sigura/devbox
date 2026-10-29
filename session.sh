@@ -10,6 +10,9 @@ args=()
 [ -n "${DEVBOX_TG_BOT:-}" ] && args+=(-s "$DEVBOX_TG_BOT")
 # shellcheck disable=SC2206  # flags are simple words, split on purpose
 args+=(${DEVBOX_CLAUDE_ARGS:-} ${DEVBOX_RESUME:-})
+# Container defaults for Claude (devbox-rules.md); project and user CLAUDE.md take precedence.
+rules="${DEVBOX_RULES:-/etc/devbox/CLAUDE.md}"
+[ "$rules" != none ] && [ -f "$rules" ] && args+=(--append-system-prompt "$(cat "$rules")")
 
 tmux new-session -d -s claude -n claude -c "$DEVBOX_PROJECT" \
   "tg-claude.sh $(printf '%q ' "${args[@]}"); echo 'claude stopped; this is a shell'; exec bash -l"

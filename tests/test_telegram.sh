@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Telegram patch: the daemon refuses to start next to a live daemon whose pid it can't see
+# (another container), recovers from a dead one, and the hook bridge file name matches.
+. "$(dirname "$0")/lib.sh"
+echo "test_telegram"
+command -v bun >/dev/null || { echo "  skip (no bun; CI runs it)"; exit 0; }
+
+DAEMON="$ROOT/telegram/scripts/tg-daemon.ts"
+export TELEGRAM_STATE_DIR="$T/state" TELEGRAM_BOT_TOKEN=test-token
+mkdir -p "$TELEGRAM_STATE_DIR"
+sock="$TELEGRAM_STATE_DIR/daemon.sock" pidf="$TELEGRAM_STATE_DIR/daemon.pid"
+wait_for() { for _ in $(seq 50); do eval "$1" && return 0; sleep 0.1; done; return 1; }
+
+bun "$DAEMON" 2>"$T/a.log" & a=$!
+wait_for '[ -S "$sock" ]' && ok "daemon listens" || fail "daemon listens: $(cat "$T/a.log")"
+
+timeout 10 bun "$DAEMON" 2>"$T/b.log"; eq "same-namespace twin exits 0" "$?" 0
+has "twin says why" "$(cat "$T/b.log")" "another daemon is running"
+
+echo 999999 > "$pidf"   # holder pid from another pid namespace: not in our /proc
+timeout 10 bun "$DAEMON" 2>"$T/c.log"; eq "other-namespace twin exits 0" "$?" 0
+has "live socket counts" "$(cat "$T/c.log")" "another daemon is running"
+kill -0 "$a" 2>/dev/null && ok "first daemon untouched" || fail "first daemon untouched"
+
+kill "$a"; wait "$a" 2>/dev/null || true
+echo 999999 > "$pidf"; : > "$sock" 2>/dev/null || true   # dead daemon: stale pid file
+bun "$DAEMON" 2>"$T/d.log" & d=$!
+wait_for 'grep -q listening "$T/d.log"' && ok "takes over from a dead daemon" || fail "takes over: $(cat "$T/d.log")"
+eq "pid file is ours" "$(cat "$pidf")" "$d"
+kill "$d"; wait "$d" 2>/dev/null || true
+
+# Hook and server agree on bridge-<host>-<pid>.json
+grep -q 'bridge-${hostname()}-${claudePid}.json' "$ROOT/telegram/scripts/telegram-patch/ours.ts" \
+  && grep -q 'bridge-{socket.gethostname()}-{pid}.json' "$ROOT/telegram/hooks/telegram_bridge.py" \
+  && ok "bridge file names match" || fail "bridge file names match"
+bun build --no-bundle "$ROOT/telegram/scripts/telegram-patch/ours.ts" >/dev/null && ok "server.ts parses" || fail "server.ts parses"
+done_

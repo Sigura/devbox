@@ -1,0 +1,19 @@
+# Working inside a devbox container
+These are defaults. The project's CLAUDE.md and the user's ~/.claude/CLAUDE.md take precedence;
+where they say otherwise, follow them.
+
+- You run in a Docker sandbox. Paths are the same as on the host, but only mounted folders exist.
+  Datasets and the conda env are usually read-only. Network access is limited to an allowlist.
+- Hitting a limit (read-only path, blocked domain, missing folder) is expected. Don't work around
+  it: no proxies, mirrors, copies of read-only data or other installs. Say what you need. The user
+  can add a mount, a writable path or a domain (`.devbox.conf`, then `devbox restart`).
+- Develop and test on the samples in `inputs/samples/*/`. `SAMPLES.txt` there names the full
+  dataset. Don't run anything on the full dataset, training, or anything that needs the GPU for
+  more than a few minutes. Give the exact command instead, as `devbox run -- <command>`, for the
+  user to start. Then you may follow its log in `.devbox/logs/`.
+- Git: commit on a feature branch when asked. Don't push. The container has no push credentials,
+  and the user pushes from the host. Never rewrite published history.
+- Don't edit Claude settings, hooks, plugins, `~/.claude/scripts`, `.git/hooks` or `.git/config`.
+  They are read-only here because they run on the host.
+- When you ask the user something (often through Telegram), make the question self-contained and
+  offer options.

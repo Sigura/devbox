@@ -15,9 +15,19 @@ CONDA_ROOT=$T/conda
 CONDA_ENV=base
 SHM_SIZE=64m
 CLAUDE_ARGS=""
+TG_BOT=smoketest
 EOF
 NAME=smokeproj
-trap '"$DEVBOX" down >/dev/null 2>&1; rm -rf "$T"' EXIT
+
+# Telegram daemon with a throwaway bot dir (a real ~/.claude/channels/telegram is never touched).
+TG_STATE="$HOME/.claude/channels/telegram-smoketest" TG_SCRIPT="$HOME/.claude/scripts/tg-daemon.ts"
+mkdir -p "$TG_STATE" "$(dirname "$TG_SCRIPT")"; echo 'TELEGRAM_BOT_TOKEN=0:smoke' > "$TG_STATE/.env"
+made_script=""; [ -f "$TG_SCRIPT" ] || { cp "$ROOT/telegram/scripts/tg-daemon.ts" "$TG_SCRIPT"; made_script=1; }
+cleanup() {
+  "$DEVBOX" down >/dev/null 2>&1; docker rm -f devbox-tg-smoketest >/dev/null 2>&1
+  rm -rf "$TG_STATE"; [ -z "$made_script" ] || rm -f "$TG_SCRIPT"; rm -rf "$T"
+}
+trap cleanup EXIT
 
 docker image inspect devbox-claude:latest >/dev/null 2>&1 || "$DEVBOX" build
 "$DEVBOX" up
@@ -33,11 +43,23 @@ eq "HOME owned by user" "$(docker exec "$NAME" stat -c %u "$HOME")" "$(id -u)"
 eq "login shell starts in project" "$(ux bash -lc pwd)" "$proj"
 has "claude installed" "$(ux bash -lc 'claude --version')" "Claude Code"
 has "bun installed" "$(ux bash -lc 'bun --version')" "."
+has "python3 installed (hooks)" "$(ux python3 --version)" "Python 3"
+has "claude takes --append-system-prompt" "$(ux bash -lc 'claude --help')" "--append-system-prompt"
+has "rules in the image" "$(ux cat /etc/devbox/CLAUDE.md)" "devbox container"
 ux touch "$proj/made-inside"
 eq "files owned by host user" "$(stat -c %u "$proj/made-inside")" "$(id -u)"
 eq "git hooks read-only" "$(ux sh -c "touch '$proj/.git/hooks/x' 2>/dev/null && echo rw || echo ro")" ro
 has "VS Code remoteUser label" "$(docker inspect -f '{{index .Config.Labels "devcontainer.metadata"}}' "$NAME")" "\"remoteUser\":\"$(id -un)\""
 eq "no capabilities left" "$(ux sh -c 'grep CapEff /proc/self/status' | awk '{print $2}')" 0000000000000000
+
+# Telegram: daemon container up, its socket reachable from the project container.
+eq "tg daemon container running" "$(docker inspect -f '{{.State.Running}}' devbox-tg-smoketest 2>/dev/null)" true
+for _ in $(seq 30); do [ -S "$TG_STATE/daemon.sock" ] && break; sleep 1; done
+[ -S "$TG_STATE/daemon.sock" ] && ok "tg socket on the host" || { fail "tg socket on the host"; docker logs devbox-tg-smoketest; }
+eq "tg daemon runs as host user" "$(docker exec devbox-tg-smoketest ps -C bun -o uid= | sort -u | tr -d ' ')" "$(id -u)"
+has "project uses external daemon" "$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$NAME")" "TG_DAEMON_EXTERNAL=1"
+eq "project reaches the daemon socket" "$(ux bun -e 'require("net").connect(process.argv[1]).on("connect",()=>{console.log("ok");process.exit(0)}).on("error",e=>{console.log(e.code);process.exit(1)})' "$TG_STATE/daemon.sock")" ok
+eq "claude scripts dir read-only" "$(ux sh -c "touch '$TG_SCRIPT' 2>/dev/null && echo rw || echo ro")" ro
 
 if [ "$FIREWALL" = 1 ]; then
   if ux curl -sS -m 8 -o /dev/null https://example.com 2>/dev/null; then fail "blocks example.com"; else ok "blocks example.com"; fi

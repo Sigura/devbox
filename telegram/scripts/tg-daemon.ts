@@ -8,7 +8,7 @@
 // Socket protocol, one JSON object per line:
 //   session → daemon  {type: 'hello', pid, cwd, notice, silent}
 //   daemon → session  {type: 'topic', name, threads: {chat_id: thread_id}} | {type: 'update', update} | {type: 'error', message}
-import { createServer, type Socket } from 'net'
+import { createServer, connect, type Socket } from 'net'
 import { readFileSync, writeFileSync, rmSync, renameSync, linkSync } from 'fs'
 import { homedir } from 'os'
 import { join, basename } from 'path'
@@ -40,8 +40,20 @@ function isDaemon(pid: number): boolean {
   }
 }
 
+// A daemon in another container (devbox) has a pid we can't see in /proc,
+// so a live socket also counts as "another daemon is running".
+function socketAlive(): Promise<boolean> {
+  return new Promise(resolve => {
+    const s = connect(SOCKET)
+    const done = (alive: boolean) => { s.destroy(); resolve(alive) }
+    s.on('connect', () => done(true))
+    s.on('error', () => done(false))
+    s.setTimeout(1000, () => done(false))
+  })
+}
+
 // link() is atomic and fails if the target exists, so the pid file is never seen half-written.
-function claimPidFile(): boolean {
+async function claimPidFile(): Promise<boolean> {
   const tmp = `${PID_FILE}.${process.pid}`
   writeFileSync(tmp, String(process.pid), { mode: 0o600 })
   try {
@@ -53,7 +65,7 @@ function claimPidFile(): boolean {
         if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
       }
       const holder = parseInt(readFileSync(PID_FILE, 'utf8'), 10)
-      if (isDaemon(holder)) return false
+      if (isDaemon(holder) || await socketAlive()) return false
       rmSync(PID_FILE, { force: true })
     }
     return false
@@ -62,7 +74,7 @@ function claimPidFile(): boolean {
   }
 }
 
-if (!claimPidFile()) {
+if (!(await claimPidFile())) {
   log('another daemon is running')
   process.exit(0)
 }

@@ -15,8 +15,19 @@ make smoke   # real image build + container checks; needs Docker, CI runs it
 - The container never gets ~/.ssh, ~/.aws, the docker socket or push credentials.
 - Container labels `devbox`, `devbox.project`, `devbox.session` identify our containers; never touch one whose
   `devbox.project` differs (`mine()`).
+- telegram/ is a patch of the official plugin: keep `ours.ts` changes minimal, and record each one in telegram/README.md.
 - Settings live in `.devbox.conf` (sourced bash). New settings get a default in `devbox` and a line in
   devbox.conf.example and the README.
+
+## Git workflow (preferred actions)
+- `master` is the default branch. Work on a feature branch (`feat/...`, `fix/...`) and open a PR to `master`, which needs one review.
+- Commit when a change passes `make check`. Push only your own feature branch, never `master`. Never rewrite pushed history.
+- CI (`check` + `smoke` on a real Docker daemon) must be green before asking for review. When it's red, fix the cause and don't
+  re-run blindly.
+
+## Instructions inside devbox containers
+Claude in a container gets devbox-rules.md appended to its prompt (`CLAUDE_RULES`). The project's CLAUDE.md and the user's
+~/.claude/CLAUDE.md take precedence; devbox-rules.md only fills gaps. Keep it short, generic, and free of project specifics.
 
 ## Conventions
 - Commits `type(scope): message`. New commands go into the `devbox` usage header (it is the help text),

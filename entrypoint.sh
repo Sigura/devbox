@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # PID 1 (under docker --init), starts as root with only SETUID/SETGID/CHOWN (+NET_ADMIN/NET_RAW
 # for the firewall): creates the host user (DEVBOX_UID/GID/USER, HOME), applies the optional
-# egress firewall, then drops to that user for good.
+# egress firewall, then drops to that user for good and runs session.sh, or the given command
+# (the Telegram daemon container).
 set -euo pipefail
 : "${DEVBOX_UID:?}" "${DEVBOX_GID:?}" "${DEVBOX_USER:?}" "${HOME:?}"
 
@@ -14,4 +15,5 @@ DEVBOX_USER="$(getent passwd "$DEVBOX_UID" | cut -d: -f1)"; export DEVBOX_USER
 for d in "$HOME" "$HOME/.cache" "$HOME/.vscode-server"; do mkdir -p "$d"; [ "$(stat -c %u "$d")" = "$DEVBOX_UID" ] || chown "$DEVBOX_UID:$DEVBOX_GID" "$d"; done
 
 [ "${DEVBOX_FIREWALL:-0}" = 1 ] && /usr/local/bin/firewall.sh
-exec setpriv --reuid="$DEVBOX_UID" --regid="$DEVBOX_GID" --init-groups --inh-caps=-all /usr/local/bin/session.sh
+[ $# -gt 0 ] || set -- /usr/local/bin/session.sh
+exec setpriv --reuid="$DEVBOX_UID" --regid="$DEVBOX_GID" --init-groups --inh-caps=-all "$@"

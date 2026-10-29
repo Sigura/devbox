@@ -26,7 +26,10 @@ FIREWALL=1
 ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com generativelanguage.googleapis.com"
 
 # CONTAINER_NAME=ps          # default: the project folder name
-TG_BOT=perfectsmile             # separate bot (or topic) per concurrently running container
+# TG_BOT=perfectsmile           # own bot for this project; default: the shared bot, one topic per project
+# TG_DAEMON=off                 # don't start the Telegram daemon container (default: auto)
+# CLAUDE_RULES=none             # drop devbox-rules.md, or CLAUDE_RULES=/path/to/rules.md
+# PROTECT_PLUGINS=0             # only if a plugin must write into ~/.claude/plugins
 CLAUDE_ARGS="--dangerously-skip-permissions"   # acceptable only with FIREWALL=1 and ro data
 
 # Random samples to develop on: N top-level entries of each DIR -> inputs/samples/<DIR name>/

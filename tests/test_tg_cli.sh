@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# devbox tg + up wiring against a stub docker: daemon container args, project container env,
+# read-only protections, Claude rules, and tg install into ~/.claude.
+. "$(dirname "$0")/lib.sh"
+echo "test_tg_cli"
+
+mkdir -p "$T/bin" "$T/proj"; (cd "$T/proj" && git init -q)
+export STUB_LOG="$T/docker.log"
+cat > "$T/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "docker $*" >> "$STUB_LOG"
+case "$1 ${2:-}" in
+  "image inspect") exit 0 ;;   # image exists
+  "inspect "*) exit 1 ;;       # no containers yet
+esac
+exit 0
+STUB
+chmod +x "$T/bin/docker"; export PATH="$T/bin:$PATH"
+cd "$T/proj" || exit 1
+printf 'GPUS=none\nCONDA_ROOT=%s\nCONDA_ENV=base\n' "$T/conda" > .devbox.conf; mkdir -p "$T/conda"
+
+# Without telegram/ installed: no daemon, no external flag.
+"$DEVBOX" up >/dev/null
+eq "no daemon without tg install" "$(grep -c 'devbox-tg' "$STUB_LOG" || true)" 0
+
+# Installed + configured: daemon container first, then the project with TG_DAEMON_EXTERNAL.
+mkdir -p "$HOME/.claude/scripts" "$HOME/.claude/channels/telegram" "$HOME/.claude/plugins" "$HOME/.claude/hooks"
+touch "$HOME/.claude/scripts/tg-daemon.ts" "$HOME/.claude/settings.json"
+echo 'TELEGRAM_BOT_TOKEN=1:x' > "$HOME/.claude/channels/telegram/.env"
+: > "$STUB_LOG"; "$DEVBOX" up >/dev/null
+tg="$(grep -- '--name devbox-tg ' "$STUB_LOG" || true)"; prj="$(grep -- '--name proj ' "$STUB_LOG" || true)"
+has "daemon container started" "$tg" "--restart unless-stopped"
+has "daemon runs tg-daemon.ts" "$tg" "tg-daemon.ts"
+has "daemon sees only the state dir" "$tg" "-v $HOME/.claude/channels/telegram:$HOME/.claude/channels/telegram "
+eq "daemon has no full ~/.claude" "$(grep -c -- "-v $HOME/.claude:" <<<"$tg" || true)" 0
+has "project uses external daemon" "$prj" "TG_DAEMON_EXTERNAL=1"
+eq "daemon started before project" "$(grep -n -- '--name devbox-tg \|--name proj ' "$STUB_LOG" | cut -d: -f1 | tr '\n' ' ')" "$(grep -n -- '--name devbox-tg ' "$STUB_LOG" | cut -d: -f1) $(grep -n -- '--name proj ' "$STUB_LOG" | cut -d: -f1) "
+for m in scripts plugins hooks settings.json; do
+  has "claude $m read-only" "$prj" "$HOME/.claude/$m:$HOME/.claude/$m:ro"
+done
+
+: > "$STUB_LOG"; printf 'TG_DAEMON=off\nPROTECT_PLUGINS=0\nCLAUDE_RULES=none\n' >> .devbox.conf; "$DEVBOX" up >/dev/null
+prj="$(cat "$STUB_LOG")"
+eq "TG_DAEMON=off" "$(grep -c 'devbox-tg\|TG_DAEMON_EXTERNAL' <<<"$prj" || true)" 0
+eq "PROTECT_PLUGINS=0" "$(grep -c "plugins:ro" <<<"$prj" || true)" 0
+has "CLAUDE_RULES=none" "$prj" "DEVBOX_RULES=none"
+
+# session.sh passes the rules file to claude
+grep -q -- '--append-system-prompt "$(cat "$rules")"' "$ROOT/session.sh" && ok "session appends rules" || fail "session appends rules"
+grep -q 'COPY devbox-rules.md /etc/devbox/CLAUDE.md' "$ROOT/Dockerfile" && ok "image ships rules" || fail "image ships rules"
+
+# tg install: copies scripts + hooks, keeps a changed file as .bak, fails cleanly without the plugin
+echo old > "$HOME/.claude/scripts/tg-claude.sh"
+out="$("$DEVBOX" tg install 2>&1 || true)"
+eq "install copies daemon" "$(cmp -s "$ROOT/telegram/scripts/tg-daemon.ts" "$HOME/.claude/scripts/tg-daemon.ts" && echo same)" same
+[ -x "$HOME/.claude/scripts/tg-claude.sh" ] && ok "wrapper executable" || fail "wrapper executable"
+eq "changed file kept as .bak" "$(cat "$HOME/.claude/scripts/tg-claude.sh.bak")" old
+[ -f "$HOME/.claude/hooks/telegram_bridge.py" ] && ok "hook installed" || fail "hook installed"
+has "says plugin is missing" "$out" "plugin not patched yet"
+python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$ROOT/telegram/settings.telegram.json" && ok "settings snippet is JSON" || fail "settings snippet is JSON"
+done_

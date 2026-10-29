@@ -20,7 +20,7 @@ import { Bot, InlineKeyboard, InputFile, type Context } from 'grammy'
 import type { ReactionTypeEmoji } from 'grammy/types'
 import { randomBytes } from 'crypto'
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, statSync, renameSync, realpathSync, chmodSync, openSync, closeSync, existsSync } from 'fs'
-import { homedir, tmpdir } from 'os'
+import { homedir, hostname, tmpdir } from 'os'
 import { execFileSync, spawn, spawnSync } from 'child_process'
 import { connect, type Socket } from 'net'
 import { join, extname, sep } from 'path'
@@ -1396,11 +1396,14 @@ function startBridge(claudePid: number, cwd: string): void {
       return new Response(null, { status: 204 })
     },
   })
-  bridgeFile = join(STATE_DIR, `bridge-${claudePid}.json`)
+  // Host name too: pids repeat across containers that share this state dir (devbox).
+  bridgeFile = join(STATE_DIR, `bridge-${hostname()}-${claudePid}.json`)
   writeFileSync(bridgeFile, JSON.stringify({ port: server.port, secret: BRIDGE_SECRET }) + '\n', { mode: 0o600 })
 }
 
 function spawnDaemon(): void {
+  // devbox runs the daemon in its own container; sessions in project containers only reconnect.
+  if (process.env.TG_DAEMON_EXTERNAL === '1') return
   const log = openSync(join(STATE_DIR, 'daemon.log'), 'a', 0o600)
   spawn(process.execPath, [DAEMON], { detached: true, stdio: ['ignore', log, log] }).unref()
   closeSync(log)

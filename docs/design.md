@@ -77,7 +77,7 @@ Docker can't add mounts to a running container. Two options:
 - tmux is the session layer: `devbox attach` / `C-b d`. Claude survives your SSH disconnect.
 - Your `tg-claude.sh` restart loop runs unchanged inside window 0. `/restart` from Telegram works. When claude exits for good, the window drops to a shell and the container stays up.
 - `devbox down` removes the container. History stays in `~/.claude`, so `devbox up --continue` (or `--resume <id>`) picks it up.
-- **Telegram: one bot per concurrently polling process.** Two processes calling `getUpdates` with the same token get `409 Conflict`. Set `TG_BOT=<name>` per container (your `-s` mechanism), or one bot with a topic per session as your script already supports. Also stop the host-side `tg-claude` for that bot.
+- **Telegram: one poller per token.** Two processes calling `getUpdates` with the same token get `409 Conflict`. The topic-mode patch in [telegram/](../telegram/README.md) solves this with a single daemon (its own container, `devbox-tg`) and one DM topic per project. Project containers and host sessions connect to it through a socket in `~/.claude/channels/telegram`. Sharing that state dir across pid namespaces needed small fixes, listed in that README. `TG_BOT=<name>` still gives a project a separate bot.
 - Upgrades: `devbox upgrade` (optionally `CLAUDE_VERSION=x.y.z devbox upgrade`) builds a new image and restarts the running containers on it with `--continue`. Auto-update is disabled in the container, so the version is reproducible.
 
 ### 3.5 One image, many containers: the management commands
@@ -131,7 +131,7 @@ Escape vectors that remain, and the mitigation for each:
 
 1. **Code that later runs on the host.** The project is rw, so anything Claude writes there can execute when *you* run it on the host:
    - `.git/hooks/*`, and `.git/config` (`core.hooksPath`, `core.fsmonitor` run commands): these are mounted **ro** (`PROTECT_HOST=1`).
-   - `~/.claude/settings.json` hooks and `~/.claude/hooks/`: run by your host claude unsandboxed, so also mounted **ro**. Side effect: `/plugin install` or settings changes must be made on the host.
+   - `~/.claude/settings.json` hooks, `~/.claude/hooks/`, `~/.claude/scripts/` and `~/.claude/plugins/` (`PROTECT_PLUGINS`): run by your host claude unsandboxed, so they're mounted **ro**. Side effect: `/plugin install`, plugin updates, `tg-patch.sh` and settings changes must be made on the host.
    - Makefile, `scripts/*.sh`, `.envrc`, notebooks: visible in `git diff`. Review the diff before running anything on the host. Prefer to run project code *in the devbox* (`devbox sh`).
 2. **`~/.claude` is shared rw.** The container sees all your Claude history and the OAuth token. For stricter isolation, use a separate config dir (`-v ~/.claude-box:$HOME/.claude`) plus a long-lived token from `claude setup-token` in `ENV_FILE` (`CLAUDE_CODE_OAUTH_TOKEN=…`). The cost is that history isn't shared with the host.
    `~/.claude.json` isn't bind-mounted as a single file because atomic rename-writes fail on single-file bind mounts. Instead `CLAUDE_CONFIG_DIR=~/.claude` keeps it inside the dir; user-scoped MCP servers from the host `~/.claude.json` must be re-added once. (Verify on your Claude Code version.)
@@ -159,4 +159,5 @@ Other things worth adding:
 ## 6. Testing
 - `make check`: shellcheck plus unit tests (`tests/test_*.sh`). No Docker needed. `samples` is tested on a fake 500-case dataset (seed reproducibility, symlink/copy, N > total, names with spaces, git exclude, refusing foreign dirs). Naming, the ownership guard and the fleet commands are tested against a stub `docker`.
 - `make smoke` (and CI): builds the image, runs `devbox up` on a throwaway project with and without the firewall, and checks the user, paths, ownership, read-only hooks, dropped capabilities, the VS Code label, egress, and stop/up.
-- Not covered by CI: GPUs, a real conda env, the Telegram bot and VS Code attach. Check those by hand on the workstation (rollout step 1).
+- `tests/test_telegram.sh` runs the real daemon under Bun. It refuses to start next to a live daemon whose pid it can't see (another container) and takes over from a dead one; the original starts a second poller. The smoke test also starts the daemon container and connects to its socket from a project container.
+- Not covered by CI: GPUs, a real conda env, talking to a real bot, and VS Code attach. Check those by hand on the workstation (rollout step 1).

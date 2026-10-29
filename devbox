@@ -27,6 +27,10 @@
 #         devbox upgrade               build, then restart running containers on it (--continue)
 #         devbox images                image tags, size, used by
 #         devbox prune [--cache]       remove stopped containers, unused old tags, stale mount dirs
+# Telegram (topic mode, telegram/): one bot, one daemon container, a topic per project
+#         devbox tg install            copy telegram/ scripts+hooks into ~/.claude, patch the plugin
+#         devbox tg check              token, topics on, paired chats, patch, daemon
+#         devbox tg up|down|restart|status|logs   the daemon container (`up` starts it on demand)
 set -euo pipefail
 shopt -s extglob
 
@@ -75,9 +79,12 @@ ENV_FILE=""              # secrets: GEMINI_API_KEY=..., never in the image or CL
 FIREWALL=1
 ALLOW_DOMAINS=""
 CONTAINER_NAME=""        # default: project folder name
-TG_BOT=""                # tg-claude.sh -s <bot>; give every concurrent container its own bot/topic
+TG_BOT=""                # empty: the shared bot (topic per project); NAME: own bot in channels/telegram-NAME
+TG_DAEMON=auto           # auto: run the topic daemon in its own container when telegram/ is installed; off
+CLAUDE_RULES=default     # default: devbox-rules.md appended to Claude's prompt; none; or a path
 CLAUDE_ARGS="--permission-mode acceptEdits"
-PROTECT_HOST=1           # ro-overlay files that would run on the host later (hooks, settings)
+PROTECT_HOST=1           # ro-overlay files that would run on the host later (hooks, settings, scripts)
+PROTECT_PLUGINS=1        # also ~/.claude/plugins ro; set 0 if a plugin must write its own dir
 BASE=""
 SAMPLES=()               # "DIR[:N]" entries, e.g. "/mnt/ml2datasets/segm:100"
 SAMPLES_N=100            # default N
@@ -94,7 +101,7 @@ IMAGE="${IMAGE:-$IMAGE_REPO:latest}"
 # Container name = project folder name (+ -session); CONTAINER_NAME in .devbox.conf overrides it.
 NAME="${CONTAINER_NAME:-$(basename "$PROJECT")}${SESSION:+-$SESSION}"
 NAME="$(printf '%s' "$NAME" | tr -c 'a-zA-Z0-9_.-' '-' | sed 's/^[^a-zA-Z0-9]*//')"
-case "$cmd" in build|upgrade|ls|stats|images|prune) ;;   # fleet commands work from any dir
+case "$cmd" in build|upgrade|ls|stats|images|prune|tg) ;;   # fleet commands work from any dir
   *) [ -n "$NAME" ] || die "can't make a container name from $PROJECT; set CONTAINER_NAME" ;; esac
 LIVE_DIR="$HOME/.devbox/mounts/$NAME"
 
@@ -238,6 +245,72 @@ parse_opts() {
 
 fill_samples() { local s; for s in "${SAMPLES[@]}"; do sample "$s"; done; }
 
+# --- Telegram topic daemon -----------------------------------------------------------------
+TG_STATE="$HOME/.claude/channels/telegram${TG_BOT:+-$TG_BOT}"
+TG_NAME="devbox-tg${TG_BOT:+-$TG_BOT}"
+TG_DAEMON_TS="$HOME/.claude/scripts/tg-daemon.ts"
+tg_wanted() { [ "$TG_DAEMON" != off ] && [ -f "$TG_DAEMON_TS" ] && [ -f "$TG_STATE/.env" ]; }
+tg_running() { [ "$(docker inspect -f '{{.State.Running}}' "$TG_NAME" 2>/dev/null)" = true ]; }
+
+# The single getUpdates poller for this bot. It only needs the bot's state dir (socket, topics,
+# access, token) and the daemon script; it reaches nothing but the network allowlist.
+tg_up() {
+  [ -f "$TG_DAEMON_TS" ] || die "tg: $TG_DAEMON_TS missing — devbox tg install"
+  [ -f "$TG_STATE/.env" ] || die "tg: $TG_STATE/.env missing — /telegram:configure <token> in claude first"
+  if docker inspect "$TG_NAME" >/dev/null 2>&1; then
+    tg_running || docker start "$TG_NAME" >/dev/null; return 0
+  fi
+  docker image inspect "$IMAGE" >/dev/null 2>&1 || build
+  local a=(run -d --init --name "$TG_NAME" --hostname "$TG_NAME" --restart unless-stopped
+    --label devbox.tg=1 --label devbox.tg.state="$TG_STATE"
+    --security-opt no-new-privileges --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add CHOWN
+    --memory 512m --pids-limit 256
+    -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)"
+    -e TELEGRAM_STATE_DIR="$TG_STATE"
+    -v "$TG_STATE:$TG_STATE" -v "$HOME/.claude/scripts:$HOME/.claude/scripts:ro")
+  [ "$FIREWALL" = 1 ] && a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=1)
+  # The daemon exits after 10 idle minutes; the restart policy brings it back.
+  docker "${a[@]}" "$IMAGE" bash -c 'set -a; . "$TELEGRAM_STATE_DIR/.env"; set +a; exec bun "$HOME/.claude/scripts/tg-daemon.ts"' >/dev/null
+  echo "devbox: started $TG_NAME (Telegram daemon for $TG_STATE)"
+}
+
+tg_install() {
+  local src="$DEVBOX_DIR/telegram" f dst
+  mkdir -p "$HOME/.claude/scripts/telegram-patch" "$HOME/.claude/hooks"
+  while read -r f; do
+    dst="$HOME/.claude/${f#"$src"/}"
+    if [ -f "$dst" ] && ! cmp -s "$f" "$dst"; then cp -p "$dst" "$dst.bak" && echo "devbox: tg: kept your $dst as .bak"; fi
+    cp -p "$f" "$dst"
+  done < <(find "$src/scripts" "$src/hooks" -type f)
+  chmod +x "$HOME/.claude/scripts/tg-claude.sh" "$HOME/.claude/scripts/tg-patch.sh"
+  echo "devbox: tg: installed scripts and hooks into ~/.claude"
+  if bash "$HOME/.claude/scripts/tg-patch.sh" apply && bash "$HOME/.claude/scripts/tg-patch.sh" check; then
+    echo "devbox: tg: plugin patched. Add the hooks from $src/settings.telegram.json to ~/.claude/settings.json, then: devbox tg check"
+  else
+    echo "devbox: tg: plugin not patched yet. Install it in claude (/plugin install telegram@claude-plugins-official), then: bash ~/.claude/scripts/tg-patch.sh apply"
+    return 1
+  fi
+}
+
+tg_check() {
+  local rc=0 token me n
+  token="$(sed -n 's/^TELEGRAM_BOT_TOKEN=//p' "$TG_STATE/.env" 2>/dev/null | tr -d '"'"'" )"
+  if [ -z "$token" ]; then echo "  FAIL token: none in $TG_STATE/.env (/telegram:configure <token>)"; rc=1
+  else
+    me="$(curl -fsS -m 10 "https://api.telegram.org/bot$token/getMe" 2>/dev/null || true)"
+    if [ -z "$me" ]; then echo "  FAIL bot: getMe failed (token or network)"; rc=1
+    elif grep -q '"has_topics_enabled":true' <<<"$me"; then echo "  ok   bot @$(sed -n 's/.*"username":"\([^"]*\)".*/\1/p' <<<"$me"), topics on"
+    else echo "  FAIL topics are off: @BotFather → bot settings → enable topics (Threaded Mode)"; rc=1; fi
+  fi
+  n="$(tr -d ' \n' < "$TG_STATE/access.json" 2>/dev/null | grep -o '"allowFrom":\[[^]]*\]' | grep -o '"[0-9-]*"' | wc -l)"
+  if [ "$n" -gt 0 ]; then echo "  ok   $n paired chat(s)"; else echo "  FAIL no paired chat: message the bot, then /telegram:access in claude"; rc=1; fi
+  if bash "$HOME/.claude/scripts/tg-patch.sh" check 2>/dev/null; then echo "  ok   plugin patched"
+  else echo "  FAIL plugin not patched: devbox tg install"; rc=1; fi
+  if tg_running; then echo "  ok   daemon container $TG_NAME running"
+  else echo "  --   daemon container not running (devbox up starts it; or devbox tg up)"; fi
+  return $rc
+}
+
 up() {
   parse_opts "$@"; [ ${#REST[@]} -eq 0 ] || die "up: unexpected ${REST[*]}"
   fill_samples
@@ -280,20 +353,44 @@ up() {
   for p in "${PORTS[@]}"; do a+=(-p "$p"); done
   if [ "$PROTECT_HOST" = 1 ]; then
     # Things the container could edit that later execute on the host outside the sandbox.
-    for m in "$HOME/.claude/settings.json" "$HOME/.claude/hooks" "$PROJECT/.git/hooks" "$PROJECT/.git/config"; do
+    for m in "$HOME/.claude/settings.json" "$HOME/.claude/hooks" "$HOME/.claude/scripts" \
+             "$PROJECT/.git/hooks" "$PROJECT/.git/config"; do
       [ -e "$m" ] && a+=(-v "$m:$m:ro")
     done
+    [ "$PROTECT_PLUGINS" = 1 ] && [ -d "$HOME/.claude/plugins" ] && a+=(-v "$HOME/.claude/plugins:$HOME/.claude/plugins:ro")
   fi
+
+  if tg_wanted; then tg_up; a+=(-e TG_DAEMON_EXTERNAL=1); fi
+  case "$CLAUDE_RULES" in
+    default) ;;
+    none) a+=(-e DEVBOX_RULES=none) ;;
+    *) [ -f "$CLAUDE_RULES" ] || die "CLAUDE_RULES: no file $CLAUDE_RULES"
+       a+=(-e DEVBOX_RULES="$CLAUDE_RULES" -v "$CLAUDE_RULES:$CLAUDE_RULES:ro") ;;
+  esac
 
   docker "${a[@]}" "$IMAGE" >/dev/null
   echo "devbox: started $NAME — devbox ${SESSION:+-s $SESSION }attach"
 }
 
-case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples) ;; *) mine ;; esac
+case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg) ;; *) mine ;; esac
 case "$cmd" in
   build)   build "$@" ;;
   upgrade) build "$@"
-           for c in $(docker ps --filter label=devbox=1 --format '{{.Names}}'); do "$SELF" -n "$c" restart; done ;;
+           tgs="$(docker ps --filter label=devbox.tg=1 --format '{{.Names}}')"
+           for c in $tgs; do docker rm -f "$c" >/dev/null; done
+           for c in $(docker ps --filter label=devbox=1 --format '{{.Names}}'); do "$SELF" -n "$c" restart; done
+           [ -z "$tgs" ] || tg_running || tg_up ;;
+  tg)
+    case "${1:-check}" in
+      install) tg_install ;;
+      check)   tg_check ;;
+      up)      tg_up ;;
+      down)    docker rm -f "$TG_NAME" >/dev/null && echo "devbox: removed $TG_NAME" ;;
+      restart) docker rm -f "$TG_NAME" >/dev/null 2>&1 || true; tg_up ;;
+      status)  docker ps -a --filter label=devbox.tg=1 --format 'table {{.Names}}\t{{.Status}}\t{{.Label "devbox.tg.state"}}' ;;
+      logs)    exec docker logs -f "$TG_NAME" ;;
+      *)       die "tg install|check|up|down|restart|status|logs" ;;
+    esac ;;
   ls)      ls_boxes ;;
   stats)   stats ;;
   images)  images ;;
@@ -323,7 +420,7 @@ case "$cmd" in
     [ "${2:-ro}" = rw ] || sudo mount -o remount,bind,ro "$dst"
     echo "devbox: $src -> /mnt/devbox/$(basename "$src") (${2:-ro}); permanent: add it to .devbox.conf" ;;
   umount)  sudo umount "$LIVE_DIR/${1:?umount NAME}" && rmdir "$LIVE_DIR/$1" ;;
-  config)  declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT CONDA_ENV CONDA_MODE GPUS FIREWALL TG_BOT \
+  config)  declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT CONDA_ENV CONDA_MODE GPUS FIREWALL TG_BOT TG_DAEMON TG_NAME CLAUDE_RULES \
              CLAUDE_ARGS RO_MOUNTS RW_MOUNTS PORTS SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST 2>/dev/null ;;
-  *)       sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *)       sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

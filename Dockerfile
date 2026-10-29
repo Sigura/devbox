@@ -13,7 +13,7 @@ ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 LC_ALL=C.UTF-8
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl gnupg git git-lfs openssh-client tmux less vim-tiny jq zip unzip \
         procps iproute2 iptables ipset dnsutils util-linux \
-        build-essential ffmpeg libgl1 libegl1 libglib2.0-0 \
+        build-essential ffmpeg libgl1 libegl1 libglib2.0-0 python3 \
     && rm -rf /var/lib/apt/lists/*
 
 # Claude Code (node) + Bun (the Telegram channel plugin runs on Bun)
@@ -25,7 +25,8 @@ RUN curl -fsSL https://deb.nodesource.com/setup_${NODE_MAJOR}.x | bash - \
 # ubuntu:24.04 ships "ubuntu" with uid 1000, which would shadow the host user
 RUN if id -u ubuntu >/dev/null 2>&1; then userdel -r ubuntu || true; fi
 
-COPY entrypoint.sh session.sh firewall.sh tg-claude.sh /usr/local/bin/
+COPY entrypoint.sh session.sh firewall.sh telegram/scripts/tg-claude.sh /usr/local/bin/
+COPY devbox-rules.md /etc/devbox/CLAUDE.md
 COPY profile.sh /etc/profile.d/devbox.sh
 # VS Code terminals are non-login shells: they read bash.bashrc, not profile.d
 RUN echo '. /etc/profile.d/devbox.sh' >> /etc/bash.bashrc
