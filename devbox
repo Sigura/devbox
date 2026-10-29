@@ -16,6 +16,7 @@
 #   devbox [-s NAME] run -- CMD...                  long job in a new tmux window, log in .devbox/logs
 #   devbox [-s NAME] job -- CMD...                  full run in its own container: same env/mounts/GPU, no Claude
 #   devbox [-s NAME] setup [--force]                build the project env with ENV_SETUP (up/job run it when deps change)
+#   devbox ide list | import FILE|code|cursor | sync   VS Code / Cursor extensions for the containers
 #   devbox [-s NAME] restart                        recreate (picks up config/mount changes) + --continue
 #   devbox [-s NAME] mount SRC [rw]                 live-mount SRC at /mnt/devbox/<name> (needs sudo)
 #   devbox [-s NAME] umount NAME
@@ -112,6 +113,7 @@ SAMPLES_SEED=""          # empty: random; set it for a reproducible pick
 SAMPLES_COPY=0           # 0: symlink (DIR gets mounted ro); 1: copy (Claude may modify them)
 SAMPLES_REFRESH=0        # 0: keep an existing pick across up/restart; 1: pick again
 SAMPLES_ANONYMIZE=""     # command run on the host per sample with IN OUT as $1 $2; Claude sees only OUT
+IDE_EXTENSIONS=""        # VS Code / Cursor extension IDs for the containers (+ the project's .vscode/extensions.json)
 # shellcheck disable=SC1090
 for f in "$HOME/.config/devbox/default.conf" "$PROJECT/.devbox.conf"; do [ -f "$f" ] && . "$f"; done
 case "$FIREWALL" in 0|1|proxy) ;; *) die "FIREWALL must be 0, 1 or proxy" ;; esac
@@ -205,7 +207,7 @@ prune() {
     if ! docker inspect "$c" >/dev/null 2>&1 && rmdir "$d" 2>/dev/null; then echo "devbox: removed stale $d"; fi
   done
   if [ "${1:-}" = --cache ]; then
-    docker volume rm "devbox-cache-$(id -un)" "devbox-vscode-$(id -un)" >/dev/null && echo "devbox: removed cache volumes"
+    docker volume rm "devbox-cache-$(id -un)" "devbox-vscode-$(id -un)" "devbox-cursor-$(id -un)" >/dev/null && echo "devbox: removed cache volumes"
   fi
 }
 
@@ -285,6 +287,9 @@ parse_opts() {
 }
 
 fill_samples() { local s; for s in "${SAMPLES[@]}"; do sample "$s"; done; }
+
+# shellcheck source=ide.sh
+. "$DEVBOX_DIR/ide.sh"
 
 # --- Telegram topic daemon -----------------------------------------------------------------
 TG_STATE="$HOME/.claude/channels/telegram${TG_BOT:+-$TG_BOT}"
@@ -613,8 +618,8 @@ up() {
   local a=(run -d --name "$NAME" --hostname "$NAME" --label devbox=1 --label devbox.session="$SESSION"
     -e CLAUDE_CONFIG_DIR="$HOME/.claude" -e DEVBOX_CONDA_ENV="$CONDA_ENV"
     -e DEVBOX_TG_BOT="$TG_BOT" -e DEVBOX_CLAUDE_ARGS="$CLAUDE_ARGS" -e DEVBOX_RESUME="$resume"
-    -v "devbox-vscode-$(id -un):$HOME/.vscode-server"
-    --label devcontainer.metadata="[{\"remoteUser\":\"$(id -un)\"}]"
+    -v "devbox-vscode-$(id -un):$HOME/.vscode-server" -v "devbox-cursor-$(id -un):$HOME/.cursor-server"
+    -e DEVBOX_IDE_EXTENSIONS="$(ide_wanted | paste -sd' ' -)" --label devcontainer.metadata="$(ide_metadata)"
     --mount "type=bind,src=$LIVE_DIR,dst=/mnt/devbox,bind-propagation=rslave")
   box_args claude "$NAME"
   local p; for p in "${PORTS[@]}"; do a+=(-p "$p"); done
@@ -632,7 +637,7 @@ up() {
   echo "devbox: started $NAME — devbox ${SESSION:+-s $SESSION }attach"
 }
 
-case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net) ;; *) mine ;; esac
+case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net|ide) ;; *) mine ;; esac
 
 # First run on a terminal: menus instead of flags, then start over with the new settings.
 if [ "$cmd" = up ] && [ -t 0 ] && [ -t 1 ] && { [ ! -f "$HOME/.config/devbox/default.conf" ] || [ ! -f "$PROJECT/.devbox.conf" ]; }; then
@@ -678,6 +683,23 @@ case "$cmd" in
       allow)   [ -n "$NAME" ] || die "net allow: run it in a project"; shift; net_allow "$@" ;;
       *)       die "net allow|denied|log|up|down|status" ;;
     esac ;;
+  ide)
+    case "${1:-list}" in
+      list)   ide_wanted ;;
+      import) # a shared list (any format ide_ids reads) as is; your editor's through the menu
+              [ -n "${2:-}" ] || die "ide import FILE|code|cursor"
+              . "$DEVBOX_DIR/wizard.sh"
+              if [ "$2" = code ] || [ "$2" = cursor ]; then new="$(DEVBOX_IDE_CLIS="$2" w_ide)"
+              else [ -f "$2" ] || die "ide import: no file $2"
+                   new="$(ide_ids "$2" | while read -r id; do ide_local "$id" || echo "$id"; done | paste -sd' ' -)"; fi
+              [ -n "$new" ] || { echo "devbox: nothing to add"; exit 0; }
+              IDE_EXTENSIONS="$(printf '%s\n' $IDE_EXTENSIONS $new | awk 'NF && !seen[$0]++' | paste -sd' ' -)"
+              { grep -v '^IDE_EXTENSIONS=' "$PROJECT/.devbox.conf" 2>/dev/null || true; printf 'IDE_EXTENSIONS=%q\n' "$IDE_EXTENSIONS"; } > "$PROJECT/.devbox.conf.new"
+              mv "$PROJECT/.devbox.conf.new" "$PROJECT/.devbox.conf"
+              echo "devbox: $(wc -w <<<"$IDE_EXTENSIONS") extensions in .devbox.conf; devbox restart gives them to the container" ;;
+      sync)   need; docker exec "$NAME" devbox-ide-sync && echo "devbox: synced; log: ~/.cache/devbox-ide-sync.log in the container" ;;
+      *)      die "ide list|import FILE|code|cursor|sync" ;;
+    esac ;;
   ls)      ls_boxes ;;
   stats)   stats ;;
   images)  images ;;
@@ -714,6 +736,6 @@ case "$cmd" in
   config)
     # shellcheck disable=SC2090  # names, not expansions
     declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT CONDA_ENV CONDA_MODE ENV_SETUP GPUS FIREWALL TG_BOT TG_DAEMON TG_NAME CLAUDE_RULES CLAUDE_HOME \
-             CLAUDE_ARGS ALLOW_DOMAINS RO_MOUNTS RW_MOUNTS PORTS SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
-  *)       sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+             CLAUDE_ARGS ALLOW_DOMAINS IDE_EXTENSIONS RO_MOUNTS RW_MOUNTS PORTS SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
+  *)       sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

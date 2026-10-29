@@ -20,6 +20,7 @@ printf '#!/usr/bin/env bash\nprintf "GPU 0: RTX A6000 (UUID: a)\\nGPU 1: RTX A60
 printf '#!/usr/bin/env bash\n[ "$1 $2" = "env list" ] && printf "# conda environments:\\n#\\nbase  /c\\nml  /c/envs/ml\\nperfectsmile  /c/envs/perfectsmile\\n"\n[ "$1" = info ] && echo /c\nexit 0\n' > "$T/bin/conda"
 chmod +x "$T/bin/"*; export PATH="$T/bin:$PATH" DEVBOX_DATA_ROOTS="$T/data"
 unset CONDA_DEFAULT_ENV
+export DEVBOX_IDE_CLIS=""   # editors installed on the test machine add no menu
 cd "$T/ws/proj" || exit 1
 
 answers=(

@@ -14,6 +14,9 @@ args+=(${DEVBOX_CLAUDE_ARGS:-} ${DEVBOX_RESUME:-})
 rules="${DEVBOX_RULES:-/etc/devbox/CLAUDE.md}"
 [ "$rules" != none ] && [ -f "$rules" ] && args+=(--append-system-prompt "$(cat "$rules")")
 
+# VS Code / Cursor extensions for whichever IDE attaches (ide-sync.sh)
+[ -z "${DEVBOX_IDE_EXTENSIONS:-}" ] || { devbox-ide-sync --watch >/dev/null 2>&1 & }
+
 tmux new-session -d -s claude -n claude -c "$DEVBOX_PROJECT" \
   "tg-claude.sh $(printf '%q ' "${args[@]}"); echo 'claude stopped; this is a shell'; exec bash -l"
 

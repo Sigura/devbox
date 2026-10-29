@@ -246,8 +246,9 @@ wizard_project() {
   envf="$(w_ask "File with secrets as KEY=value, e.g. ~/.config/devbox/secrets.env (Enter for none)")"
   envf="${envf/#\~/$HOME}"
   [ -z "$envf" ] || [ -f "$envf" ] || { w_note "$envf not found; skipped"; envf=""; }
-  local domains=""
+  local domains="" ide
   [ "$FIREWALL" = 0 ] || domains="$(w_domains)"
+  ide="$(w_ide)"
 
   local out
   out="$(
@@ -264,6 +265,7 @@ wizard_project() {
     w_array PORTS "${ports[@]}"
     [ -z "$envf" ] || printf 'ENV_FILE=%q\n' "$envf"
     [ -z "$domains" ] || printf 'ALLOW_DOMAINS=%q\n' "$domains"
+    [ -z "$ide" ] || printf 'IDE_EXTENSIONS=%q\n' "$ide"
   )"
   w_say "Settings for $(basename "$PROJECT"):"; sed 's/^/    /' <<<"$out" >&2
   w_yn "Write them to .devbox.conf?" Y || { w_note "nothing written"; return 1; }

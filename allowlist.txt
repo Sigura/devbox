@@ -12,3 +12,5 @@ registry.npmjs.org
 update.code.visualstudio.com vscode.download.prss.microsoft.com az764295.vo.msecnd.net
 marketplace.visualstudio.com vscode.gallerycdn.vsassets.io gallerycdn.vsassets.io
 vscode.blob.core.windows.net
+# Open VSX, the extension registry of Cursor and other VS Code forks
+open-vsx.org openvsxorg.blob.core.windows.net

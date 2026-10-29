@@ -16,6 +16,7 @@ CONDA_ENV=base
 SHM_SIZE=64m
 CLAUDE_ARGS=""
 TG_BOT=smoketest
+IDE_EXTENSIONS="eamodio.gitlens"
 EOF
 NAME=smokeproj
 
@@ -55,6 +56,11 @@ ux touch "$proj/made-inside"
 eq "files owned by host user" "$(stat -c %u "$proj/made-inside")" "$(id -u)"
 eq "git hooks read-only" "$(ux sh -c "touch '$proj/.git/hooks/x' 2>/dev/null && echo rw || echo ro")" ro
 has "VS Code remoteUser label" "$(docker inspect -f '{{index .Config.Labels "devcontainer.metadata"}}' "$NAME")" "\"remoteUser\":\"$(id -un)\""
+meta="$(docker inspect -f '{{index .Config.Labels "devcontainer.metadata"}}' "$NAME")"
+eq "label: extensions + sync after attach" "$(python3 -c 'import json,sys; m=json.loads(sys.argv[1])[0]; print(m["customizations"]["vscode"]["extensions"], m["postAttachCommand"])' "$meta")" "['eamodio.gitlens'] devbox-ide-sync"
+ux test -x /usr/local/bin/devbox-ide-sync && ok "devbox-ide-sync in the image" || fail "devbox-ide-sync in the image"
+ux pgrep -f 'devbox-ide-sync --watch' >/dev/null && ok "extension sync waits for an IDE" || fail "extension sync waits for an IDE"
+eq "Cursor server dir owned by you" "$(ux stat -c %u "$HOME/.cursor-server")" "$(id -u)"
 eq "no capabilities left" "$(ux sh -c 'grep CapEff /proc/self/status' | awk '{print $2}')" 0000000000000000
 
 # Telegram: daemon container up, its socket reachable from the project container.

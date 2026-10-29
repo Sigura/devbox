@@ -109,7 +109,9 @@ Docker can't add mounts to a running container. Two options:
 
 What devbox does to make this work:
 - **Runs as you:** the label `devcontainer.metadata = [{"remoteUser": "<you>"}]` makes VS Code attach as your user, not root.
-- **Keeps the VS Code server:** a `devbox-vscode-<user>` volume on `~/.vscode-server` keeps the server and extensions across restarts and shares them between containers.
+- **Keeps the VS Code and Cursor servers:** `devbox-vscode-<user>` on `~/.vscode-server` and `devbox-cursor-<user>` on `~/.cursor-server` keep the servers and extensions across restarts and share them between containers, so an extension is installed once per machine.
+- **Brings your extensions:** `IDE_EXTENSIONS` (picked in `devbox init` from `code`/`cursor --list-extensions`, filtered to the project's languages, or `devbox ide import FILE` from a shared list) plus the project's `.vscode/extensions.json` go into the `devcontainer.metadata` label (`customizations.vscode.extensions`) for VS Code's attach. `devbox-ide-sync` (`ide-sync.sh`, started by `session.sh` and run as `postAttachCommand`) installs what is still missing with each server's own CLI (`code-server`/`cursor-server --install-extension`). It waits 90 s after a server appears so it doesn't race the IDE, and runs once per server version. This covers Cursor, whose handling of the label is unverified. Extensions an IDE's marketplace lacks (Microsoft-only ones on Open VSX) are logged and skipped.
+- **Python:** the label sets `python.defaultInterpreterPath` to the container's conda env.
 - **Conda in terminals:** VS Code terminals get the conda env (`/etc/bash.bashrc` sources the devbox profile).
 - **Same paths:** the folder is opened at the same path, so `launch.json`, debug paths and the interpreter path (`$CONDA_ROOT/envs/<env>/bin/python`) work as on the host.
 - **Firewall:** the VS Code download and marketplace domains are in the allowlist.

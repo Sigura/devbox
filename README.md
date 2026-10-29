@@ -30,7 +30,10 @@ from VS Code.
   files (`environment.yaml`, `requirements.txt`) inside a sandboxed container, and rebuilds it when
   they change. See [Project env](#project-env-conda).
 - **GPU-ready.** `--gpus`, EGL/video capabilities for rendering, and a large `/dev/shm` for PyTorch.
-- **VS Code.** `devbox code` attaches through Dev Containers, with no SSH into the container.
+- **VS Code and Cursor.** `devbox code` attaches through Dev Containers, with no SSH into the
+  container. Your extensions come along: pick them once from your editor's list (`devbox init` or
+  `devbox ide import code`), and each one is installed once per machine. See
+  [Editors](#editors-vs-code-and-cursor).
 - **One image, many containers.** `ls`, `stats`, `upgrade`, `images`, `prune`, and `--all` across
   projects.
 
@@ -75,6 +78,7 @@ The first `devbox up` asks, with numbered menus where Enter takes the recommende
 | `devbox setup [--force]` | build the project env with `ENV_SETUP` (`up` and `job` do it when the deps change) |
 | `devbox samples DIR[:N]` | only (re)fill `inputs/samples/<DIR>`; `--samples-refresh` re-picks |
 | `devbox mount SRC [rw]` / `umount NAME` | live-mount a folder at `/mnt/devbox/<name>` (sudo) |
+| `devbox ide list` / `import FILE\|code\|cursor` / `sync` | editor extensions for the container: show / add from a shared list or your editor's / install now |
 | `devbox restart` / `stop` / `down` | recreate with `--continue` / stop / remove (history stays in `~/.claude`) |
 
 | Fleet | |
@@ -109,6 +113,31 @@ project files that you later run on the host, shared `~/.claude`, and VS Code De
 forwarding your git credentials by default (turn that off, see
 [VS Code](docs/design.md#36-vs-code)). **Patient data:** anything Claude reads goes to the API, so
 sample from anonymised datasets.
+
+## Editors (VS Code and Cursor)
+Attach with `devbox code`, or *Dev Containers: Attach to Running Container…* in VS Code or Cursor
+(Cursor needs its own `anysphere.remote-containers`). Both IDEs install a server in the container;
+devbox keeps it on a per-user volume (`devbox-vscode-<user>`, `devbox-cursor-<user>`), so servers and
+extensions survive restarts and are shared by every container on the machine.
+
+Which extensions a container gets:
+- **The project's `.vscode/extensions.json`** (`recommendations`), if the team commits one.
+- **`IDE_EXTENSIONS`** in `.devbox.conf`. `devbox init` reads `code --list-extensions` and
+  `cursor --list-extensions` from your machine and shows a menu. Extensions for the project's
+  languages (found from its files) and general tools (GitLens, CSV, PDF…) are marked, and Enter
+  takes them. Extensions that stay on your machine (remote tools, Docker, themes, keymaps) aren't
+  offered. Later: `devbox ide import code` (or `cursor`).
+- **A shared list:** `devbox ide import FILE` takes `code --list-extensions [--show-versions]`
+  output, `code --install-extension …` lines, an `extensions.json` or a VS Code profile export
+  (`.code-profile`).
+
+How they get there: the list goes into the container's `devcontainer.metadata` label, so VS Code
+installs it on attach. The same label sets `python.defaultInterpreterPath` to the container's conda
+env. `devbox-ide-sync` runs in the container after each attach and every 30 s. It installs whatever
+is still missing into each VS Code or Cursor server, which covers Cursor and anything the label
+didn't. Cursor installs from Open VSX, so Microsoft-only extensions (Pylance, C/C++) are skipped
+there and noted in `~/.cache/devbox-ide-sync.log`. A changed list applies on `devbox restart`;
+`devbox ide sync` installs at once.
 
 ## Network allowlist
 `FIREWALL` in the machine or project settings (`devbox init` asks):

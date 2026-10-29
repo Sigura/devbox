@@ -31,6 +31,8 @@ FIREWALL=1                      # 1: IP allowlist; proxy: hostname allowlist via
 # A leading dot also allows subdomains: .hf.co
 ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com generativelanguage.googleapis.com"
 
+# VS Code / Cursor extensions for the container (devbox init picks them from your editor; devbox ide import FILE)
+# IDE_EXTENSIONS="ms-python.python ms-python.vscode-pylance ms-toolsai.jupyter eamodio.gitlens"
 # CONTAINER_NAME=ps          # default: the project folder name
 # TG_BOT=perfectsmile           # own bot for this project; default: the shared bot, one topic per project
 # TG_DAEMON=off                 # don't start the Telegram daemon container (default: auto)
