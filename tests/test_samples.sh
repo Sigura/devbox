@@ -29,6 +29,31 @@ eq "copy mode" "$(find inputs/samples/ds -type l | wc -l)" 0
 eq "git exclude" "$(tail -1 .git/info/exclude)" "/inputs/samples/"
 eq "git status clean" "$(git status --porcelain)" ""
 
+# Anonymise hook: runs per sample with IN OUT; only OUT lands in the project; no dataset mount.
+cat > "$T/anon.sh" <<'EOF'
+#!/usr/bin/env bash
+mkdir -p "$(dirname "$2")"; echo "anonymised $(basename "$1")" > "$2"
+EOF
+chmod +x "$T/anon.sh"
+printf 'SAMPLES_ANONYMIZE=%q\n' "$T/anon.sh \"\$1\" \"\$2\"" > .devbox.conf
+out="$("$DEVBOX" samples "$T/ds:4" --samples-glob '*.txp' --samples-refresh 2>&1)"
+has "anonymised mode" "$out" "anonymized"
+eq "anonymised files" "$(cat inputs/samples/ds/"$(picked | head -1)")" "anonymised $(picked | head -1)"
+eq "no links into the dataset" "$(find inputs/samples/ds -type l | wc -l)" 0
+cfg="$("$DEVBOX" config)"
+eq "dataset not mounted" "$(grep -c "$T/ds" <<<"$(grep RO_MOUNTS <<<"$cfg")" || true)" 0
+echo 'SAMPLES_ANONYMIZE=false' > .devbox.conf
+out="$("$DEVBOX" samples "$T/ds:2" --samples-refresh 2>&1 || true)"
+has "anonymiser failure stops" "$out" "SAMPLES_ANONYMIZE failed"
+[ ! -e inputs/samples/ds ] && ok "half-made samples removed" || fail "half-made samples removed"
+
+# A dataset inside the project (e.g. an anonymised folder) is already mounted: no extra ro mount.
+mkdir -p anonymised; touch anonymised/a.txp anonymised/b.txp
+printf 'SAMPLES=( %q )\n' "$T/proj/anonymised:2" > .devbox.conf
+cfg="$("$DEVBOX" config)"
+eq "in-project source not mounted again" "$(grep RO_MOUNTS <<<"$cfg")" "declare -a RO_MOUNTS=()"
+rm .devbox.conf
+
 mkdir -p inputs/samples/mine "$T/mine"; touch inputs/samples/mine/x "$T/mine/a"
 has "refuses foreign dir" "$("$DEVBOX" samples "$T/mine" 2>&1 || true)" "refusing to overwrite"
 has "bad N" "$("$DEVBOX" samples "$T/ds" --samples-n abc 2>&1 || true)" "needs a number"

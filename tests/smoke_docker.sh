@@ -61,6 +61,10 @@ for _ in $(seq 30); do [ -S "$TG_STATE/daemon.sock" ] && break; sleep 1; done
 eq "tg daemon runs as host user" "$(docker exec devbox-tg-smoketest ps -C bun -o uid= | sort -u | tr -d ' ')" "$(id -u)"
 has "project uses external daemon" "$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$NAME")" "TG_DAEMON_EXTERNAL=1"
 eq "project reaches the daemon socket" "$(ux bun -e 'require("net").connect(process.argv[1]).on("connect",()=>{console.log("ok");process.exit(0)}).on("error",e=>{console.log(e.code);process.exit(1)})' "$TG_STATE/daemon.sock")" ok
+marker="devbox-smoke-$$"; ux touch "$HOME/.claude/$marker"
+[ -f "$HOME/.claude-devbox/shared/$marker" ] && [ ! -e "$HOME/.claude/$marker" ] \
+  && ok "Claude home apart from the host" || fail "Claude home apart from the host"
+rm -f "$HOME/.claude-devbox/shared/$marker" "$HOME/.claude/$marker"
 eq "claude scripts dir read-only" "$(ux sh -c "touch '$TG_SCRIPT' 2>/dev/null && echo rw || echo ro")" ro
 
 if [ "$FIREWALL" = 1 ]; then

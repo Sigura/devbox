@@ -85,18 +85,36 @@ wizard_global() {
         || args="--permission-mode acceptEdits" ;;
   esac
 
+  local home
+  case "$(w_pick "Claude's history, sessions and login inside containers:" 1 \
+      "separate from the host, shared by all containers (recommended)" \
+      "separate for each project container" \
+      "the same as on the host (a folder's sessions mix with the host's)")" in
+    "separate from"*) home=devbox ;; "separate for"*) home=container ;; *) home=host ;;
+  esac
+
   mkdir -p "$(dirname "$GLOBAL_CONF")"
   {
     echo "# devbox machine settings (devbox init). Projects override these in .devbox.conf."
     echo "GPUS=$gpus"
     echo "FIREWALL=$fw"
     printf 'CLAUDE_ARGS=%q\n' "$args"
+    echo "CLAUDE_HOME=$home"
   } > "$GLOBAL_CONF"
   # shellcheck disable=SC2034  # globals of devbox, used by tg_setup / up right after
-  GPUS="$gpus" FIREWALL="$fw" CLAUDE_ARGS="$args"
+  GPUS="$gpus" FIREWALL="$fw" CLAUDE_ARGS="$args" CLAUDE_HOME="$home"
   w_note "saved $GLOBAL_CONF"
 
   if ! docker image inspect "$IMAGE" >/dev/null 2>&1 && w_yn "Build the devbox image now (a few minutes)?" Y; then build; fi
+  if [ "$home" != host ] && [ ! -f "$CLAUDE_LOGIN_ENV" ]; then
+    case "$(w_pick "How should containers log in to Claude?" 1 \
+        "a long-lived token, made once with claude setup-token (recommended)" \
+        "log in inside the container on first attach")" in
+      a*) claude_login ;;
+      *) w_note "later: devbox login" ;;
+    esac
+  fi
+
   if [ -f "$TG_STATE/.env" ] && [ -f "$TG_DAEMON_TS" ]; then
     w_note "Telegram is set up already (devbox tg check)"
   elif w_yn "Set up Telegram now (plugin, bot token, pairing your account)?" Y; then
@@ -139,7 +157,7 @@ wizard_project() {
   mapfile -t -O "${#ro[@]}" ro < <(w_paths "Another read-only folder")
   mapfile -t rw < <(w_paths "Writable folder for outputs, e.g. full dataset builds")
 
-  local samples="" sglob='*' sseed=""
+  local samples="" sglob='*' sseed="" sanon=""
   if w_yn "Fill inputs/samples with random samples from a dataset to develop on?" N; then
     local sdir n last=""
     [ ${#ro[@]} -eq 0 ] || last="${ro[${#ro[@]}-1]}"
@@ -149,7 +167,13 @@ wizard_project() {
       sglob="$(w_ask "Which entries count as a sample (glob)" '*')"
       sseed="$(w_ask "Seed, so everyone gets the same pick (Enter for random)")"
       samples="$(readlink -f "$sdir"):$n"
-      w_note "Anything Claude reads goes to the API: use anonymised data, not patient data."
+      w_note "Anything Claude reads goes to the API. Patient data must be anonymised first."
+      if [[ $(readlink -f "$sdir")/ != "$PROJECT"/* ]] \
+         && [[ "$(w_pick "How should Claude see these samples?" 1 \
+               "anonymised copies made by your script; the dataset stays outside (recommended for patient data)" \
+               "as they are (read-only links into the dataset)")" == anon* ]]; then
+        sanon="$(w_ask 'Command that anonymises one sample; gets IN and OUT as $1 $2' 'python scripts/anonymize.py "$1" "$2"')"
+      fi
     else
       w_note "$sdir is not a folder; skipped (devbox samples DIR:N later)"
     fi
@@ -171,6 +195,7 @@ wizard_project() {
     w_array RW_MOUNTS "${rw[@]}"
     if [ -n "$samples" ]; then
       w_array SAMPLES "$samples"; printf 'SAMPLES_GLOB=%q\n' "$sglob"
+      [ -z "$sanon" ] || printf 'SAMPLES_ANONYMIZE=%q\n' "$sanon"
       [ -z "$sseed" ] || printf 'SAMPLES_SEED=%q\n' "$sseed"
     fi
     w_array PORTS "${ports[@]}"

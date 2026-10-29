@@ -31,6 +31,9 @@ ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com
 # CLAUDE_RULES=none             # drop devbox-rules.md, or CLAUDE_RULES=/path/to/rules.md
 # PROTECT_PLUGINS=0             # only if a plugin must write into ~/.claude/plugins
 # PLUGINS_RW="telegram@claude-plugins-official other@market"   # private writable copy per container
+# CLAUDE_HOME=devbox            # devbox: ~/.claude-devbox/shared (history apart from the host)
+#                               # container: one per container; host: share ~/.claude with the host
+# SAMPLES_ANONYMIZE='python scripts/anonymize.py "$1" "$2"'   # host-side, per sample: IN OUT
 CLAUDE_ARGS="--dangerously-skip-permissions"   # acceptable only with FIREWALL=1 and ro data
 
 # Random samples to develop on: N top-level entries of each DIR -> inputs/samples/<DIR name>/

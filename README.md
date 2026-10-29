@@ -76,6 +76,7 @@ The first `devbox up` asks, with numbered menus where Enter takes the recommende
 
 | Telegram ([setup](telegram/README.md)) | |
 |---|---|
+| `devbox login` | long-lived Claude login for containers (`claude setup-token`) |
 | `devbox tg setup` | first run (also offered by `devbox init`): plugin, patch, token, topics, pairing, hooks |
 | `devbox tg check` | token, topics on, paired chats, patch, daemon |
 | `devbox tg up\|down\|restart\|status\|logs` | the daemon container (`devbox up` starts it when needed) |
@@ -91,6 +92,30 @@ project files that you later run on the host, shared `~/.claude`, and VS Code De
 forwarding your git credentials by default (turn that off, see
 [VS Code](docs/design.md#36-vs-code)). **Patient data:** anything Claude reads goes to the API, so
 sample from anonymised datasets.
+
+## Claude's home in containers (`CLAUDE_HOME`)
+- **`devbox`** (default): containers keep history, sessions and login in `~/.claude-devbox/shared`.
+  Your host sessions and the container sessions of the same folder don't mix, and `--continue`
+  stays inside its own world.
+- **`container`**: one home per container (`~/.claude-devbox/<container>`), so projects don't see
+  each other's history either.
+- **`host`**: your `~/.claude`, shared with the host as before.
+
+Outside `host` mode, these stay shared from `~/.claude`: settings and hooks, your CLAUDE.md,
+plugins, agents, commands, skills and scripts (read-only), plus the Telegram state (writable,
+so one bot serves everyone). To log in once for every container, run **`devbox login`**: it runs
+`claude setup-token` and stores the long-lived token in `~/.config/devbox/claude.env` (mode 600).
+The first-run menus offer it.
+
+## Samples and patient data
+Claude builds and tests the scripts on samples; you run them on the full data with
+`devbox run -- …`. Anything Claude reads goes to the API, so samples from patient data must be
+anonymised:
+- **`SAMPLES_ANONYMIZE`**: a command run on the host for each picked sample, with IN and OUT as
+  `$1 $2`, e.g. `python scripts/anonymize.py "$1" "$2"`. Claude sees only the output, and the
+  dataset isn't mounted into the container at all.
+- Or keep an **anonymised folder inside the project** and sample from it; nothing extra gets
+  mounted.
 
 ## Who decides what Claude does
 1. The **project's CLAUDE.md**, for its conventions and guardrails.

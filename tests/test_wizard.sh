@@ -26,7 +26,9 @@ answers=(
   3          # GPU 1
   ""         # allowlist: yes
   3          # never ask
+  ""         # Claude home: separate from the host (devbox)
   n          # build image: no
+  2          # login: inside the container later
   n          # telegram: no
   3          # conda: perfectsmile
   ""         # read-only
@@ -35,6 +37,7 @@ answers=(
   "$T/extra" ""            # another ro folder, done
   "$T/out new" y ""        # writable folder (created), done
   y "$T/data/ds1" 5 '*.txp' 7   # samples
+  1 'cp -r "$1" "$2"'            # anonymised copies, with this command
   6006       # port
   ""         # no secrets file
   ""         # write: yes
@@ -45,6 +48,8 @@ g="$HOME/.config/devbox/default.conf"
 has "gpu picked" "$(cat "$g")" 'GPUS="device=1"'
 has "allowlist on" "$(cat "$g")" "FIREWALL=1"
 has "never ask" "$(cat "$g")" "CLAUDE_ARGS=--dangerously-skip-permissions"
+has "Claude home apart from host" "$(cat "$g")" "CLAUDE_HOME=devbox"
+has "login left for later" "$out" "later: devbox login"
 
 c="$T/ws/proj/.devbox.conf"
 ( f0=$FAILS; . "$c"
@@ -55,6 +60,7 @@ c="$T/ws/proj/.devbox.conf"
   eq "samples" "${SAMPLES[*]}" "$T/data/ds1:5"
   eq "sample glob" "$SAMPLES_GLOB" '*.txp'
   eq "sample seed" "$SAMPLES_SEED" 7
+  eq "anonymise command" "$SAMPLES_ANONYMIZE" 'cp -r "$1" "$2"'
   eq "port" "${PORTS[*]}" "127.0.0.1:6006:6006"
   [ -z "${ENV_FILE:-}" ] && ok "no env file" || fail "no env file"
   exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))

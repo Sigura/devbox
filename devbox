@@ -4,6 +4,7 @@
 # Paths inside == paths on the host, so conda envs, symlinks and Claude's per-project history (~/.claude/projects/<path>) work unchanged.
 #
 #   devbox init                                     menus for machine + project settings (first `up` runs it)
+#   devbox login                                    long-lived Claude login for containers (claude setup-token)
 #   devbox [-s NAME] up [--continue|--resume ID] [SAMPLE OPTS]
 #                                                   create/start the container, claude runs in tmux
 #   devbox samples DIR[:N] [SAMPLE OPTS]            only (re)fill the samples, no container
@@ -83,6 +84,9 @@ CONTAINER_NAME=""        # default: project folder name
 TG_BOT=""                # empty: the shared bot (topic per project); NAME: own bot in channels/telegram-NAME
 TG_DAEMON=auto           # auto: run the topic daemon in its own container when telegram/ is installed; off
 CLAUDE_RULES=default     # default: devbox-rules.md appended to Claude's prompt; none; or a path
+CLAUDE_HOME=devbox       # devbox: ~/.claude-devbox/shared for all containers (history apart from the host);
+                         # container: one per container; host: your ~/.claude (sessions shared with the host)
+CLAUDE_LOGIN_ENV="$HOME/.config/devbox/claude.env"   # CLAUDE_CODE_OAUTH_TOKEN=… (devbox login), if present
 CLAUDE_ARGS="--permission-mode acceptEdits"
 PROTECT_HOST=1           # ro-overlay files that would run on the host later (hooks, settings, scripts)
 PROTECT_PLUGINS=1        # also ~/.claude/plugins ro; set 0 if a plugin must write its own dir
@@ -95,6 +99,7 @@ SAMPLES_DEST=inputs/samples   # relative to the project; kept out of git via .gi
 SAMPLES_SEED=""          # empty: random; set it for a reproducible pick
 SAMPLES_COPY=0           # 0: symlink (DIR gets mounted ro); 1: copy (Claude may modify them)
 SAMPLES_REFRESH=0        # 0: keep an existing pick across up/restart; 1: pick again
+SAMPLES_ANONYMIZE=""     # command run on the host per sample with IN OUT as $1 $2; Claude sees only OUT
 # shellcheck disable=SC1090
 for f in "$HOME/.config/devbox/default.conf" "$PROJECT/.devbox.conf"; do [ -f "$f" ] && . "$f"; done
 [ -n "$BASE" ] || BASE="$(. /etc/os-release; echo "${ID}:${VERSION_ID}")"
@@ -103,7 +108,7 @@ IMAGE="${IMAGE:-$IMAGE_REPO:latest}"
 # Container name = project folder name (+ -session); CONTAINER_NAME in .devbox.conf overrides it.
 NAME="${CONTAINER_NAME:-$(basename "$PROJECT")}${SESSION:+-$SESSION}"
 NAME="$(printf '%s' "$NAME" | tr -c 'a-zA-Z0-9_.-' '-' | sed 's/^[^a-zA-Z0-9]*//')"
-case "$cmd" in build|upgrade|ls|stats|images|prune|tg) ;;   # fleet commands work from any dir
+case "$cmd" in build|upgrade|ls|stats|images|prune|tg|login) ;;   # fleet commands work from any dir
   *) [ -n "$NAME" ] || die "can't make a container name from $PROJECT; set CONTAINER_NAME" ;; esac
 LIVE_DIR="$HOME/.devbox/mounts/$NAME"
 
@@ -204,23 +209,33 @@ sample() {
     local all=(); mapfile -t all < <(find "$src" -mindepth 1 -maxdepth 1 -name "$SAMPLES_GLOB" ! -name '.*' -printf '%f\n' | LC_ALL=C sort)
     total=${#all[@]}; [ "$total" -gt 0 ] || die "samples: nothing matches '$SAMPLES_GLOB' in $src"
     local picks=(); mapfile -t picks < <(printf '%s\n' "${all[@]}" | shuf -n "$n" --random-source=<(seeded "$seed"))
+    local mode=symlink
+    if [ -n "$SAMPLES_ANONYMIZE" ]; then mode=anonymized; elif [ "$SAMPLES_COPY" = 1 ]; then mode=copy; fi
     rm -rf "$dest"; mkdir -p "$dest"
     for p in "${picks[@]}"; do
-      if [ "$SAMPLES_COPY" = 1 ]; then cp -a --reflink=auto "$src/$p" "$dest/"; else ln -s "$src/$p" "$dest/$p"; fi
+      case "$mode" in
+        # Runs on the host, outside the sandbox: Claude only ever sees what the command writes.
+        anonymized) bash -c "$SAMPLES_ANONYMIZE" devbox-anonymize "$src/$p" "$dest/$p" \
+                      || { rm -rf "$dest"; die "samples: SAMPLES_ANONYMIZE failed on $src/$p"; } ;;
+        copy)       cp -a --reflink=auto "$src/$p" "$dest/" ;;
+        symlink)    ln -s "$src/$p" "$dest/$p" ;;
+      esac
     done
     { echo "# source: $src"; echo "# picked: ${#picks[@]} of $total matching '$SAMPLES_GLOB'"
-      echo "# seed: $seed  mode: $([ "$SAMPLES_COPY" = 1 ] && echo copy || echo symlink)  date: $(date -Is)"
+      echo "# seed: $seed  mode: $mode  date: $(date -Is)"
       printf '%s\n' "${picks[@]}"; } > "$dest/SAMPLES.txt"
-    echo "devbox: samples: ${#picks[@]} of $total from $src -> ${dest#"$PROJECT"/} (seed $seed$([ "$SAMPLES_COPY" = 1 ] && echo ", $(du -sh "$dest" | cut -f1)"))"
+    echo "devbox: samples: ${#picks[@]} of $total from $src -> ${dest#"$PROJECT"/} ($mode, seed $seed$([ "$mode" = symlink ] || echo ", $(du -sh "$dest" | cut -f1)"))"
   fi
 
   local excl="$PROJECT/.git/info/exclude"
   if [ -d "$PROJECT/.git" ] && ! grep -qxF "/$SAMPLES_DEST/" "$excl" 2>/dev/null; then
     mkdir -p "$(dirname "$excl")"; echo "/$SAMPLES_DEST/" >> "$excl"
   fi
-  # Symlinks resolve inside only if the source is mounted at the same path.
+  # Symlinks resolve inside only if the source is mounted at the same path. Copies and anonymized
+  # samples need no mount, so the dataset itself never enters the container.
   src="$(sed -n 's/^# source: //p' "$dest/SAMPLES.txt")"
-  if ! grep -q '^# seed: .*mode: copy' "$dest/SAMPLES.txt"; then
+  if grep -q '^# seed: .*mode: symlink' "$dest/SAMPLES.txt"; then
+    [[ $src/ == "$PROJECT"/* ]] && return 0
     for m in "${RO_MOUNTS[@]}" "${RW_MOUNTS[@]}"; do [[ $src/ == "$(readlink -f "$m")"/* ]] && return 0; done
     RO_MOUNTS+=("$src")
     running && echo "devbox: samples: $src is not mounted in the running container — devbox restart"
@@ -338,6 +353,70 @@ tg_check() {
   return $rc
 }
 
+# Where Claude keeps history, sessions and login inside the container.
+claude_home() {
+  case "$CLAUDE_HOME" in
+    host)      echo "$HOME/.claude" ;;
+    devbox)    echo "$HOME/.claude-devbox/shared" ;;
+    container) echo "$HOME/.claude-devbox/$NAME" ;;
+    *) die "CLAUDE_HOME must be devbox, container or host" ;;
+  esac
+}
+
+# Appends the ~/.claude mounts to a: the Claude home, plus (outside host mode) what stays shared with
+# the host: settings, your CLAUDE.md, hooks, scripts, plugins, agents, commands, skills (read-only
+# with PROTECT_HOST, since the host runs them) and the Telegram state (writable).
+claude_mounts() {
+  local ch item ro
+  ch="$(claude_home)"; mkdir -p "$ch" "$HOME/.claude"
+  a+=(-v "$ch:$HOME/.claude")
+  if [ "$CLAUDE_HOME" = host ]; then
+    [ "$PROTECT_HOST" = 1 ] || return 0
+    for item in settings.json hooks scripts; do
+      [ -e "$HOME/.claude/$item" ] && a+=(-v "$HOME/.claude/$item:$HOME/.claude/$item:ro")
+    done
+  else
+    [ -f "$ch/.claude.json" ] || echo '{"hasCompletedOnboarding": true}' > "$ch/.claude.json"
+    mkdir -p "$HOME/.claude/channels"; a+=(-v "$HOME/.claude/channels:$HOME/.claude/channels")
+    for item in settings.json CLAUDE.md hooks scripts agents commands skills output-styles; do
+      ro=""; [ "$PROTECT_HOST" = 1 ] && ro=":ro"
+      [ -e "$HOME/.claude/$item" ] && a+=(-v "$HOME/.claude/$item:$HOME/.claude/$item$ro")
+    done
+    [ -f "$CLAUDE_LOGIN_ENV" ] && a+=(--env-file "$CLAUDE_LOGIN_ENV")
+  fi
+  [ -d "$HOME/.claude/plugins" ] || return 0
+  if [ "$PROTECT_HOST" = 1 ] && [ "$PROTECT_PLUGINS" = 1 ]; then
+    a+=(-v "$HOME/.claude/plugins:$HOME/.claude/plugins:ro")
+    # Plugins whose start writes their own dir (`bun install`) get a fresh private copy, so
+    # nothing a container writes reaches the plugin code the host runs.
+    local id src dst
+    for id in $PLUGINS_RW; do
+      src="$(plugin_path "$id")"; [ -n "$src" ] && [ -d "$src" ] || continue
+      dst="$HOME/.devbox/plugins/$NAME/${id%%@*}"
+      rm -rf "$dst"; mkdir -p "$(dirname "$dst")"; cp -a "$src" "$dst"
+      a+=(-v "$dst:$src")
+    done
+  elif [ "$CLAUDE_HOME" != host ]; then
+    a+=(-v "$HOME/.claude/plugins:$HOME/.claude/plugins")
+  fi
+}
+
+# Long-lived login for containers (CLAUDE_HOME devbox/container): `claude setup-token` in a one-off
+# container, then the token goes to $CLAUDE_LOGIN_ENV (mode 600), passed to every container.
+claude_login() {
+  docker image inspect "$IMAGE" >/dev/null 2>&1 || build
+  echo "devbox: claude setup-token opens a login link; copy the token it prints at the end." >&2
+  docker run --rm -it --init --security-opt no-new-privileges --cap-drop ALL \
+    --cap-add SETUID --cap-add SETGID --cap-add CHOWN \
+    -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)" \
+    "$IMAGE" claude setup-token || true
+  local tok; read -r -s -p "  Paste the token (Enter to skip): " tok; echo >&2
+  [ -n "$tok" ] || { echo "devbox: no token saved; log in inside the container on first attach" >&2; return 0; }
+  mkdir -p "$(dirname "$CLAUDE_LOGIN_ENV")"
+  (umask 077; printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$tok" > "$CLAUDE_LOGIN_ENV")
+  echo "devbox: saved $CLAUDE_LOGIN_ENV; containers pick it up on the next devbox up/restart" >&2
+}
+
 up() {
   parse_opts "$@"; [ ${#REST[@]} -eq 0 ] || die "up: unexpected ${REST[*]}"
   fill_samples
@@ -348,7 +427,7 @@ up() {
   fi
   docker image inspect "$IMAGE" >/dev/null 2>&1 || build
   [ -d "$CONDA_ROOT/envs/$CONDA_ENV" ] || [ "$CONDA_ENV" = base ] || die "no conda env $CONDA_ROOT/envs/$CONDA_ENV"
-  mkdir -p "$LIVE_DIR" "$HOME/.claude"
+  mkdir -p "$LIVE_DIR"
 
   local a=(run -d --init --name "$NAME" --hostname "$NAME"
     --label devbox=1 --label devbox.project="$PROJECT" --label devbox.session="$SESSION"
@@ -359,7 +438,6 @@ up() {
     -e DEVBOX_CONDA_ROOT="$CONDA_ROOT" -e DEVBOX_CONDA_ENV="$CONDA_ENV"
     -e DEVBOX_TG_BOT="$TG_BOT" -e DEVBOX_CLAUDE_ARGS="$CLAUDE_ARGS" -e DEVBOX_RESUME="$resume"
     -v "$PROJECT:$PROJECT"
-    -v "$HOME/.claude:$HOME/.claude"
     -v "devbox-cache-$(id -un):$HOME/.cache"
     -v "devbox-vscode-$(id -un):$HOME/.vscode-server"
     --label devcontainer.metadata="[{\"remoteUser\":\"$(id -un)\"}]"
@@ -378,24 +456,12 @@ up() {
   for m in "${RO_MOUNTS[@]}"; do [ -e "$m" ] || die "missing $m"; a+=(-v "$m:$m:ro"); done
   for m in "${RW_MOUNTS[@]}"; do [ -e "$m" ] || die "missing $m"; a+=(-v "$m:$m"); done
   for p in "${PORTS[@]}"; do a+=(-p "$p"); done
+  claude_mounts
   if [ "$PROTECT_HOST" = 1 ]; then
-    # Things the container could edit that later execute on the host outside the sandbox.
-    for m in "$HOME/.claude/settings.json" "$HOME/.claude/hooks" "$HOME/.claude/scripts" \
-             "$PROJECT/.git/hooks" "$PROJECT/.git/config"; do
+    # Git files the container could edit that later execute on the host outside the sandbox.
+    for m in "$PROJECT/.git/hooks" "$PROJECT/.git/config"; do
       [ -e "$m" ] && a+=(-v "$m:$m:ro")
     done
-    if [ "$PROTECT_PLUGINS" = 1 ] && [ -d "$HOME/.claude/plugins" ]; then
-      a+=(-v "$HOME/.claude/plugins:$HOME/.claude/plugins:ro")
-      # Plugins whose start writes their own dir (`bun install`) get a fresh private copy, so
-      # nothing a container writes reaches the plugin code the host runs.
-      local id src dst
-      for id in $PLUGINS_RW; do
-        src="$(plugin_path "$id")"; [ -n "$src" ] && [ -d "$src" ] || continue
-        dst="$HOME/.devbox/plugins/$NAME/${id%%@*}"
-        rm -rf "$dst"; mkdir -p "$(dirname "$dst")"; cp -a "$src" "$dst"
-        a+=(-v "$dst:$src")
-      done
-    fi
   fi
 
   if tg_wanted; then tg_up; a+=(-e TG_DAEMON_EXTERNAL=1); fi
@@ -410,7 +476,7 @@ up() {
   echo "devbox: started $NAME — devbox ${SESSION:+-s $SESSION }attach"
 }
 
-case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init) ;; *) mine ;; esac
+case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init|login) ;; *) mine ;; esac
 
 # First run on a terminal: menus instead of flags, then start over with the new settings.
 if [ "$cmd" = up ] && [ -t 0 ] && [ -t 1 ] && { [ ! -f "$HOME/.config/devbox/default.conf" ] || [ ! -f "$PROJECT/.devbox.conf" ]; }; then
@@ -422,6 +488,7 @@ fi
 case "$cmd" in
   build)   build "$@" ;;
   init)    . "$DEVBOX_DIR/wizard.sh"; wizard_init ;;
+  login)   claude_login ;;
   upgrade) build "$@"
            tgs="$(docker ps --filter label=devbox.tg=1 --format '{{.Names}}')"
            for c in $tgs; do docker rm -f "$c" >/dev/null; done
@@ -470,7 +537,7 @@ case "$cmd" in
   umount)  sudo umount "$LIVE_DIR/${1:?umount NAME}" && rmdir "$LIVE_DIR/$1" ;;
   config)
     # shellcheck disable=SC2090  # names, not expansions
-    declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT CONDA_ENV CONDA_MODE GPUS FIREWALL TG_BOT TG_DAEMON TG_NAME CLAUDE_RULES \
-             CLAUDE_ARGS RO_MOUNTS RW_MOUNTS PORTS SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST 2>/dev/null ;;
-  *)       sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+    declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT CONDA_ENV CONDA_MODE GPUS FIREWALL TG_BOT TG_DAEMON TG_NAME CLAUDE_RULES CLAUDE_HOME \
+             CLAUDE_ARGS RO_MOUNTS RW_MOUNTS PORTS SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
+  *)       sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac
