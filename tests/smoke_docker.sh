@@ -28,7 +28,7 @@ if ux tmux has-session -t claude 2>/dev/null; then ok "tmux session up"; else
   fail "tmux session up"; docker logs "$NAME"; done_; fi
 
 eq "container runs as host user" "$(ux id -un)" "$(id -un)"
-eq "tmux runs as host user" "$(docker top "$NAME" -eo user,args | awk '/tmux/ && !/has-session/ {print $1; exit}')" "$(id -un)"
+eq "tmux server runs as host user" "$(docker exec "$NAME" ps -C tmux -o uid= | sort -u | tr -d ' ')" "$(id -u)"
 eq "HOME owned by user" "$(docker exec "$NAME" stat -c %u "$HOME")" "$(id -u)"
 eq "login shell starts in project" "$(ux bash -lc pwd)" "$proj"
 has "claude installed" "$(ux bash -lc 'claude --version')" "Claude Code"
