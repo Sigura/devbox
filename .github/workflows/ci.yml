@@ -7,7 +7,7 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: sudo apt-get update && sudo apt-get install -y shellcheck
       - uses: oven-sh/setup-bun@v2
       - run: make check
@@ -19,7 +19,7 @@ jobs:
       matrix:
         firewall: ["0", "1"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: ./devbox build
       - run: bash tests/smoke_docker.sh
         env:
