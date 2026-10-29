@@ -30,7 +30,7 @@ cleanup() {
 trap cleanup EXIT
 
 docker image inspect devbox-claude:latest >/dev/null 2>&1 || "$DEVBOX" build
-"$DEVBOX" up
+"$DEVBOX" up </dev/null   # no first-run menus in tests
 ux() { docker exec -u "$(id -u)" "$NAME" "$@"; }
 
 for _ in $(seq 60); do ux tmux has-session -t claude 2>/dev/null && break; sleep 2; done
@@ -46,6 +46,8 @@ has "bun installed" "$(ux bash -lc 'bun --version')" "."
 has "python3 installed (hooks)" "$(ux python3 --version)" "Python 3"
 has "claude takes --append-system-prompt" "$(ux bash -lc 'claude --help')" "--append-system-prompt"
 has "rules in the image" "$(ux cat /etc/devbox/CLAUDE.md)" "devbox container"
+has "telegram setup in the image" "$(ux sh -c 'command -v tg-setup.sh; ls /usr/local/share/devbox/')" "settings.telegram.json"
+has "jq in the image" "$(ux jq --version)" "jq-"
 ux touch "$proj/made-inside"
 eq "files owned by host user" "$(stat -c %u "$proj/made-inside")" "$(id -u)"
 eq "git hooks read-only" "$(ux sh -c "touch '$proj/.git/hooks/x' 2>/dev/null && echo rw || echo ro")" ro
@@ -69,7 +71,7 @@ else
   if ux curl -sS -m 15 -o /dev/null https://example.com; then ok "open egress"; else fail "open egress"; fi
 fi
 
-"$DEVBOX" stop >/dev/null && "$DEVBOX" up >/dev/null
+"$DEVBOX" stop >/dev/null && "$DEVBOX" up </dev/null >/dev/null
 for _ in $(seq 30); do ux tmux has-session -t claude 2>/dev/null && break; sleep 2; done
 ux tmux has-session -t claude 2>/dev/null && ok "stop + up restarts" || fail "stop + up restarts"
 done_

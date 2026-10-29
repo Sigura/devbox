@@ -1,4 +1,4 @@
-SCRIPTS := devbox *.sh tests/*.sh telegram/scripts/*.sh
+SCRIPTS := devbox *.sh tests/*.sh telegram/*.sh telegram/scripts/*.sh
 
 check:  ## lint + unit tests, no Docker needed (~5 s)
 	shellcheck -S warning $(SCRIPTS)

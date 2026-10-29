@@ -32,21 +32,30 @@ from VS Code.
 - A Linux workstation with Docker (your user in the `docker` group, or rootless Docker).
 - [nvidia-container-toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/) for GPUs.
 - conda (optional; the host env is mounted, not rebuilt).
-- `~/.claude` set up on the host. For Telegram: the official plugin configured once
-  (`/telegram:configure <token>`).
+- A Claude login in `~/.claude`. Claude Code itself doesn't need to be installed on the host: the
+  image has it.
 
 ## Quick start
 ```bash
 git clone git@github.com:smile2impress/ml2claude-devbox.git ~/ml2claude-devbox
 ln -s ~/ml2claude-devbox/devbox ~/.local/bin/devbox
-devbox build
 ```
 ```bash
 cd ~/ml2perfect-smile
-cp ~/ml2claude-devbox/devbox.conf.example .devbox.conf   # conda env, mounts, GPUs, bot
-devbox up --samples /mnt/ml2datasets/<anonymised-set>:100 --samples-glob '*.txp'
+devbox up            # first time: menus, no flags to remember
 devbox attach        # tmux with Claude; detach with C-b d
 ```
+The first `devbox up` asks, with numbered menus where Enter takes the recommended choice:
+- **Machine, once** (`~/.config/devbox/default.conf`): which GPUs, whether to limit the network
+  to the allowlist, when Claude should ask before acting, building the image, and Telegram.
+  Telegram setup installs the plugin, asks for the bot token, checks topics, and pairs your
+  account: you message the bot and confirm in the terminal.
+- **Project, once per repo** (`.devbox.conf`, kept out of git): conda env, sibling repos and data
+  folders to mount read-only, writable output folders, random samples, a port to forward, and a
+  secrets file.
+
+`devbox init` runs the menus again. Both files are plain bash, and
+[`devbox.conf.example`](devbox.conf.example) lists every setting.
 
 ## Commands
 | Per project (run in the project, or `devbox -n <container> …` from anywhere) | |
@@ -67,7 +76,7 @@ devbox attach        # tmux with Claude; detach with C-b d
 
 | Telegram ([setup](telegram/README.md)) | |
 |---|---|
-| `devbox tg install` | copy `telegram/` scripts and hooks into `~/.claude`, patch the plugin |
+| `devbox tg setup` | first run (also offered by `devbox init`): plugin, patch, token, topics, pairing, hooks |
 | `devbox tg check` | token, topics on, paired chats, patch, daemon |
 | `devbox tg up\|down\|restart\|status\|logs` | the daemon container (`devbox up` starts it when needed) |
 

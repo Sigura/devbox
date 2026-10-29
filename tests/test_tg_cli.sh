@@ -56,6 +56,29 @@ eq "install copies daemon" "$(cmp -s "$ROOT/telegram/scripts/tg-daemon.ts" "$HOM
 [ -x "$HOME/.claude/scripts/tg-claude.sh" ] && ok "wrapper executable" || fail "wrapper executable"
 eq "changed file kept as .bak" "$(cat "$HOME/.claude/scripts/tg-claude.sh.bak")" old
 [ -f "$HOME/.claude/hooks/telegram_bridge.py" ] && ok "hook installed" || fail "hook installed"
-has "says plugin is missing" "$out" "plugin not patched yet"
+has "install only copies" "$out" "copied into ~/.claude"
+
+# tg setup: one-off interactive container with ~/.claude writable, then the daemon
+sed -i '/TG_DAEMON=off/d' .devbox.conf
+: > "$STUB_LOG"; "$DEVBOX" tg setup >/dev/null 2>&1 || true
+setup="$(grep -- '--name devbox-tg-setup ' "$STUB_LOG" || true)"
+has "setup runs tg-setup.sh" "$setup" "tg-setup.sh"
+has "setup is a --rm container" "$setup" "run --rm -i"
+has "setup writes ~/.claude" "$setup" "-v $HOME/.claude:$HOME/.claude"
+has "old daemon stopped first" "$(head -3 "$STUB_LOG")" "rm -f devbox-tg"
+has "daemon started after setup" "$(tail -1 "$STUB_LOG")" "--name devbox-tg "
+
+# Plugins dir read-only, but the telegram plugin gets a private writable copy per container
+plug="$HOME/.claude/plugins/cache/claude-plugins-official/telegram/0.0.7"; mkdir -p "$plug"; echo upstream > "$plug/server.ts"
+printf '{"plugins":{"telegram@claude-plugins-official":[{"installPath":"%s","version":"0.0.7"}]}}\n' "$plug" \
+  > "$HOME/.claude/plugins/installed_plugins.json"
+sed -i '/PROTECT_PLUGINS=0/d' .devbox.conf
+: > "$STUB_LOG"; "$DEVBOX" up >/dev/null
+prj="$(grep -- '--name proj ' "$STUB_LOG")"
+has "plugin copy mounted over install path" "$prj" "-v $HOME/.devbox/plugins/proj/telegram:$plug "
+eq "copy has the plugin" "$(cat "$HOME/.devbox/plugins/proj/telegram/server.ts")" upstream
+echo changed > "$HOME/.devbox/plugins/proj/telegram/server.ts"; : > "$STUB_LOG"; "$DEVBOX" up >/dev/null
+eq "copy refreshed on up" "$(cat "$HOME/.devbox/plugins/proj/telegram/server.ts")" upstream
+eq "host plugin untouched" "$(cat "$plug/server.ts")" upstream
 python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$ROOT/telegram/settings.telegram.json" && ok "settings snippet is JSON" || fail "settings snippet is JSON"
 done_

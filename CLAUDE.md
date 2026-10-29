@@ -1,6 +1,7 @@
 # ml2claude-devbox
 
-Bash tooling that runs Claude Code per project in a Docker container: `devbox` (host CLI),
+Bash tooling that runs Claude Code per project in a Docker container: `devbox` (host CLI; `wizard.sh` holds
+the first-run menus, telegram/tg-setup.sh the in-container Telegram setup),
 `Dockerfile`, and in-container `entrypoint.sh` (root: create user, firewall, drop) → `session.sh`
 (user: tmux + `tg-claude.sh`), `profile.sh` (conda in every shell), `firewall.sh`.
 Design and rationale: docs/design.md.
@@ -30,6 +31,8 @@ Claude in a container gets devbox-rules.md appended to its prompt (`CLAUDE_RULES
 ~/.claude/CLAUDE.md take precedence; devbox-rules.md only fills gaps. Keep it short, generic, and free of project specifics.
 
 ## Conventions
+- Interactive input goes through the wizard's prompt helpers (Enter = default) and stays testable with piped answers;
+  never require a flag for something the menus can ask.
 - Commits `type(scope): message`. New commands go into the `devbox` usage header (it is the help text),
   the README command table and a test in tests/ (use the stub docker in test_fleet.sh).
 - Don't run `devbox up` against real projects or datasets from here; use tests/smoke_docker.sh.

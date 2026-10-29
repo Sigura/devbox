@@ -8,24 +8,32 @@ connect to the daemon, and the hooks in `hooks/telegram_bridge.py` forward tool 
 questions to Telegram.
 
 ## One-time setup
-**In @BotFather**
+**In @BotFather** (the only part devbox can't do for you)
 1. Send `/newbot`, pick a name and a username ending in `bot`, and copy the token.
 2. **Turn on topics** in the bot's settings (Threaded Mode / topics in private chats). This is the
-   one setting you can't skip. With topics off, the daemon answers "Topics are off for this bot…"
-   and no session receives anything.
-   Check: `curl -s https://api.telegram.org/bot<TOKEN>/getMe` shows `"has_topics_enabled": true`.
-- You can leave the command menu alone, because the server sets it at start. Privacy mode and group
-  settings don't matter, because this is DM only.
+   one setting you can't skip: with topics off, no session receives anything. Setup checks it and
+   waits for you if it's off.
+- Leave the command menu, privacy mode and group settings alone. The server sets the menu itself,
+  and the bot is DM only.
 
-**On the host** (not in a container)
-1. In claude: `/plugin install telegram@claude-plugins-official`, then `/telegram:configure <token>`.
-   This writes `~/.claude/channels/telegram/.env`.
-2. `devbox tg install` copies `scripts/` and `hooks/` into `~/.claude` and patches the plugin.
-3. Merge [`settings.telegram.json`](settings.telegram.json) into `~/.claude/settings.json`. It
-   holds the bridge hooks, the patch-keeping SessionStart hook and the reply permissions.
-4. Run `~/.claude/scripts/tg-claude.sh` once, message the bot from your Telegram account, and approve
-   the pairing with `/telegram:access`. Only allowlisted DMs get topics.
-5. `devbox tg check` checks the token, topics, paired chats, the patch and the daemon.
+**Then run `devbox tg setup`** (the first `devbox up` offers it). It runs
+[`tg-setup.sh`](tg-setup.sh) in a one-off container, so the host needs only Docker:
+1. Installs the official plugin. It adds the `anthropics/claude-plugins-official` marketplace if
+   needed, then runs `claude plugin install telegram@claude-plugins-official`.
+2. Copies `scripts/` and `hooks/` into `~/.claude` and applies the patch (`tg-patch.sh apply`).
+3. Asks for the token (hidden) and checks it with `getMe`. It saves the token to
+   `~/.claude/channels/telegram/.env` (mode 600).
+4. Checks that topics are on.
+5. **Pairing:** asks you to message the bot, shows who wrote (name, @username, id) and pairs that
+   account only after you confirm in the terminal. Then it sets the policy to "paired accounts only".
+   This does the same as the plugin's `/telegram:access pair` without a Claude session. No other
+   poller may run meanwhile, so setup stops the daemon container and starts it again afterwards.
+6. Merges [`settings.telegram.json`](settings.telegram.json) into `~/.claude/settings.json`: the
+   bridge hooks, the patch-keeping SessionStart hook, and reply permissions. It only adds what's
+   missing and keeps a `.bak`.
+
+Every step is skipped when it's already done, so re-running it is safe. `devbox tg check` reports the
+token, topics, paired chats, patch and daemon.
 
 Use **one bot per machine**. Telegram allows only one poller per token, so if a colleague's
 workstation runs at the same time, it needs its own bot.
@@ -40,6 +48,13 @@ workstation runs at the same time, it needs its own bot.
   `name (2)`. `/restart`, `/new` and `/resume` work inside containers through `tg-claude.sh`.
 - `TG_BOT=<name>` in `.devbox.conf` gives a project its own bot (`channels/telegram-<name>`, own
   daemon container `devbox-tg-<name>`).
+
+## Read-only plugins and `bun install`
+The plugin starts with `bun install`, which fails in a read-only directory even when nothing needs
+installing. Containers mount `~/.claude/plugins` read-only, because the host runs that code. Each
+container therefore gets its own copy of the Telegram plugin, refreshed on every `devbox up` and
+mounted writable over the plugin's path (`PLUGINS_RW`). Nothing a container writes reaches the
+host's plugin.
 
 ## Changes against the original patch (for containers)
 Containers share `~/.claude` but each has its own pid namespace and loopback:

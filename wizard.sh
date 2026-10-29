@@ -1,0 +1,193 @@
+# shellcheck shell=bash
+# First-run wizard, sourced by `devbox` for `devbox init` and for `devbox up` on a terminal when a
+# config file is missing. Plain prompts (Enter takes the default), so it works over SSH and can be
+# driven by piped answers in tests. Writes ~/.config/devbox/default.conf (machine) and
+# <project>/.devbox.conf (project); both stay plain bash you can edit later.
+
+GLOBAL_CONF="$HOME/.config/devbox/default.conf"
+
+w_say()  { printf '\n\033[1m%s\033[0m\n' "$*" >&2; }
+w_note() { printf '  %s\n' "$*" >&2; }
+w_ask() {  # w_ask "question" [default] → answer on stdout
+  local a; read -r -p "  $1${2:+ [$2]}: " a || a=""; printf '%s' "${a:-${2:-}}"
+}
+w_yn() {  # w_yn "question" Y|N
+  local a; read -r -p "  $1 [$([ "$2" = Y ] && echo Y/n || echo y/N)] " a || a=""
+  case "${a:-$2}" in [Yy]*) return 0 ;; *) return 1 ;; esac
+}
+w_pick() {  # w_pick "question" default-number item... → chosen item on stdout
+  local q="$1" d="$2" i a; shift 2
+  w_note "$q"
+  for i in $(seq $#); do printf '    %d) %s\n' "$i" "${!i}" >&2; done
+  while :; do
+    read -r -p "  choice [$d]: " a || a=""; a="${a:-$d}"
+    [[ $a =~ ^[0-9]+$ ]] && [ "$a" -ge 1 ] && [ "$a" -le $# ] && break
+    w_note "enter a number from 1 to $#"
+  done
+  printf '%s' "${!a}"
+}
+w_multi() {  # w_multi "question" item... → chosen items, one per line ("1 3", "all" or Enter for none)
+  local q="$1" i a n; shift
+  [ $# -gt 0 ] || return 0
+  w_note "$q"
+  for i in $(seq $#); do printf '    %d) %s\n' "$i" "${!i}" >&2; done
+  read -r -p "  numbers (e.g. 1 3), all, or Enter for none: " a || a=""
+  [ "$a" = all ] && { printf '%s\n' "$@"; return; }
+  for n in ${a//,/ }; do
+    [[ $n =~ ^[0-9]+$ ]] && [ "$n" -ge 1 ] && [ "$n" -le $# ] && printf '%s\n' "${!n}"
+  done
+}
+w_paths() {  # w_paths "question" → existing folders typed one per line, Enter to finish
+  local p
+  while :; do
+    p="$(w_ask "$1 (Enter to finish)")"; [ -n "$p" ] || break
+    p="${p/#\~/$HOME}"
+    if [ -d "$p" ]; then readlink -f "$p"
+    elif w_yn "$p doesn't exist. Create it?" N; then mkdir -p "$p" && readlink -f "$p"
+    fi
+  done
+}
+w_array() {  # w_array NAME item... → NAME=( 'item' ... ) quoted for bash
+  local name="$1"; shift
+  printf '%s=(' "$name"; [ $# -eq 0 ] || printf ' %q' "$@"; printf ' )\n'
+}
+
+wizard_global() {
+  w_say "Machine settings → $GLOBAL_CONF"
+  docker info >/dev/null 2>&1 || die "docker is not reachable: install Docker and add yourself to the docker group (or use rootless Docker)"
+
+  local gpus=none gl=() pick
+  if command -v nvidia-smi >/dev/null && mapfile -t gl < <(nvidia-smi -L 2>/dev/null) && [ ${#gl[@]} -gt 0 ]; then
+    docker info 2>/dev/null | grep -qi nvidia \
+      || w_note "Docker has no NVIDIA runtime yet: install nvidia-container-toolkit, then: sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker"
+    pick="$(w_pick "GPUs for containers:" 1 "all GPUs" "${gl[@]}" "no GPU")"
+    case "$pick" in
+      "all GPUs") gpus=all ;; "no GPU") gpus=none ;;
+      *) gpus="\"device=$(sed -n 's/^GPU \([0-9]*\):.*/\1/p' <<<"$pick")\"" ;;
+    esac
+  else
+    w_note "no NVIDIA GPU found (nvidia-smi): containers run without GPU"
+  fi
+
+  local fw=1
+  w_yn "Limit containers' network to an allowlist (Anthropic, Telegram, GitHub, PyPI, conda…)? Recommended" Y || fw=0
+
+  local mode args
+  mode="$(w_pick "When should Claude ask before acting?" 2 \
+    "before every edit and every command" \
+    "only before commands; file edits are fine (recommended)" \
+    "never: the container is the safety net (needs the network allowlist)")"
+  case "$mode" in
+    before*) args="" ;;
+    only*) args="--permission-mode acceptEdits" ;;
+    never*) args="--dangerously-skip-permissions"
+      [ "$fw" = 1 ] || w_yn "Without the allowlist, Claude could send data anywhere unasked. Still never ask?" N \
+        || args="--permission-mode acceptEdits" ;;
+  esac
+
+  mkdir -p "$(dirname "$GLOBAL_CONF")"
+  {
+    echo "# devbox machine settings (devbox init). Projects override these in .devbox.conf."
+    echo "GPUS=$gpus"
+    echo "FIREWALL=$fw"
+    printf 'CLAUDE_ARGS=%q\n' "$args"
+  } > "$GLOBAL_CONF"
+  # shellcheck disable=SC2034  # globals of devbox, used by tg_setup / up right after
+  GPUS="$gpus" FIREWALL="$fw" CLAUDE_ARGS="$args"
+  w_note "saved $GLOBAL_CONF"
+
+  if ! docker image inspect "$IMAGE" >/dev/null 2>&1 && w_yn "Build the devbox image now (a few minutes)?" Y; then build; fi
+  if [ -f "$TG_STATE/.env" ] && [ -f "$TG_DAEMON_TS" ]; then
+    w_note "Telegram is set up already (devbox tg check)"
+  elif w_yn "Set up Telegram now (plugin, bot token, pairing your account)?" Y; then
+    tg_setup
+  else
+    w_note "later: devbox tg setup"
+  fi
+}
+
+wizard_project() {
+  local conf="$PROJECT/.devbox.conf"
+  w_say "Project settings for $(basename "$PROJECT") → .devbox.conf"
+
+  local env="" cmode=ro envs=() def=1 i
+  if command -v conda >/dev/null; then
+    mapfile -t envs < <(conda env list 2>/dev/null | awk '!/^#/ && NF && $1 !~ /^\// {print $1}')
+    for i in "${!envs[@]}"; do [ "${envs[$i]}" = "${CONDA_DEFAULT_ENV:-}" ] && def=$((i + 1)); done
+  fi
+  if [ ${#envs[@]} -gt 0 ]; then
+    env="$(w_pick "Conda env to use inside the container:" "$def" "${envs[@]}")"
+    [ "$env" = base ] || case "$(w_pick "Can Claude install packages into $env?" 1 \
+        "no, read-only (recommended; clone the env first if it needs installs)" "yes, writable")" in
+      yes*) cmode=rw ;;
+    esac
+  else
+    w_note "no conda found: the container uses system Python"
+  fi
+
+  local sib=() ro=() rw=() d
+  for d in "$(dirname "$PROJECT")"/*/; do
+    d="${d%/}"; [ "$d" != "$PROJECT" ] && [ -d "$d/.git" ] && sib+=("$d")
+  done
+  mapfile -t ro < <(w_multi "Sibling repos the project reads (mounted read-only):" "${sib[@]}")
+  local data=()
+  local root
+  for root in ${DEVBOX_DATA_ROOTS:-/mnt /data /datasets}; do
+    for d in "$root"/*/; do [ -d "$d" ] && data+=("${d%/}"); done
+  done
+  mapfile -t -O "${#ro[@]}" ro < <(w_multi "Data folders (mounted read-only):" "${data[@]}")
+  mapfile -t -O "${#ro[@]}" ro < <(w_paths "Another read-only folder")
+  mapfile -t rw < <(w_paths "Writable folder for outputs, e.g. full dataset builds")
+
+  local samples="" sglob='*' sseed=""
+  if w_yn "Fill inputs/samples with random samples from a dataset to develop on?" N; then
+    local sdir n last=""
+    [ ${#ro[@]} -eq 0 ] || last="${ro[${#ro[@]}-1]}"
+    sdir="$(w_ask "Dataset folder" "$last")"; sdir="${sdir/#\~/$HOME}"
+    if [ -d "$sdir" ]; then
+      n="$(w_ask "How many samples" 100)"
+      sglob="$(w_ask "Which entries count as a sample (glob)" '*')"
+      sseed="$(w_ask "Seed, so everyone gets the same pick (Enter for random)")"
+      samples="$(readlink -f "$sdir"):$n"
+      w_note "Anything Claude reads goes to the API: use anonymised data, not patient data."
+    else
+      w_note "$sdir is not a folder; skipped (devbox samples DIR:N later)"
+    fi
+  fi
+
+  local ports=() p
+  p="$(w_ask "Port to forward to localhost, e.g. 6006 for TensorBoard (Enter for none)")"
+  [[ $p =~ ^[0-9]+$ ]] && ports+=("127.0.0.1:$p:$p")
+  local envf
+  envf="$(w_ask "File with secrets as KEY=value, e.g. ~/.config/devbox/secrets.env (Enter for none)")"
+  envf="${envf/#\~/$HOME}"
+  [ -z "$envf" ] || [ -f "$envf" ] || { w_note "$envf not found; skipped"; envf=""; }
+
+  local out
+  out="$(
+    echo "# devbox settings for this project (devbox init). Plain bash; see devbox.conf.example."
+    [ -z "$env" ] || { printf 'CONDA_ENV=%q\n' "$env"; echo "CONDA_MODE=$cmode"; }
+    w_array RO_MOUNTS "${ro[@]}"
+    w_array RW_MOUNTS "${rw[@]}"
+    if [ -n "$samples" ]; then
+      w_array SAMPLES "$samples"; printf 'SAMPLES_GLOB=%q\n' "$sglob"
+      [ -z "$sseed" ] || printf 'SAMPLES_SEED=%q\n' "$sseed"
+    fi
+    w_array PORTS "${ports[@]}"
+    [ -z "$envf" ] || printf 'ENV_FILE=%q\n' "$envf"
+  )"
+  w_say "Settings for $(basename "$PROJECT"):"; sed 's/^/    /' <<<"$out" >&2
+  w_yn "Write them to .devbox.conf?" Y || { w_note "nothing written"; return 1; }
+  printf '%s\n' "$out" > "$conf"
+  if [ -d "$PROJECT/.git" ]; then
+    local x="$PROJECT/.git/info/exclude"; mkdir -p "$(dirname "$x")"
+    for p in /.devbox.conf /.devbox/; do grep -qxF "$p" "$x" 2>/dev/null || echo "$p" >> "$x"; done
+  fi
+  w_note "saved $conf (kept out of git)"
+}
+
+# `devbox init`: both parts; existing machine settings are only changed when you say so.
+wizard_init() {
+  if [ ! -f "$GLOBAL_CONF" ] || w_yn "Change the machine settings too?" N; then wizard_global; fi
+  wizard_project
+}
