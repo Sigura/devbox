@@ -22,20 +22,29 @@ Everything is mounted at the **same absolute path** as on the host, and the cont
 host                                         container  <project folder>[-<session>]
 ────                                         ─────────────────────────────────────────
 devbox CLI ── docker run ──────────────────► entrypoint.sh (root: create user, [iptables] → drop to user)
-.devbox.conf (per project, gitignored)        └ session.sh: conda activate, tmux "claude"
-~/.claude            rw ───────────────────►     ├ window 0: tg-claude.sh → claude --channels telegram
+.devbox.conf (per project, gitignored)        └ session.sh: conda activate, tmux "claude", devbox-ide-sync
+~/.claude-devbox/shared  rw (CLAUDE_HOME) ─►     ├ window 0: tg-claude.sh → claude --channels telegram
 <project>            rw ───────────────────►     ├ window job-*: devbox run -- … (long jobs, logged)
-$CONDA_ROOT          ro (env rw optional) ─►     └ devbox sh: extra shells
+$CONDA_ROOT          ro (env rw optional) ─►     └ devbox sh / VS Code / Cursor: extra shells
+~/.devbox/envs/<project>/env  ro (ENV_SETUP)►
 datasets, siblings   ro ───────────────────►
 scratch/output dirs  rw ───────────────────►
 ~/.devbox/mounts/<name> ── rslave ─────────► /mnt/devbox   (live mounts added while running)
 nvidia-container-toolkit ── --gpus ────────► /dev/nvidia*, libcuda from host driver
+
+Same image, other containers:
+  <name>-setup         one-off: builds the env (ENV_SETUP), env folder rw, no Claude, no GPU
+  <name>-job-<time>    devbox job: same env/mounts/GPU, no Claude, label devbox.job=1
+  devbox-tg[-<bot>]    the Telegram poller (one per bot)
+  devbox-proxy         FIREWALL=proxy: the only way out for the others (devbox-net, port 3128)
 ```
 
 Files (in this folder):
 - `Dockerfile`: **one image for all projects and users** (`devbox-claude:latest`). Ubuntu matching the host, node + Claude Code pinned, Bun (Telegram plugin), tmux, git-lfs, ffmpeg, EGL. `entrypoint.sh` creates your user (uid/gid/home) at container start.
-- `devbox`: host CLI. Per project: `up / attach / sh / code / run / job / setup / restart / stop / down / mount / samples`. Fleet: `ls / stats / images / build / upgrade / prune`, and `stop|down|restart --all`. `devbox help` lists them.
-- `entrypoint.sh`, `session.sh`, `profile.sh`, `firewall.sh`, `tg-claude.sh` (yours, unchanged).
+- `devbox`: host CLI. Per project: `up / attach / sh / code / run / job / setup / restart / stop / down / mount / samples / ide`. Fleet: `ls / stats / images / build / upgrade / prune`, `stop|down|restart --all`, `tg …`, `net …`. `devbox help` lists them.
+- `wizard.sh` (first-run menus), `ide.sh` (editor extensions), sourced by `devbox`.
+- `entrypoint.sh`, `session.sh`, `profile.sh`, `firewall.sh`, `tg-claude.sh` (yours, unchanged), `ide-sync.sh` (`devbox-ide-sync` in the image).
+- `allowlist.txt`: hosts every container may reach, for both firewall modes. `proxy/devbox-proxy.mjs`: the egress proxy.
 - `devbox.conf.example`: per-project config.
 
 Install: see the [README](../README.md#quick-start).
