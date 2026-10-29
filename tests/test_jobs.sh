@@ -53,6 +53,12 @@ has "device list quoted" "$(run_line)" '--gpus "device=0,1" '
 eq "--gpus=none: no GPU" "$(run_line | grep -c -- '--gpus' || true)" 0
 : > "$STUB_LOG"; "$DEVBOX" job -- true >/dev/null 2>&1
 has "default GPUS without --gpus" "$(run_line)" "--gpus all "
+# Two jobs in the same second get different names (CI's smoke test starts them that fast).
+for d in 0 1 2; do touch ".devbox/logs/proj-job-$(date -d "+$d sec" +%Y%m%d-%H%M%S).log"; done
+out="$("$DEVBOX" job -- true 2>&1)" || fail "job, same second: $out"
+has "same second: suffixed name" "$out" "-2 started"
+has "same second: logs -f ID with the suffix" "$out" "devbox job logs -f 20"
+rm -f .devbox/logs/*.log
 has "bad --gpus refused" "$("$DEVBOX" job --gpus 'all;rm' -- true 2>&1 || true)" "--gpus takes"
 has "--gpus needs a command" "$("$DEVBOX" job --gpus 1 2>&1 || true)" "job [--gpus G] -- CMD"
 [ ! -e .devbox/logs/notify.log ] && ok "no Telegram: no watcher" || fail "no Telegram: no watcher"
