@@ -38,6 +38,7 @@ eq "proxy is not firewalled" "$(grep -c 'DEVBOX_FIREWALL' <<<"$px" || true)" 0
 eq "proxy before project" "$(grep -n -- '--name devbox-proxy \|--name proj ' <<<"$log" | cut -d: -f1 | paste -sd' ')" \
   "$(grep -n -- '--name devbox-proxy ' <<<"$log" | cut -d: -f1) $(grep -n -- '--name proj ' <<<"$log" | cut -d: -f1)"
 has "project on the proxy network" "$prj" "--network devbox-net"
+has "no DNS but container names" "$prj" "--dns 192.0.2.1"
 has "project firewall: proxy only" "$prj" "DEVBOX_FIREWALL=proxy"
 has "firewall knows the proxy subnet" "$prj" "DEVBOX_PROXY_NET=172.30.0.0/16"
 tok="$(head -1 "$HOME/.devbox/proxy/clients/proj")"

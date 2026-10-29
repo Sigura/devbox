@@ -409,7 +409,10 @@ proxy_client() {
   (umask 077; { echo "$tok"; printf '%s\n' $ALLOW_DOMAINS; } > "$PROXY_DIR/clients/$1")
   net="$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' "$PROXY_NET" | awk '{print $1}')"
   url="http://$1:$tok@$PROXY_NAME:3128"
-  a+=(--network "$PROXY_NET" -e DEVBOX_PROXY_NET="$net"
+  # Docker's DNS still answers container names (devbox-proxy), but forwards other names to the
+  # host's resolver from outside the container's firewall. A dead upstream (TEST-NET-1, never
+  # routed) leaves names only to the proxy, so DNS can't carry data out.
+  a+=(--network "$PROXY_NET" --dns 192.0.2.1 -e DEVBOX_PROXY_NET="$net"
     -e HTTPS_PROXY="$url" -e HTTP_PROXY="$url" -e https_proxy="$url" -e http_proxy="$url"
     -e NO_PROXY="localhost,127.0.0.1" -e no_proxy="localhost,127.0.0.1")
 }
