@@ -9,8 +9,10 @@ where they say otherwise, follow them.
   can add a mount, a writable path or a domain (`.devbox.conf`, then `devbox restart`).
 - Develop and test on the samples in `inputs/samples/*/`. `SAMPLES.txt` there names the full
   dataset. Don't run anything on the full dataset, training, or anything that needs the GPU for
-  more than a few minutes. Give the exact command instead, as `devbox run -- <command>`, for the
+  more than a few minutes. Give the exact command instead, as `devbox job -- <command>`, for the
   user to start. Then you may follow its log in `.devbox/logs/`.
+- Dependencies: change the project's files (`requirements.txt`, `environment.yaml`), not the env.
+  If the project uses `ENV_SETUP`, the user's `devbox restart` rebuilds the env from them.
 - Git: commit on a feature branch when asked. Don't push. The container has no push credentials,
   and the user pushes from the host. Never rewrite published history.
 - Don't edit Claude settings, hooks, plugins, `~/.claude/scripts`, `.git/hooks` or `.git/config`.

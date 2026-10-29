@@ -52,6 +52,51 @@ w_array() {  # w_array NAME item... → NAME=( 'item' ... ) quoted for bash
   printf '%s=(' "$name"; [ $# -eq 0 ] || printf ' %q' "$@"; printf ' )\n'
 }
 
+# Build command for a new project env, from the files the project has (edited in the menu).
+w_setup_guess() {
+  local c f
+  if [ -f "$PROJECT/environment.yaml" ] || [ -f "$PROJECT/environment.yml" ]; then
+    f=environment.yaml; [ -f "$PROJECT/$f" ] || f=environment.yml
+    c="conda env create -p \"\$DEVBOX_ENV\" -f $f"
+  else
+    c="conda create -y -p \"\$DEVBOX_ENV\" python pip"
+  fi
+  for f in requirements-dev.txt requirements.txt; do
+    [ -f "$PROJECT/$f" ] && { c+=" && \"\$DEVBOX_ENV/bin/pip\" install -r $f"; printf '%s' "$c"; return; }
+  done
+  if [ -f "$PROJECT/setup.py" ] || [ -f "$PROJECT/pyproject.toml" ]; then c+=" && \"\$DEVBOX_ENV/bin/pip\" install -e ."; fi
+  printf '%s' "$c"
+}
+
+# Extra hosts for the network allowlist, suggested from what the project's tracked files use
+# (S3 buckets, the Gemini API, Hugging Face downloads) → space-separated domains on stdout.
+w_domains() {
+  local src="" buckets=() picks=() opts=() o region d out=()
+  src="$(git -C "$PROJECT" grep -hIE 's3://|boto3|generativelanguage|google\.generativeai|google\.genai|GEMINI_API_KEY|huggingface|transformers|diffusers|timm' 2>/dev/null || true)"
+  mapfile -t buckets < <(grep -oE 's3://[a-z0-9][a-z0-9.-]{2,62}' <<<"$src" | cut -c6- | sed 's/\.$//' | sort -u | head -5)
+  grep -qE 'generativelanguage|google\.generativeai|google\.genai|GEMINI_API_KEY' <<<"$src" \
+    && opts+=("Gemini API: generativelanguage.googleapis.com")
+  if [ ${#buckets[@]} -gt 0 ] || grep -q boto3 <<<"$src"; then
+    opts+=("S3${buckets[*]:+ buckets ${buckets[*]}} (asks the region)")
+  fi
+  grep -qE 'huggingface|transformers|diffusers|timm' <<<"$src" \
+    && opts+=("Hugging Face model downloads: huggingface.co cdn-lfs.huggingface.co cas-bridge.xethub.hf.co")
+  w_say "Network: the allowlist covers Anthropic, Telegram, GitHub, PyPI, PyTorch and conda."
+  mapfile -t picks < <(w_multi "The project also seems to use:" "${opts[@]}")
+  for o in "${picks[@]}"; do
+    case "$o" in
+      S3*) region="$(sed -n 's/^region *= *//p' "$HOME/.aws/config" 2>/dev/null | head -1)"
+           region="$(w_ask "S3 region" "${region:-eu-west-1}")"
+           out+=("s3.$region.amazonaws.com")
+           for d in "${buckets[@]}"; do out+=("$d.s3.$region.amazonaws.com"); done ;;
+      *) read -ra d <<<"${o#*: }"; out+=("${d[@]}") ;;
+    esac
+  done
+  read -ra d <<<"$(w_ask "Other domains Claude may reach, space-separated (Enter for none)")"
+  out+=("${d[@]}")
+  printf '%s' "${out[*]}"
+}
+
 wizard_global() {
   w_say "Machine settings → $GLOBAL_CONF"
   docker info >/dev/null 2>&1 || die "docker is not reachable: install Docker and add yourself to the docker group (or use rootless Docker)"
@@ -128,15 +173,25 @@ wizard_project() {
   local conf="$PROJECT/.devbox.conf"
   w_say "Project settings for $(basename "$PROJECT") → .devbox.conf"
 
-  local env="" cmode=ro envs=() def=1 i
+  local env="" cmode=ro envs=() def=1 i setup="" deps new
+  deps="$(env_files)"
+  new="a new env for this project, built in a container from: ${deps:-nothing yet}"
   if command -v conda >/dev/null; then
     mapfile -t envs < <(conda env list 2>/dev/null | awk '!/^#/ && NF && $1 !~ /^\// {print $1}')
-    for i in "${!envs[@]}"; do [ "${envs[$i]}" = "${CONDA_DEFAULT_ENV:-}" ] && def=$((i + 1)); done
+    def=0; for i in "${!envs[@]}"; do [ "${envs[$i]}" = "${CONDA_DEFAULT_ENV:-}" ] && def=$((i + 1)); done
+    # No active env to reuse, but the project lists its deps: building its own env is the better default.
+    [ "$def" -gt 0 ] || { if [ -n "$deps" ]; then def=$((${#envs[@]} + 1)); else def=1; fi; }
   fi
   if [ ${#envs[@]} -gt 0 ]; then
-    env="$(w_pick "Conda env to use inside the container:" "$def" "${envs[@]}")"
-    [ "$env" = base ] || case "$(w_pick "Can Claude install packages into $env?" 1 \
-        "no, read-only (recommended; clone the env first if it needs installs)" "yes, writable")" in
+    env="$(w_pick "Conda env to use inside the container:" "$def" "${envs[@]}" "$new")"
+    if [ "$env" = "$new" ]; then
+      env="$HOME/.devbox/envs/$(basename "$PROJECT")/env"
+      w_note "It is built at $env by a container with the network allowlist, so install scripts"
+      w_note "never run on the host. devbox up/job rebuild it when these files change: $ENV_SETUP_FILES"
+      setup="$(w_ask 'Command that builds it ($DEVBOX_ENV is the env path)' "$(w_setup_guess)")"
+    fi
+    [ "$env" = base ] || case "$(w_pick "Can Claude install packages into $(basename "$env")?" 1 \
+        "no, read-only (recommended; ${setup:+rebuilt from the project files, }clone the env first if it needs installs)" "yes, writable")" in
       yes*) cmode=rw ;;
     esac
   else
@@ -186,11 +241,14 @@ wizard_project() {
   envf="$(w_ask "File with secrets as KEY=value, e.g. ~/.config/devbox/secrets.env (Enter for none)")"
   envf="${envf/#\~/$HOME}"
   [ -z "$envf" ] || [ -f "$envf" ] || { w_note "$envf not found; skipped"; envf=""; }
+  local domains=""
+  [ "$FIREWALL" != 1 ] || domains="$(w_domains)"
 
   local out
   out="$(
     echo "# devbox settings for this project (devbox init). Plain bash; see devbox.conf.example."
     [ -z "$env" ] || { printf 'CONDA_ENV=%q\n' "$env"; echo "CONDA_MODE=$cmode"; }
+    [ -z "$setup" ] || printf 'ENV_SETUP=%q\n' "$setup"
     w_array RO_MOUNTS "${ro[@]}"
     w_array RW_MOUNTS "${rw[@]}"
     if [ -n "$samples" ]; then
@@ -200,6 +258,7 @@ wizard_project() {
     fi
     w_array PORTS "${ports[@]}"
     [ -z "$envf" ] || printf 'ENV_FILE=%q\n' "$envf"
+    [ -z "$domains" ] || printf 'ALLOW_DOMAINS=%q\n' "$domains"
   )"
   w_say "Settings for $(basename "$PROJECT"):"; sed 's/^/    /' <<<"$out" >&2
   w_yn "Write them to .devbox.conf?" Y || { w_note "nothing written"; return 1; }

@@ -34,7 +34,7 @@ nvidia-container-toolkit ── --gpus ────────► /dev/nvidia*,
 
 Files (in this folder):
 - `Dockerfile`: **one image for all projects and users** (`devbox-claude:latest`). Ubuntu matching the host, node + Claude Code pinned, Bun (Telegram plugin), tmux, git-lfs, ffmpeg, EGL. `entrypoint.sh` creates your user (uid/gid/home) at container start.
-- `devbox`: host CLI. Per project: `up / attach / sh / code / run / restart / stop / down / mount / samples`. Fleet: `ls / stats / images / build / upgrade / prune`, and `stop|down|restart --all`. `devbox help` lists them.
+- `devbox`: host CLI. Per project: `up / attach / sh / code / run / job / setup / restart / stop / down / mount / samples`. Fleet: `ls / stats / images / build / upgrade / prune`, and `stop|down|restart --all`. `devbox help` lists them.
 - `entrypoint.sh`, `session.sh`, `profile.sh`, `firewall.sh`, `tg-claude.sh` (yours, unchanged).
 - `devbox.conf.example`: per-project config.
 
@@ -45,6 +45,11 @@ Install: see the [README](../README.md#quick-start).
 ### 3.1 Conda inside the container, and package installs
 - The host conda install is mounted **read-only**, so Claude can't break the env you also use on the host. `profile.sh` activates `CONDA_ENV` in every shell and tmux window.
 - If Claude must `pip install`, give it a **clone**: `conda create -n perfectsmile-box --clone perfectsmile`, then set `CONDA_ENV=perfectsmile-box CONDA_MODE=rw`. Only that env dir is mounted writable. Promote changes to `requirements.txt` by PR, as the repo convention says.
+- **No env on this machine yet, or it should follow the repo: `ENV_SETUP`.** `CONDA_ENV` is then a path (`~/.devbox/envs/<project>/env`) and `ENV_SETUP` the command that builds it, e.g. for ml2perfect-smile `conda env create -p "$DEVBOX_ENV" -f environment.yaml && "$DEVBOX_ENV/bin/pip" install -r requirements-dev.txt`.
+  - **Where it runs:** a one-off `<name>-setup` container (`box_args setup`): same image, project, read-only mounts, firewall and secrets as Claude's container; no Claude, no GPU. Only the env's own folder is writable besides the project, and the host conda is used read-only (`conda` from `$CONDA_ROOT`, packages cached in `~/.cache/conda/pkgs` on the cache volume). So `setup.py`, build hooks and post-link scripts of the deps never run on the host, yet the env is at the same path and works on the host too.
+  - **When:** `devbox up` (when creating the container), `devbox job` and `devbox setup` compare a hash of `ENV_SETUP` plus the files in `ENV_SETUP_FILES` with `.devbox-setup` next to the env. Missing or different means a rebuild. This is the "align on the fly" loop: Claude edits `requirements.txt` → you `devbox restart` → the env matches the repo again. A running `devbox up` on an existing container only warns.
+  - **Rebuild, never patch:** the env is deleted and built again, since conda envs can't be moved and patching drifts. Hand installs (`CONDA_MODE=rw`) are lost on purpose. A rebuild is refused while another container of the project (another session, a job) is running on the env. devbox only deletes a folder it made (`.devbox-env` marker); a failed build is removed and nothing starts.
+  - **Without conda** (venv-based repos such as ml2modules with `make setup`): leave `ENV_SETUP` empty; the project's `.venv` is in the project and survives restarts. The image has no `uv`, so such a repo needs `pip install uv` in its setup, or a conda env.
 - The base image must have glibc ≥ the host's, so `BASE` defaults to the host's `/etc/os-release`.
 - The GPU needs only the **driver** from the host. PyTorch wheels/conda packages bring their own CUDA runtime, so the image doesn't need `nvidia/cuda`.
 
@@ -59,8 +64,8 @@ Install: see the [README](../README.md#quick-start).
    - **Patient data:** anything in the samples goes through Claude to the API. If DIR holds real patient data, use an anonymised set. Also note that ml2perfect-smile's CLAUDE.md forbids touching `/mnt/ml2datasets`, and the symlinks resolve there. So either sample from an anonymised dataset, or update that rule deliberately.
 1. Claude writes and polishes the script against these samples (and the anonymised fixtures in `inputs/`).
 2. The full run goes to `RW_MOUNTS` (e.g. `/data/scratch/<project>`), never to the ro source.
-3. **The human starts the full run**: `devbox run -- python scripts/build_ds.py --out /data/scratch/...`. This runs in a new tmux window of the same container, with the same env and GPU, and logs to `.devbox/logs/job-*.log`. Claude can `tail` the log and report to Telegram, but the decision to spend hours of GPU is yours. This matches the CLAUDE.md rule "don't run training / build.sh, print the command".
-4. For long runs, use `nice`, `CUDA_VISIBLE_DEVICES` and `--memory/--cpus` so a job can't starve the Claude session. For heavier runs, a separate job container from the same image without Claude: `devbox -s job up` with `CLAUDE_ARGS` empty.
+3. **The human starts the full run**: `devbox job -- python scripts/build_ds.py --out /data/scratch/...`. This runs in its own container `<name>-job-<time>` (label `devbox.job=1`, listed by `devbox ls` with its exit code, removed by `devbox prune` when finished) with the same image, env, mounts, GPU, firewall and secrets as Claude's container, but no Claude, no `~/.claude`, no ports and the env read-only. It logs to `.devbox/logs/<name>-job-*.log`. Restarting or upgrading Claude's container doesn't touch it. `devbox run -- …` is the lighter option: a tmux window in Claude's container, log in `.devbox/logs/job-*.log`. Claude can `tail` the log and report to Telegram, but the decision to spend hours of GPU is yours. This matches the CLAUDE.md rule "don't run training / build.sh, print the command".
+4. For long runs, use `nice`, `CUDA_VISIBLE_DEVICES` and `MEMORY`/`CPUS` so a job can't starve the Claude session; with `devbox job` those limits apply to the job container on its own.
 5. Uploads to S3 stay with the human. The container has no AWS credentials by default. If it needs reads, mount a **read-only IAM profile** (`-v ~/.aws-ro:$HOME/.aws:ro`), never your main credentials.
 
 "Permissions" therefore comes in two layers:
@@ -152,12 +157,12 @@ Other things worth adding:
 
 ## 5. Rollout plan
 1. Install the toolkit on one workstation, then `devbox build`, then `FIREWALL=0` first to validate conda + GPU + Telegram: `devbox sh -c 'python -c "import torch;print(torch.cuda.is_available())"'`.
-2. Turn on `FIREWALL=1` and fill in `ALLOW_DOMAINS` by watching what breaks (S3 endpoint, Gemini, model downloads).
+2. Turn on `FIREWALL=1` and fill in `ALLOW_DOMAINS` by watching what breaks (S3 endpoint, Gemini, model downloads). `devbox init` suggests the ones it finds in the code.
 3. Turn on `PROTECT_HOST`, decide shared vs separate `~/.claude`, and switch `CLAUDE_ARGS` to `--dangerously-skip-permissions` only after steps 2–3.
 4. Phase 2: egress proxy, rootless Docker, shared repo for the team.
 
 ## 6. Testing
-- `make check`: shellcheck plus unit tests (`tests/test_*.sh`). No Docker needed. `samples` is tested on a fake 500-case dataset (seed reproducibility, symlink/copy, N > total, names with spaces, git exclude, refusing foreign dirs). Naming, the ownership guard and the fleet commands are tested against a stub `docker`.
+- `make check`: shellcheck plus unit tests (`tests/test_*.sh`). No Docker needed. `test_env_job.sh` covers `ENV_SETUP` (build before start, rebuild on a changed dependency file, refusing busy or foreign folders, cleanup after a failure) and `devbox job` against a stub `docker`. `samples` is tested on a fake 500-case dataset (seed reproducibility, symlink/copy, N > total, names with spaces, git exclude, refusing foreign dirs). Naming, the ownership guard and the fleet commands are tested against a stub `docker`.
 - `make smoke` (and CI): builds the image, runs `devbox up` on a throwaway project with and without the firewall, and checks the user, paths, ownership, read-only hooks, dropped capabilities, the VS Code label, egress, and stop/up.
 - `tests/test_telegram.sh` runs the real daemon under Bun. It refuses to start next to a live daemon whose pid it can't see (another container) and takes over from a dead one; the original starts a second poller. The smoke test also starts the daemon container and connects to its socket from a project container.
 - Not covered by CI: GPUs, a real conda env, talking to a real bot, and VS Code attach. Check those by hand on the workstation (rollout step 1).

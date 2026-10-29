@@ -40,6 +40,7 @@ answers=(
   1 'cp -r "$1" "$2"'            # anonymised copies, with this command
   6006       # port
   ""         # no secrets file
+  "a.example.com  b.example.com"   # other domains (nothing in the repo to suggest)
   ""         # write: yes
 )
 out="$(printf '%s\n' "${answers[@]}" | "$DEVBOX" init 2>&1)" || fail "init exit: $out"
@@ -62,6 +63,8 @@ c="$T/ws/proj/.devbox.conf"
   eq "sample seed" "$SAMPLES_SEED" 7
   eq "anonymise command" "$SAMPLES_ANONYMIZE" 'cp -r "$1" "$2"'
   eq "port" "${PORTS[*]}" "127.0.0.1:6006:6006"
+  eq "extra domains" "$ALLOW_DOMAINS" "a.example.com b.example.com"
+  [ -z "${ENV_SETUP:-}" ] && ok "existing env: no ENV_SETUP" || fail "existing env: no ENV_SETUP"
   [ -z "${ENV_FILE:-}" ] && ok "no env file" || fail "no env file"
   exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
 [ -d "$T/out new" ] && ok "writable folder created" || fail "writable folder created"
@@ -71,7 +74,38 @@ has "devbox reads it" "$("$DEVBOX" config)" 'GPUS="device=1"'
 
 # Second init: machine settings kept unless asked; project re-done with defaults.
 before="$(cat "$g")"
-printf '%s\n' n "" "" "" "" "" "" n "" "" "" | "$DEVBOX" init >/dev/null 2>&1 || fail "second init"
+printf '%s\n' n "" "" "" "" "" "" n "" "" "" "" | "$DEVBOX" init >/dev/null 2>&1 || fail "second init"
 eq "machine settings kept" "$(cat "$g")" "$before"
 ( f0=$FAILS; . "$c"; eq "re-init: default conda env" "$CONDA_ENV" base; exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
+
+# A project like ml2perfect-smile: environment.yaml + requirements, S3 and Gemini in the code.
+p="$T/ws/smile"; mkdir -p "$p"; cd "$p" || exit 1; git init -q
+printf 'name: smile\ndependencies:\n  - python=3.10\n  - pip\n' > environment.yaml
+echo 'torch==2.5.1' > requirements.txt; echo '-r requirements.txt' > requirements-dev.txt
+printf 'import os\nKEY = os.environ["GEMINI_API_KEY"]\nSRC = "s3://ml2datasets/txp/"\n' > fetch.py
+git add -A
+answers=(
+  ""         # conda: Enter = the new project env (no active env, deps listed)
+  ""         # build command: the suggested one
+  ""         # read-only
+  "" "" "" ""   # siblings, data, another ro, writable: none
+  n          # samples: no
+  ""         # port
+  ""         # secrets
+  all        # suggested domains: Gemini and S3
+  ""         # S3 region: default
+  ""         # other domains: none
+  ""         # write: yes
+)
+out="$(printf '%s\n' n "${answers[@]}" | "$DEVBOX" init 2>&1)" || fail "init smile: $out"
+has "new env offered" "$out" "a new env for this project, built in a container from: environment.yaml requirements-dev.txt requirements.txt"
+has "gemini suggested" "$out" "Gemini API: generativelanguage.googleapis.com"
+has "bucket suggested" "$out" "S3 buckets ml2datasets"
+( f0=$FAILS; . "$p/.devbox.conf"
+  eq "env path" "$CONDA_ENV" "$HOME/.devbox/envs/smile/env"
+  eq "env read-only" "$CONDA_MODE" ro
+  eq "build command" "$ENV_SETUP" 'conda env create -p "$DEVBOX_ENV" -f environment.yaml && "$DEVBOX_ENV/bin/pip" install -r requirements-dev.txt'
+  eq "domains" "$ALLOW_DOMAINS" "generativelanguage.googleapis.com s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com"
+  exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
+has "devbox reads ENV_SETUP" "$("$DEVBOX" config)" 'ENV_SETUP='
 done_

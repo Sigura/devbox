@@ -9,6 +9,7 @@ domains=(
   api.anthropic.com statsig.anthropic.com sentry.io claude.ai console.anthropic.com
   api.telegram.org
   github.com api.github.com codeload.github.com objects.githubusercontent.com raw.githubusercontent.com
+  release-assets.githubusercontent.com
   pypi.org files.pythonhosted.org download.pytorch.org
   repo.anaconda.com conda.anaconda.org
   registry.npmjs.org

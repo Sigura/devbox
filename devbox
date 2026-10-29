@@ -14,6 +14,8 @@
 #   devbox [-s NAME] sh                             login shell with conda env
 #   devbox [-s NAME] code                           open VS Code attached to the container (Dev Containers)
 #   devbox [-s NAME] run -- CMD...                  long job in a new tmux window, log in .devbox/logs
+#   devbox [-s NAME] job -- CMD...                  full run in its own container: same env/mounts/GPU, no Claude
+#   devbox [-s NAME] setup [--force]                build the project env with ENV_SETUP (up/job run it when deps change)
 #   devbox [-s NAME] restart                        recreate (picks up config/mount changes) + --continue
 #   devbox [-s NAME] mount SRC [rw]                 live-mount SRC at /mnt/devbox/<name> (needs sudo)
 #   devbox [-s NAME] umount NAME
@@ -22,7 +24,7 @@
 #   devbox logs | config
 #
 # Any container from anywhere: devbox -n CONTAINER <cmd>   (e.g. devbox -n ml2modules attach)
-# Fleet:  devbox ls                    all devbox containers, state, image current/outdated
+# Fleet:  devbox ls                    all devbox containers and jobs, state, image current/outdated
 #         devbox stats                 CPU / memory / GPU per container
 #         devbox stop|down|restart --all   (restart: running ones)
 #         devbox build [--no-cache]    new image, tagged :latest and :<date>
@@ -43,6 +45,7 @@ KEEP_IMAGES=2            # prune keeps this many newest dated tags (plus any in 
 die() { echo "devbox: $*" >&2; exit 1; }
 label() { docker inspect -f "{{index .Config.Labels \"$2\"}}" "$1"; }
 all_boxes() { docker ps -a --filter label=devbox=1 --format '{{.Names}}' | sort; }
+all_jobs() { docker ps -a --filter label=devbox.job=1 --format '{{.Names}}' | sort; }
 
 SESSION=""
 case "${1:-}" in
@@ -71,8 +74,11 @@ PROJECT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 
 # --- config: defaults < ~/.config/devbox/default.conf < <project>/.devbox.conf ----------------
 CONDA_ROOT="${CONDA_ROOT:-$(conda info --base 2>/dev/null || echo "$HOME/miniconda3")}"
-CONDA_ENV="${CONDA_DEFAULT_ENV:-base}"
+CONDA_ENV="${CONDA_DEFAULT_ENV:-base}"   # env name under $CONDA_ROOT/envs, or an absolute path (prefix env)
 CONDA_MODE=ro            # ro: Claude can't break the env; rw: env dir writable (pip install)
+ENV_SETUP=""             # command that builds CONDA_ENV (a path) in a one-off container, e.g.
+                         # 'conda env create -p "$DEVBOX_ENV" -f environment.yaml && conda run -p "$DEVBOX_ENV" pip install -r requirements.txt'
+ENV_SETUP_FILES="environment.yml environment.yaml requirements*.txt setup.py setup.cfg pyproject.toml"   # changes re-run it
 GPUS=all                 # all | '"device=0,1"' | none
 NVIDIA_CAPS=all          # compute,utility,graphics(EGL rendering),video(nvenc)
 SHM_SIZE=16g MEMORY="" CPUS=""
@@ -133,10 +139,11 @@ build() {
 
 ls_boxes() {
   local cur c img state; cur="$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null || true)"
-  printf '%-28s %-9s %-9s %s\n' CONTAINER STATE IMAGE PROJECT
-  for c in $(all_boxes); do
-    img="$(docker inspect -f '{{.Image}}' "$c")"; state="$(docker inspect -f '{{.State.Status}}' "$c")"
-    printf '%-28s %-9s %-9s %s\n' "$c" "$state" "$([ "$img" = "$cur" ] && echo current || echo OUTDATED)" \
+  printf '%-36s %-11s %-9s %s\n' CONTAINER STATE IMAGE PROJECT
+  for c in $(all_boxes) $(all_jobs); do
+    img="$(docker inspect -f '{{.Image}}' "$c")"
+    state="$(docker inspect -f '{{.State.Status}}{{if eq .State.Status "exited"}}({{.State.ExitCode}}){{end}}' "$c")"
+    printf '%-36s %-11s %-9s %s\n' "$c" "$state" "$([ "$img" = "$cur" ] && echo current || echo OUTDATED)" \
       "$(label "$c" devbox.project)"
   done
 }
@@ -170,6 +177,8 @@ prune() {
   local c stopped
   stopped="$(docker ps -a --filter label=devbox=1 --filter status=exited --filter status=created --format '{{.Names}}')"
   for c in $stopped; do docker rm "$c" >/dev/null && echo "devbox: removed stopped $c"; done
+  stopped="$(docker ps -a --filter label=devbox.job=1 --filter status=exited --format '{{.Names}}')"
+  for c in $stopped; do docker rm "$c" >/dev/null && echo "devbox: removed finished job $c"; done
   # dated tags beyond the newest $KEEP_IMAGES; docker refuses to remove ones a container still uses
   docker images "$IMAGE_REPO" --format '{{.Tag}}' | grep -E '^[0-9]{8}-[0-9]{4}$' | sort -r \
     | tail -n +"$((KEEP_IMAGES + 1))" | while read -r t; do
@@ -417,52 +426,119 @@ claude_login() {
   echo "devbox: saved $CLAUDE_LOGIN_ENV; containers pick it up on the next devbox up/restart" >&2
 }
 
-up() {
-  parse_opts "$@"; [ ${#REST[@]} -eq 0 ] || die "up: unexpected ${REST[*]}"
-  fill_samples
-  local resume="$RESUME"
-  if exists; then
-    running || docker start "$NAME" >/dev/null
-    echo "devbox: $NAME is up — devbox ${SESSION:+-s $SESSION }attach"; return
-  fi
-  docker image inspect "$IMAGE" >/dev/null 2>&1 || build
-  [ -d "$CONDA_ROOT/envs/$CONDA_ENV" ] || [ "$CONDA_ENV" = base ] || die "no conda env $CONDA_ROOT/envs/$CONDA_ENV"
-  mkdir -p "$LIVE_DIR"
+# The env the containers activate: a name under $CONDA_ROOT/envs, or an absolute path.
+env_prefix() { if [[ $CONDA_ENV == /* ]]; then echo "$CONDA_ENV"; else echo "$CONDA_ROOT/envs/$CONDA_ENV"; fi; }
 
-  local a=(run -d --init --name "$NAME" --hostname "$NAME"
-    --label devbox=1 --label devbox.project="$PROJECT" --label devbox.session="$SESSION"
+# Appends to the caller's a the docker run args every container of this project shares (Claude's,
+# jobs, env setup): your user, the project and data at the same paths, conda, GPU, limits, firewall,
+# secrets. $1 = claude | job | setup; setup gets the env's folder writable and no GPU.
+box_args() {
+  local kind="$1" envp m; envp="$(env_prefix)"
+  a+=(--init --label devbox.project="$PROJECT"
     --security-opt no-new-privileges --cap-drop ALL --pids-limit 8192 --shm-size "$SHM_SIZE"
     -w "$PROJECT" -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)"
     --cap-add SETUID --cap-add SETGID --cap-add CHOWN -e TERM=xterm-256color -e TZ="$(cat /etc/timezone 2>/dev/null || echo UTC)"
-    -e CLAUDE_CONFIG_DIR="$HOME/.claude" -e DEVBOX_PROJECT="$PROJECT"
-    -e DEVBOX_CONDA_ROOT="$CONDA_ROOT" -e DEVBOX_CONDA_ENV="$CONDA_ENV"
-    -e DEVBOX_TG_BOT="$TG_BOT" -e DEVBOX_CLAUDE_ARGS="$CLAUDE_ARGS" -e DEVBOX_RESUME="$resume"
+    -e DEVBOX_PROJECT="$PROJECT" -e DEVBOX_CONDA_ROOT="$CONDA_ROOT" -e CONDA_PKGS_DIRS="$HOME/.cache/conda/pkgs"
     -v "$PROJECT:$PROJECT"
-    -v "devbox-cache-$(id -un):$HOME/.cache"
-    -v "devbox-vscode-$(id -un):$HOME/.vscode-server"
-    --label devcontainer.metadata="[{\"remoteUser\":\"$(id -un)\"}]"
-    --mount "type=bind,src=$LIVE_DIR,dst=/mnt/devbox,bind-propagation=rslave")
-
+    -v "devbox-cache-$(id -un):$HOME/.cache")
   [ "$FIREWALL" = 1 ] && a+=(--cap-add NET_ADMIN --cap-add NET_RAW
     -e DEVBOX_FIREWALL=1 -e DEVBOX_ALLOW_DOMAINS="$ALLOW_DOMAINS")
   [ -d "$CONDA_ROOT" ] && a+=(-v "$CONDA_ROOT:$CONDA_ROOT:ro")
-  [ "$CONDA_MODE" = rw ] && [ "$CONDA_ENV" != base ] && a+=(-v "$CONDA_ROOT/envs/$CONDA_ENV:$CONDA_ROOT/envs/$CONDA_ENV")
-  [ "$GPUS" != none ] && a+=(--gpus "$GPUS" -e NVIDIA_DRIVER_CAPABILITIES="$NVIDIA_CAPS")
+  if [ "$kind" = setup ]; then a+=(-v "$(dirname "$envp"):$(dirname "$envp")")
+  elif [ "$CONDA_ENV" != base ] && [ "$CONDA_MODE" = rw ]; then a+=(-v "$envp:$envp")
+  elif [[ $envp != "$CONDA_ROOT"/* ]] && [ -d "$envp" ]; then a+=(-v "$envp:$envp:ro"); fi
+  [ "$GPUS" != none ] && [ "$kind" != setup ] && a+=(--gpus "$GPUS" -e NVIDIA_DRIVER_CAPABILITIES="$NVIDIA_CAPS")
   [ -n "$MEMORY" ] && a+=(--memory "$MEMORY")
   [ -n "$CPUS" ] && a+=(--cpus "$CPUS")
   [ -n "$ENV_FILE" ] && a+=(--env-file "$ENV_FILE")
   [ -f "$HOME/.gitconfig" ] && a+=(-v "$HOME/.gitconfig:$HOME/.gitconfig:ro")
-  local m p
   for m in "${RO_MOUNTS[@]}"; do [ -e "$m" ] || die "missing $m"; a+=(-v "$m:$m:ro"); done
   for m in "${RW_MOUNTS[@]}"; do [ -e "$m" ] || die "missing $m"; a+=(-v "$m:$m"); done
-  for p in "${PORTS[@]}"; do a+=(-p "$p"); done
-  claude_mounts
   if [ "$PROTECT_HOST" = 1 ]; then
     # Git files the container could edit that later execute on the host outside the sandbox.
     for m in "$PROJECT/.git/hooks" "$PROJECT/.git/config"; do
       [ -e "$m" ] && a+=(-v "$m:$m:ro")
     done
   fi
+  return 0
+}
+
+# ENV_SETUP builds CONDA_ENV in a one-off container (same image, mounts and allowlist, no Claude),
+# so the project's install scripts never run on the host, and the env still works on the host
+# because it lives at the same path. Its folder is devbox's: marked with .devbox-env, and
+# .devbox-setup holds a hash of ENV_SETUP and the dependency files, so a change rebuilds the env.
+env_files() { (cd "$PROJECT" && for f in $ENV_SETUP_FILES; do if [ -f "$f" ]; then echo "$f"; fi; done) | paste -sd" " -; }
+env_hash() {
+  { printf '%s\n' "$ENV_SETUP"; local f; for f in $(env_files); do echo "== $f"; cat "$PROJECT/$f"; done; } \
+    | sha256sum | cut -c1-16
+}
+env_current() { [ -z "$ENV_SETUP" ] || [ "$(cat "$(dirname "$(env_prefix)")/.devbox-setup" 2>/dev/null)" = "$(env_hash)" ]; }
+
+env_setup() {
+  [ -n "$ENV_SETUP" ] || die "setup: set ENV_SETUP in .devbox.conf (devbox init asks for it)"
+  local envp dir log others; envp="$(env_prefix)"; dir="$(dirname "$envp")"
+  [[ $CONDA_ENV == /* ]] || die "setup: CONDA_ENV must be a path for ENV_SETUP, e.g. $HOME/.devbox/envs/$(basename "$PROJECT")/env"
+  case "$dir" in /|"$HOME"|"$CONDA_ROOT"|"$CONDA_ROOT"/envs|"$PROJECT") die "setup: give the env a folder of its own, e.g. $HOME/.devbox/envs/$(basename "$PROJECT")/env" ;; esac
+  if [ -e "$dir" ] && [ ! -f "$dir/.devbox-env" ] && [ -n "$(ls -A "$dir")" ]; then
+    die "setup: $dir exists and was not made by devbox; refusing to replace it"
+  fi
+  others="$(docker ps --filter label=devbox.project="$PROJECT" --format '{{.Names}}' | paste -sd' ' -)"
+  [ -z "$others" ] || die "setup: $others use $envp; stop them first (devbox down)"
+  docker image inspect "$IMAGE" >/dev/null 2>&1 || build
+  rm -rf "$envp" "$dir/.devbox-setup"; mkdir -p "$dir"; touch "$dir/.devbox-env"
+  log="$PROJECT/.devbox/logs/setup-$(date +%Y%m%d-%H%M%S).log"; mkdir -p "$(dirname "$log")"
+  echo "devbox: building $envp (ENV_SETUP; deps: $(env_files)), log: $log" >&2
+  local a=(run --rm --name "$NAME-setup" --hostname "$NAME-setup" --label devbox.setup=1 -e DEVBOX_ENV="$envp")
+  box_args setup
+  docker "${a[@]}" "$IMAGE" bash -lc "set -eo pipefail; $ENV_SETUP" 2>&1 | tee "$log" >&2 \
+    || { rm -rf "$envp"; die "setup failed (log: $log); fix ENV_SETUP or the deps, then: devbox setup"; }
+  [ -d "$envp" ] || die "setup: ENV_SETUP finished but made no $envp (log: $log)"
+  env_hash > "$dir/.devbox-setup"
+  echo "devbox: env ready: $envp" >&2
+}
+
+# Before a container starts: build the env if it is missing or its deps changed.
+env_ready() {
+  if [ -n "$ENV_SETUP" ] && { ! env_current || [ ! -d "$(env_prefix)" ]; }; then env_setup; fi
+  [ -d "$(env_prefix)" ] || [ "$CONDA_ENV" = base ] || die "no conda env $(env_prefix) (ENV_SETUP can build one: devbox init)"
+}
+
+# Full-size run in its own container: same image, env, mounts and GPU as Claude's, but no Claude,
+# conda read-only, output only to the project and RW_MOUNTS. Listed by `devbox ls`.
+job() {
+  [ "${1:-}" = -- ] && shift; [ $# -gt 0 ] || die "job -- CMD..."
+  docker image inspect "$IMAGE" >/dev/null 2>&1 || build
+  env_ready
+  local ts jname log; ts="$(date +%Y%m%d-%H%M%S)"; jname="$NAME-job-$ts"
+  log="$PROJECT/.devbox/logs/$jname.log"; mkdir -p "$(dirname "$log")"
+  local a=(run -d --name "$jname" --hostname "$jname" --label devbox.job=1 -e DEVBOX_CONDA_ENV="$CONDA_ENV")
+  CONDA_MODE=ro; box_args job
+  docker "${a[@]}" "$IMAGE" bash -lc "set -o pipefail; $(printf '%q ' "$@") 2>&1 | tee $(printf '%q' "$log")" >/dev/null
+  echo "devbox: $jname started, log: $log (devbox ls; docker logs -f $jname)"
+}
+
+up() {
+  parse_opts "$@"; [ ${#REST[@]} -eq 0 ] || die "up: unexpected ${REST[*]}"
+  fill_samples
+  local resume="$RESUME"
+  if exists; then
+    running || docker start "$NAME" >/dev/null
+    env_current || echo "devbox: $(env_files) changed since the env was built — devbox restart re-runs ENV_SETUP"
+    echo "devbox: $NAME is up — devbox ${SESSION:+-s $SESSION }attach"; return
+  fi
+  docker image inspect "$IMAGE" >/dev/null 2>&1 || build
+  env_ready
+  mkdir -p "$LIVE_DIR"
+
+  local a=(run -d --name "$NAME" --hostname "$NAME" --label devbox=1 --label devbox.session="$SESSION"
+    -e CLAUDE_CONFIG_DIR="$HOME/.claude" -e DEVBOX_CONDA_ENV="$CONDA_ENV"
+    -e DEVBOX_TG_BOT="$TG_BOT" -e DEVBOX_CLAUDE_ARGS="$CLAUDE_ARGS" -e DEVBOX_RESUME="$resume"
+    -v "devbox-vscode-$(id -un):$HOME/.vscode-server"
+    --label devcontainer.metadata="[{\"remoteUser\":\"$(id -un)\"}]"
+    --mount "type=bind,src=$LIVE_DIR,dst=/mnt/devbox,bind-propagation=rslave")
+  box_args claude
+  local p; for p in "${PORTS[@]}"; do a+=(-p "$p"); done
+  claude_mounts
 
   if tg_wanted; then tg_up; a+=(-e TG_DAEMON_EXTERNAL=1); fi
   case "$CLAUDE_RULES" in
@@ -525,6 +601,10 @@ case "$cmd" in
       "bash -lc $(printf '%q' "$(printf '%q ' "$@") 2>&1 | tee $(printf '%q' "$log")"); exec bash -l"
     echo "devbox: job-$ts started, log: $log" ;;
   restart) docker rm -f "$NAME" >/dev/null 2>&1 || true; up --continue "$@" ;;
+  job)     job "$@" ;;
+  setup)   if [ "${1:-}" != --force ] && [ -n "$ENV_SETUP" ] && env_current && [ -d "$(env_prefix)" ]; then
+             echo "devbox: env up to date: $(env_prefix) (setup --force rebuilds it)"
+           else env_setup; fi ;;
   samples) parse_opts "$@"; for d in "${REST[@]}"; do SAMPLES+=("$d"); done
            [ ${#SAMPLES[@]} -gt 0 ] || die "samples DIR[:N] (or SAMPLES=() in .devbox.conf)"; fill_samples ;;
   down)    docker rm -f "$NAME" >/dev/null && echo "devbox: removed $NAME" ;;
@@ -537,7 +617,7 @@ case "$cmd" in
   umount)  sudo umount "$LIVE_DIR/${1:?umount NAME}" && rmdir "$LIVE_DIR/$1" ;;
   config)
     # shellcheck disable=SC2090  # names, not expansions
-    declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT CONDA_ENV CONDA_MODE GPUS FIREWALL TG_BOT TG_DAEMON TG_NAME CLAUDE_RULES CLAUDE_HOME \
-             CLAUDE_ARGS RO_MOUNTS RW_MOUNTS PORTS SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
-  *)       sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+    declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT CONDA_ENV CONDA_MODE ENV_SETUP GPUS FIREWALL TG_BOT TG_DAEMON TG_NAME CLAUDE_RULES CLAUDE_HOME \
+             CLAUDE_ARGS ALLOW_DOMAINS RO_MOUNTS RW_MOUNTS PORTS SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
+  *)       sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

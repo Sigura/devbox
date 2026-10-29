@@ -25,6 +25,7 @@ mkdir -p "$TG_STATE" "$(dirname "$TG_SCRIPT")"; echo 'TELEGRAM_BOT_TOKEN=0:smoke
 made_script=""; [ -f "$TG_SCRIPT" ] || { cp "$ROOT/telegram/scripts/tg-daemon.ts" "$TG_SCRIPT"; made_script=1; }
 cleanup() {
   "$DEVBOX" down >/dev/null 2>&1; docker rm -f devbox-tg-smoketest >/dev/null 2>&1
+  docker ps -aq --filter label=devbox.project="$proj" | xargs -r docker rm -f >/dev/null 2>&1
   rm -rf "$TG_STATE"; [ -z "$made_script" ] || rm -f "$TG_SCRIPT"; rm -rf "$T"
 }
 trap cleanup EXIT
@@ -78,4 +79,21 @@ fi
 "$DEVBOX" stop >/dev/null && "$DEVBOX" up </dev/null >/dev/null
 for _ in $(seq 30); do ux tmux has-session -t claude 2>/dev/null && break; sleep 2; done
 ux tmux has-session -t claude 2>/dev/null && ok "stop + up restarts" || fail "stop + up restarts"
+
+# ENV_SETUP builds the env in a one-off container as you, before the project container starts.
+"$DEVBOX" down >/dev/null
+env="$T/envs/smokeproj/env"
+printf 'CONDA_ENV=%s\nENV_SETUP=%q\n' "$env" 'mkdir -p "$DEVBOX_ENV/bin" && id -un > "$DEVBOX_ENV/built-by"' >> .devbox.conf
+"$DEVBOX" up </dev/null >/dev/null 2>&1 || fail "up with ENV_SETUP"
+eq "env built as you" "$(cat "$env/built-by" 2>/dev/null)" "$(id -un)"
+eq "env owned by you" "$(stat -c %u "$env")" "$(id -u)"
+eq "env visible, read-only" "$(ux sh -c "cat '$env/built-by' >/dev/null && touch '$env/x' 2>/dev/null && echo rw || echo ro")" ro
+
+# devbox job: own container, same project path, logged, exit code kept.
+"$DEVBOX" job -- sh -c 'id -un; touch "$1/job-ran"; exit 3' _ "$proj" >/dev/null
+jc="$(docker ps -aq --filter label=devbox.job=1 --filter label=devbox.project="$proj" | head -1)"
+eq "job exit code" "$(timeout 120 docker wait "$jc")" 3
+[ -f "$proj/job-ran" ] && ok "job wrote into the project" || fail "job wrote into the project"
+has "job log" "$(cat "$proj"/.devbox/logs/smokeproj-job-*.log 2>/dev/null)" "$(id -un)"
+has "ls lists the job" "$("$DEVBOX" ls)" "exited(3)"
 done_

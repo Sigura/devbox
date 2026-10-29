@@ -22,7 +22,11 @@ from VS Code.
   work around the sandbox. The project's and your own CLAUDE.md take precedence.
 - **Develop on samples, run at full size.**
   - `--samples DIR:100` symlinks a reproducible random sample of a dataset, kept out of git.
-  - `devbox run -- …` starts the full job in the same env, with logs.
+  - `devbox job -- …` starts the full run in its own container (same env, mounts and GPU, no
+    Claude), with logs. `devbox run -- …` runs it in a tmux window of Claude's container.
+- **Project env built in a container.** `ENV_SETUP` builds the project's conda env from its own
+  files (`environment.yaml`, `requirements.txt`) inside a sandboxed container, and rebuilds it when
+  they change. See [Project env](#project-env-conda).
 - **GPU-ready.** `--gpus`, EGL/video capabilities for rendering, and a large `/dev/shm` for PyTorch.
 - **VS Code.** `devbox code` attaches through Dev Containers, with no SSH into the container.
 - **One image, many containers.** `ls`, `stats`, `upgrade`, `images`, `prune`, and `--all` across
@@ -50,9 +54,11 @@ The first `devbox up` asks, with numbered menus where Enter takes the recommende
   to the allowlist, when Claude should ask before acting, building the image, and Telegram.
   Telegram setup installs the plugin, asks for the bot token, checks topics, and pairs your
   account: you message the bot and confirm in the terminal.
-- **Project, once per repo** (`.devbox.conf`, kept out of git): conda env, sibling repos and data
-  folders to mount read-only, writable output folders, random samples, a port to forward, and a
-  secrets file.
+- **Project, once per repo** (`.devbox.conf`, kept out of git): conda env (an existing one, or a
+  new one built from the project's files), sibling repos and data folders to mount read-only,
+  writable output folders, random samples, a port to forward, a secrets file, and extra domains
+  for the network allowlist (it suggests S3 buckets, the Gemini API and Hugging Face when the
+  project's code uses them).
 
 `devbox init` runs the menus again. Both files are plain bash, and
 [`devbox.conf.example`](devbox.conf.example) lists every setting.
@@ -63,13 +69,15 @@ The first `devbox up` asks, with numbered menus where Enter takes the recommende
 | `devbox up [--continue\|--resume ID] [--samples DIR[:N] …]` | create or start the container; Claude runs in tmux |
 | `devbox attach` / `sh` / `code` | tmux / login shell with conda / VS Code attached |
 | `devbox run -- CMD…` | long job in a new tmux window, log in `.devbox/logs/` |
+| `devbox job -- CMD…` | full run in its own container (same env/mounts/GPU, no Claude), log in `.devbox/logs/`; `devbox ls` shows it |
+| `devbox setup [--force]` | build the project env with `ENV_SETUP` (`up` and `job` do it when the deps change) |
 | `devbox samples DIR[:N]` | only (re)fill `inputs/samples/<DIR>`; `--samples-refresh` re-picks |
 | `devbox mount SRC [rw]` / `umount NAME` | live-mount a folder at `/mnt/devbox/<name>` (sudo) |
 | `devbox restart` / `stop` / `down` | recreate with `--continue` / stop / remove (history stays in `~/.claude`) |
 
 | Fleet | |
 |---|---|
-| `devbox ls` / `stats` | all containers, current or outdated image / CPU, memory, GPU |
+| `devbox ls` / `stats` | all containers and jobs, current or outdated image / CPU, memory, GPU |
 | `devbox build` / `upgrade` | new image (`:latest` + `:<date>`) / build, then restart the running containers |
 | `devbox images` / `prune [--cache]` | tags and who uses them / clean up stopped containers, old tags, caches |
 | `devbox stop\|down\|restart --all` | whole fleet |
@@ -107,9 +115,30 @@ so one bot serves everyone). To log in once for every container, run **`devbox l
 `claude setup-token` and stores the long-lived token in `~/.config/devbox/claude.env` (mode 600).
 The first-run menus offer it.
 
+## Project env (conda)
+Two ways to give the container a Python env:
+- **Reuse a host env** (`CONDA_ENV=perfectsmile`): `$CONDA_ROOT` is mounted read-only at its path.
+  Nothing to build, but the env must already exist on this machine.
+- **Build one for the project** (`ENV_SETUP`): devbox builds `CONDA_ENV`, a path such as
+  `~/.devbox/envs/<project>/env`, in a one-off container. That container uses the same image,
+  mounts and network allowlist, with no Claude and no GPU, so the project's install scripts never
+  run on the host. The env sits at the same path inside and out, so it also works on the host.
+  For ml2perfect-smile, `devbox init` suggests:
+  ```bash
+  CONDA_ENV=~/.devbox/envs/ml2perfect-smile/env
+  ENV_SETUP='conda env create -p "$DEVBOX_ENV" -f environment.yaml && "$DEVBOX_ENV/bin/pip" install -r requirements-dev.txt'
+  ```
+  `devbox up` and `devbox job` run it when the env is missing, or when `ENV_SETUP` or one of
+  `ENV_SETUP_FILES` (`environment.y*ml requirements*.txt setup.py setup.cfg pyproject.toml`) has
+  changed since the last build. So when Claude edits `requirements.txt`, `devbox restart` brings the
+  env in line. The log goes to `.devbox/logs/setup-*.log`. The package cache lives on the
+  `devbox-cache-<user>` volume, so rebuilds don't download everything again. The env is rebuilt
+  from scratch, never patched: what Claude installed by hand (with `CONDA_MODE=rw`) is gone after
+  a rebuild. Put lasting changes in the project's files.
+
 ## Samples and patient data
 Claude builds and tests the scripts on samples; you run them on the full data with
-`devbox run -- …`. Anything Claude reads goes to the API, so samples from patient data must be
+`devbox job -- …` (or `devbox run -- …`). Anything Claude reads goes to the API, so samples from patient data must be
 anonymised:
 - **`SAMPLES_ANONYMIZE`**: a command run on the host for each picked sample, with IN and OUT as
   `$1 $2`, e.g. `python scripts/anonymize.py "$1" "$2"`. Claude sees only the output, and the

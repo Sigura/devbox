@@ -1,8 +1,12 @@
 # Copy to <project>/.devbox.conf (add to .gitignore) or ~/.config/devbox/default.conf.
 # Plain bash, sourced by `devbox`. Changes apply on `devbox restart`.
 
-CONDA_ENV=perfectsmile          # env name under $CONDA_ROOT/envs
+CONDA_ENV=perfectsmile          # env name under $CONDA_ROOT/envs, or a path (see ENV_SETUP)
 CONDA_MODE=ro                   # rw only for a dedicated clone: conda create -n perfectsmile-box --clone perfectsmile
+# Or build the project's own env in a container from its files (devbox up/job/setup; rebuilt when they change):
+# CONDA_ENV="$HOME/.devbox/envs/ml2perfect-smile/env"
+# ENV_SETUP='conda env create -p "$DEVBOX_ENV" -f environment.yaml && "$DEVBOX_ENV/bin/pip" install -r requirements-dev.txt'
+# ENV_SETUP_FILES="environment.yml environment.yaml requirements*.txt setup.py setup.cfg pyproject.toml"
 
 GPUS=all                        # or '"device=1"' to leave GPU 0 for yourself, or none
 SHM_SIZE=32g                    # PyTorch DataLoader workers live in /dev/shm
@@ -23,6 +27,7 @@ PORTS=(127.0.0.1:6006:6006)     # tensorboard; bind to localhost only
 ENV_FILE="$HOME/.config/devbox/secrets.env"   # GEMINI_API_KEY=..., PERFECTSMILE_API_TOKEN=...
 
 FIREWALL=1
+# Extra hosts (devbox init suggests these from the code): S3 endpoint + bucket, Gemini, Hugging Face
 ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com generativelanguage.googleapis.com"
 
 # CONTAINER_NAME=ps          # default: the project folder name
