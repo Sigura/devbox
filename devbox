@@ -35,6 +35,11 @@
 #         devbox tg setup              first run: plugin, patch, token, topics, pairing, hooks (interactive)
 #         devbox tg check              token, topics on, paired chats, patch, daemon
 #         devbox tg up|down|restart|status|logs   the daemon container (`up` starts it on demand)
+# Network (FIREWALL=proxy): one egress proxy container, hostname allowlist per container, request log
+#         devbox net allow HOST...     add to this project's ALLOW_DOMAINS (applies at once with the proxy)
+#         devbox net denied            hosts the proxy refused for this project's containers
+#         devbox net log [-f]          every request: ALLOW/DENY, container, host
+#         devbox net up|down|status    the proxy container (`up` starts it on demand)
 set -euo pipefail
 shopt -s extglob
 
@@ -84,7 +89,8 @@ NVIDIA_CAPS=all          # compute,utility,graphics(EGL rendering),video(nvenc)
 SHM_SIZE=16g MEMORY="" CPUS=""
 RO_MOUNTS=() RW_MOUNTS=() PORTS=()
 ENV_FILE=""              # secrets: GEMINI_API_KEY=..., never in the image or CLI args
-FIREWALL=1
+FIREWALL=1               # 1: IP allowlist (allowlist.txt + ALLOW_DOMAINS, resolved at start);
+                         # proxy: hostnames checked per request by the devbox proxy, logged; 0: open
 ALLOW_DOMAINS=""
 CONTAINER_NAME=""        # default: project folder name
 TG_BOT=""                # empty: the shared bot (topic per project); NAME: own bot in channels/telegram-NAME
@@ -108,13 +114,14 @@ SAMPLES_REFRESH=0        # 0: keep an existing pick across up/restart; 1: pick a
 SAMPLES_ANONYMIZE=""     # command run on the host per sample with IN OUT as $1 $2; Claude sees only OUT
 # shellcheck disable=SC1090
 for f in "$HOME/.config/devbox/default.conf" "$PROJECT/.devbox.conf"; do [ -f "$f" ] && . "$f"; done
+case "$FIREWALL" in 0|1|proxy) ;; *) die "FIREWALL must be 0, 1 or proxy" ;; esac
 [ -n "$BASE" ] || BASE="$(. /etc/os-release; echo "${ID}:${VERSION_ID}")"
 IMAGE="${IMAGE:-$IMAGE_REPO:latest}"
 
 # Container name = project folder name (+ -session); CONTAINER_NAME in .devbox.conf overrides it.
 NAME="${CONTAINER_NAME:-$(basename "$PROJECT")}${SESSION:+-$SESSION}"
 NAME="$(printf '%s' "$NAME" | tr -c 'a-zA-Z0-9_.-' '-' | sed 's/^[^a-zA-Z0-9]*//')"
-case "$cmd" in build|upgrade|ls|stats|images|prune|tg|login) ;;   # fleet commands work from any dir
+case "$cmd" in build|upgrade|ls|stats|images|prune|tg|login|net) ;;   # fleet commands work from any dir
   *) [ -n "$NAME" ] || die "can't make a container name from $PROJECT; set CONTAINER_NAME" ;; esac
 LIVE_DIR="$HOME/.devbox/mounts/$NAME"
 
@@ -180,14 +187,18 @@ prune() {
   stopped="$(docker ps -a --filter label=devbox.job=1 --filter status=exited --format '{{.Names}}')"
   for c in $stopped; do docker rm "$c" >/dev/null && echo "devbox: removed finished job $c"; done
   # dated tags beyond the newest $KEEP_IMAGES; docker refuses to remove ones a container still uses
-  docker images "$IMAGE_REPO" --format '{{.Tag}}' | grep -E '^[0-9]{8}-[0-9]{4}$' | sort -r \
+  { docker images "$IMAGE_REPO" --format '{{.Tag}}' | grep -E '^[0-9]{8}-[0-9]{4}$' || true; } | sort -r \
     | tail -n +"$((KEEP_IMAGES + 1))" | while read -r t; do
-        docker rmi "$IMAGE_REPO:$t" >/dev/null 2>&1 && echo "devbox: removed image $IMAGE_REPO:$t"
+        if docker rmi "$IMAGE_REPO:$t" >/dev/null 2>&1; then echo "devbox: removed image $IMAGE_REPO:$t"; fi
       done
   docker image prune -f --filter label=devbox.image=1 >/dev/null
   for d in "$HOME"/.devbox/plugins/*/; do
     [ -d "$d" ] || continue
     docker inspect "$(basename "$d")" >/dev/null 2>&1 || { rm -rf "$d" && echo "devbox: removed stale $d"; }
+  done
+  for d in "$PROXY_DIR"/clients/*; do
+    [ -f "$d" ] || continue
+    docker inspect "$(basename "$d")" >/dev/null 2>&1 || { rm -f "$d" && echo "devbox: removed stale proxy client $(basename "$d")"; }
   done
   for d in "$HOME"/.devbox/mounts/*/; do
     [ -d "$d" ] || continue; c="$(basename "$d")"
@@ -298,7 +309,8 @@ tg_up() {
     -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)"
     -e TELEGRAM_STATE_DIR="$TG_STATE"
     -v "$TG_STATE:$TG_STATE" -v "$HOME/.claude/scripts:$HOME/.claude/scripts:ro")
-  [ "$FIREWALL" = 1 ] && a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=1)
+  # The Telegram containers keep the IP allowlist in proxy mode too (they only need api.telegram.org).
+  [ "$FIREWALL" != 0 ] && a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=1)
   # The daemon exits after 10 idle minutes; the restart policy brings it back.
   docker "${a[@]}" "$IMAGE" bash -c 'set -a; . "$TELEGRAM_STATE_DIR/.env"; set +a; exec bun "$HOME/.claude/scripts/tg-daemon.ts"' >/dev/null
   echo "devbox: started $TG_NAME (Telegram daemon for $TG_STATE)"
@@ -329,7 +341,7 @@ tg_setup() {
     -e CLAUDE_CONFIG_DIR="$HOME/.claude" -e TELEGRAM_STATE_DIR="$TG_STATE" -e TERM=xterm-256color
     -v "$HOME/.claude:$HOME/.claude")
   [ -t 0 ] && [ -t 1 ] && a+=(-t)
-  [ "$FIREWALL" = 1 ] && a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=1)
+  [ "$FIREWALL" != 0 ] && a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=1)
   docker "${a[@]}" "$IMAGE" tg-setup.sh || die "tg: setup did not finish; re-run: devbox tg setup"
   [ "$TG_DAEMON" = off ] || tg_up
 }
@@ -360,6 +372,68 @@ tg_check() {
   if tg_running; then echo "  ok   daemon container $TG_NAME running"
   else echo "  --   daemon container not running (devbox up starts it; or devbox tg up)"; fi
   return $rc
+}
+
+# --- egress proxy (FIREWALL=proxy) ------------------------------------------------------------
+# One proxy container per machine on the devbox-net network (proxy/devbox-proxy.mjs). A container
+# in proxy mode can reach only the proxy (firewall.sh); the proxy checks each request's hostname
+# against allowlist.txt + that container's ALLOW_DOMAINS and logs it. Each container proves who
+# it is with a token in its proxy URL; the tokens and lists are in ~/.devbox/proxy/clients/<name>,
+# which only the proxy container mounts.
+PROXY_NAME=devbox-proxy PROXY_NET=devbox-net PROXY_DIR="$HOME/.devbox/proxy"
+proxy_running() { [ "$(docker inspect -f '{{.State.Running}}' "$PROXY_NAME" 2>/dev/null)" = true ]; }
+
+proxy_up() {
+  docker network inspect "$PROXY_NET" >/dev/null 2>&1 \
+    || docker network create --label devbox.net=1 "$PROXY_NET" >/dev/null
+  mkdir -p "$PROXY_DIR/clients"; chmod 700 "$PROXY_DIR"
+  if docker inspect "$PROXY_NAME" >/dev/null 2>&1; then
+    proxy_running || docker start "$PROXY_NAME" >/dev/null; return 0
+  fi
+  docker image inspect "$IMAGE" >/dev/null 2>&1 || build
+  docker run -d --init --name "$PROXY_NAME" --hostname "$PROXY_NAME" --restart unless-stopped \
+    --network "$PROXY_NET" --label devbox.proxy=1 \
+    --security-opt no-new-privileges --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add CHOWN \
+    --memory 256m --pids-limit 256 \
+    -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)" \
+    -e DEVBOX_PROXY_DIR="$PROXY_DIR" -v "$PROXY_DIR:$PROXY_DIR" \
+    "$IMAGE" node /usr/local/share/devbox/devbox-proxy.mjs >/dev/null
+  echo "devbox: started $PROXY_NAME (egress proxy, log: devbox net log)" >&2
+}
+
+# A fresh token and the project's extra domains for container $1; appends its network and proxy env to a.
+proxy_client() {
+  local tok url net
+  tok="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+  # shellcheck disable=SC2086  # one domain per line
+  (umask 077; { echo "$tok"; printf '%s\n' $ALLOW_DOMAINS; } > "$PROXY_DIR/clients/$1")
+  net="$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' "$PROXY_NET" | awk '{print $1}')"
+  url="http://$1:$tok@$PROXY_NAME:3128"
+  a+=(--network "$PROXY_NET" -e DEVBOX_PROXY_NET="$net"
+    -e HTTPS_PROXY="$url" -e HTTP_PROXY="$url" -e https_proxy="$url" -e http_proxy="$url"
+    -e NO_PROXY="localhost,127.0.0.1" -e no_proxy="localhost,127.0.0.1")
+}
+
+# The project's containers known to the proxy: this one, its setup and its jobs.
+proxy_clients() {
+  local f; for f in "$PROXY_DIR/clients/$NAME" "$PROXY_DIR/clients/$NAME-setup" "$PROXY_DIR/clients/$NAME-job-"*; do
+    [ -f "$f" ] && echo "$f"; done; return 0
+}
+
+net_allow() {
+  [ $# -gt 0 ] || die "net allow HOST..."
+  local h f conf="$PROJECT/.devbox.conf"
+  for h in "$@"; do
+    [[ $h =~ ^\.?[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || die "net allow: '$h' is not a host name"
+    [[ " $ALLOW_DOMAINS " == *" $h "* ]] && continue
+    echo "ALLOW_DOMAINS+=\" $h\"" >> "$conf"; ALLOW_DOMAINS+=" $h"
+    while read -r f; do echo "$h" >> "$f"; done < <(proxy_clients)
+  done
+  case "$FIREWALL" in
+    proxy) echo "devbox: allowed $*: in effect now, kept in $conf" ;;
+    1)     echo "devbox: added $* to $conf; devbox restart applies it" ;;
+    0)     echo "devbox: added $* to $conf (FIREWALL=0: nothing is blocked anyway)" ;;
+  esac
 }
 
 # Where Claude keeps history, sessions and login inside the container.
@@ -431,7 +505,8 @@ env_prefix() { if [[ $CONDA_ENV == /* ]]; then echo "$CONDA_ENV"; else echo "$CO
 
 # Appends to the caller's a the docker run args every container of this project shares (Claude's,
 # jobs, env setup): your user, the project and data at the same paths, conda, GPU, limits, firewall,
-# secrets. $1 = claude | job | setup; setup gets the env's folder writable and no GPU.
+# secrets. $1 = claude | job | setup (setup gets the env's folder writable and no GPU); $2 = the
+# container's name, which is also its identity at the proxy.
 box_args() {
   local kind="$1" envp m; envp="$(env_prefix)"
   a+=(--init --label devbox.project="$PROJECT"
@@ -441,8 +516,10 @@ box_args() {
     -e DEVBOX_PROJECT="$PROJECT" -e DEVBOX_CONDA_ROOT="$CONDA_ROOT" -e CONDA_PKGS_DIRS="$HOME/.cache/conda/pkgs"
     -v "$PROJECT:$PROJECT"
     -v "devbox-cache-$(id -un):$HOME/.cache")
-  [ "$FIREWALL" = 1 ] && a+=(--cap-add NET_ADMIN --cap-add NET_RAW
-    -e DEVBOX_FIREWALL=1 -e DEVBOX_ALLOW_DOMAINS="$ALLOW_DOMAINS")
+  case "$FIREWALL" in
+    1)     a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=1 -e DEVBOX_ALLOW_DOMAINS="$ALLOW_DOMAINS") ;;
+    proxy) proxy_up; a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=proxy); proxy_client "$2" ;;
+  esac
   [ -d "$CONDA_ROOT" ] && a+=(-v "$CONDA_ROOT:$CONDA_ROOT:ro")
   if [ "$kind" = setup ]; then a+=(-v "$(dirname "$envp"):$(dirname "$envp")")
   elif [ "$CONDA_ENV" != base ] && [ "$CONDA_MODE" = rw ]; then a+=(-v "$envp:$envp")
@@ -489,7 +566,7 @@ env_setup() {
   log="$PROJECT/.devbox/logs/setup-$(date +%Y%m%d-%H%M%S).log"; mkdir -p "$(dirname "$log")"
   echo "devbox: building $envp (ENV_SETUP; deps: $(env_files)), log: $log" >&2
   local a=(run --rm --name "$NAME-setup" --hostname "$NAME-setup" --label devbox.setup=1 -e DEVBOX_ENV="$envp")
-  box_args setup
+  box_args setup "$NAME-setup"
   docker "${a[@]}" "$IMAGE" bash -lc "set -eo pipefail; $ENV_SETUP" 2>&1 | tee "$log" >&2 \
     || { rm -rf "$envp"; die "setup failed (log: $log); fix ENV_SETUP or the deps, then: devbox setup"; }
   [ -d "$envp" ] || die "setup: ENV_SETUP finished but made no $envp (log: $log)"
@@ -512,7 +589,7 @@ job() {
   local ts jname log; ts="$(date +%Y%m%d-%H%M%S)"; jname="$NAME-job-$ts"
   log="$PROJECT/.devbox/logs/$jname.log"; mkdir -p "$(dirname "$log")"
   local a=(run -d --name "$jname" --hostname "$jname" --label devbox.job=1 -e DEVBOX_CONDA_ENV="$CONDA_ENV")
-  CONDA_MODE=ro; box_args job
+  CONDA_MODE=ro; box_args job "$jname"
   docker "${a[@]}" "$IMAGE" bash -lc "set -o pipefail; $(printf '%q ' "$@") 2>&1 | tee $(printf '%q' "$log")" >/dev/null
   echo "devbox: $jname started, log: $log (devbox ls; docker logs -f $jname)"
 }
@@ -536,7 +613,7 @@ up() {
     -v "devbox-vscode-$(id -un):$HOME/.vscode-server"
     --label devcontainer.metadata="[{\"remoteUser\":\"$(id -un)\"}]"
     --mount "type=bind,src=$LIVE_DIR,dst=/mnt/devbox,bind-propagation=rslave")
-  box_args claude
+  box_args claude "$NAME"
   local p; for p in "${PORTS[@]}"; do a+=(-p "$p"); done
   claude_mounts
 
@@ -552,7 +629,7 @@ up() {
   echo "devbox: started $NAME — devbox ${SESSION:+-s $SESSION }attach"
 }
 
-case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init|login) ;; *) mine ;; esac
+case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net) ;; *) mine ;; esac
 
 # First run on a terminal: menus instead of flags, then start over with the new settings.
 if [ "$cmd" = up ] && [ -t 0 ] && [ -t 1 ] && { [ ! -f "$HOME/.config/devbox/default.conf" ] || [ ! -f "$PROJECT/.devbox.conf" ]; }; then
@@ -568,6 +645,7 @@ case "$cmd" in
   upgrade) build "$@"
            tgs="$(docker ps --filter label=devbox.tg=1 --format '{{.Names}}')"
            for c in $tgs; do docker rm -f "$c" >/dev/null; done
+           docker rm -f "$PROXY_NAME" >/dev/null 2>&1 || true   # running containers' restart brings it back
            for c in $(docker ps --filter label=devbox=1 --format '{{.Names}}'); do "$SELF" -n "$c" restart; done
            [ -z "$tgs" ] || tg_running || tg_up ;;
   tg)
@@ -581,6 +659,21 @@ case "$cmd" in
       status)  docker ps -a --filter label=devbox.tg=1 --format 'table {{.Names}}\t{{.Status}}\t{{.Label "devbox.tg.state"}}' ;;
       logs)    exec docker logs -f "$TG_NAME" ;;
       *)       die "tg setup|check|up|down|restart|status|logs|install" ;;
+    esac ;;
+  net)
+    case "${1:-status}" in
+      up)      proxy_up ;;
+      down)    docker rm -f "$PROXY_NAME" >/dev/null && echo "devbox: removed $PROXY_NAME" ;;
+      status)  docker ps -a --filter label=devbox.proxy=1 --format 'table {{.Names}}\t{{.Status}}'
+               echo "clients: $(find "$PROXY_DIR/clients" -type f 2>/dev/null | wc -l), log: $PROXY_DIR/proxy.log" ;;
+      log)     [ -f "$PROXY_DIR/proxy.log" ] || die "no proxy log yet ($PROXY_DIR/proxy.log)"
+               if [ "${2:-}" = -f ]; then exec tail -n 50 -f "$PROXY_DIR/proxy.log"; else tail -n 50 "$PROXY_DIR/proxy.log"; fi ;;
+      denied)  [ -n "$NAME" ] || die "net denied: run it in a project"
+               { grep -sh " DENY \($NAME\|$NAME-setup\|$NAME-job-[0-9-]*\) " "$PROXY_DIR/proxy.log.1" "$PROXY_DIR/proxy.log" || true; } \
+                 | awk '{split($5, h, ":"); print h[1]}' | sort | uniq -c | sort -rn \
+                 | awk '{printf "  %5d  %s\n", $1, $2} END {if (NR) print "allow with: devbox net allow HOST"; else print "devbox: nothing denied for '"$NAME"'"}' ;;
+      allow)   [ -n "$NAME" ] || die "net allow: run it in a project"; shift; net_allow "$@" ;;
+      *)       die "net allow|denied|log|up|down|status" ;;
     esac ;;
   ls)      ls_boxes ;;
   stats)   stats ;;
@@ -607,7 +700,7 @@ case "$cmd" in
            else env_setup; fi ;;
   samples) parse_opts "$@"; for d in "${REST[@]}"; do SAMPLES+=("$d"); done
            [ ${#SAMPLES[@]} -gt 0 ] || die "samples DIR[:N] (or SAMPLES=() in .devbox.conf)"; fill_samples ;;
-  down)    docker rm -f "$NAME" >/dev/null && echo "devbox: removed $NAME" ;;
+  down)    docker rm -f "$NAME" >/dev/null && echo "devbox: removed $NAME"; rm -f "$PROXY_DIR/clients/$NAME" ;;
   logs)    exec docker logs -f "$NAME" ;;
   mount)
     src="$(readlink -f "${1:?mount SRC [rw]}")"; dst="$LIVE_DIR/$(basename "$src")"
@@ -619,5 +712,5 @@ case "$cmd" in
     # shellcheck disable=SC2090  # names, not expansions
     declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT CONDA_ENV CONDA_MODE ENV_SETUP GPUS FIREWALL TG_BOT TG_DAEMON TG_NAME CLAUDE_RULES CLAUDE_HOME \
              CLAUDE_ARGS ALLOW_DOMAINS RO_MOUNTS RW_MOUNTS PORTS SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
-  *)       sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *)       sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

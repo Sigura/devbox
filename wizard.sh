@@ -114,8 +114,13 @@ wizard_global() {
     w_note "no NVIDIA GPU found (nvidia-smi): containers run without GPU"
   fi
 
-  local fw=1
-  w_yn "Limit containers' network to an allowlist (Anthropic, Telegram, GitHub, PyPI, conda…)? Recommended" Y || fw=0
+  local fw
+  case "$(w_pick "Containers' network (allowlist: Anthropic, Telegram, GitHub, PyPI, conda… plus per-project hosts):" 1 \
+      "allowlist by IP, resolved at container start (recommended)" \
+      "allowlist by host name through the devbox proxy, every request logged (new)" \
+      "open, no limits")" in
+    *IP*) fw=1 ;; *proxy*) fw=proxy ;; *) fw=0 ;;
+  esac
 
   local mode args
   mode="$(w_pick "When should Claude ask before acting?" 2 \
@@ -126,7 +131,7 @@ wizard_global() {
     before*) args="" ;;
     only*) args="--permission-mode acceptEdits" ;;
     never*) args="--dangerously-skip-permissions"
-      [ "$fw" = 1 ] || w_yn "Without the allowlist, Claude could send data anywhere unasked. Still never ask?" N \
+      [ "$fw" != 0 ] || w_yn "Without the allowlist, Claude could send data anywhere unasked. Still never ask?" N \
         || args="--permission-mode acceptEdits" ;;
   esac
 
@@ -242,7 +247,7 @@ wizard_project() {
   envf="${envf/#\~/$HOME}"
   [ -z "$envf" ] || [ -f "$envf" ] || { w_note "$envf not found; skipped"; envf=""; }
   local domains=""
-  [ "$FIREWALL" != 1 ] || domains="$(w_domains)"
+  [ "$FIREWALL" = 0 ] || domains="$(w_domains)"
 
   local out
   out="$(

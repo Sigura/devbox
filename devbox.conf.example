@@ -26,8 +26,9 @@ RW_MOUNTS=(
 PORTS=(127.0.0.1:6006:6006)     # tensorboard; bind to localhost only
 ENV_FILE="$HOME/.config/devbox/secrets.env"   # GEMINI_API_KEY=..., PERFECTSMILE_API_TOKEN=...
 
-FIREWALL=1
-# Extra hosts (devbox init suggests these from the code): S3 endpoint + bucket, Gemini, Hugging Face
+FIREWALL=1                      # 1: IP allowlist; proxy: hostname allowlist via the devbox proxy, logged; 0: open
+# Extra hosts on top of allowlist.txt (devbox init suggests them from the code; devbox net allow adds more).
+# A leading dot also allows subdomains: .hf.co
 ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com generativelanguage.googleapis.com"
 
 # CONTAINER_NAME=ps          # default: the project folder name

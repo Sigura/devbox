@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end on a real Docker daemon (CI, or locally): build the image, `devbox up` a throwaway
 # project and check the user, paths, tools, ownership, VS Code label and, with FIREWALL=1, egress.
-# No GPU, no conda, no Claude login needed. Usage: FIREWALL=0|1 tests/smoke_docker.sh
+# No GPU, no conda, no Claude login needed. Usage: FIREWALL=0|1|proxy tests/smoke_docker.sh
 . "$(dirname "$0")/lib.sh"
 FIREWALL="${FIREWALL:-0}"
 echo "smoke_docker (FIREWALL=$FIREWALL)"
@@ -22,10 +22,12 @@ NAME=smokeproj
 # Telegram daemon with a throwaway bot dir (a real ~/.claude/channels/telegram is never touched).
 TG_STATE="$HOME/.claude/channels/telegram-smoketest" TG_SCRIPT="$HOME/.claude/scripts/tg-daemon.ts"
 mkdir -p "$TG_STATE" "$(dirname "$TG_SCRIPT")"; echo 'TELEGRAM_BOT_TOKEN=0:smoke' > "$TG_STATE/.env"
+made_proxy=""; docker inspect devbox-proxy >/dev/null 2>&1 || made_proxy=1
 made_script=""; [ -f "$TG_SCRIPT" ] || { cp "$ROOT/telegram/scripts/tg-daemon.ts" "$TG_SCRIPT"; made_script=1; }
 cleanup() {
   "$DEVBOX" down >/dev/null 2>&1; docker rm -f devbox-tg-smoketest >/dev/null 2>&1
   docker ps -aq --filter label=devbox.project="$proj" | xargs -r docker rm -f >/dev/null 2>&1
+  [ -z "$made_proxy" ] || docker rm -f devbox-proxy >/dev/null 2>&1
   rm -rf "$TG_STATE"; [ -z "$made_script" ] || rm -f "$TG_SCRIPT"; rm -rf "$T"
 }
 trap cleanup EXIT
@@ -68,7 +70,15 @@ marker="devbox-smoke-$$"; ux touch "$HOME/.claude/$marker"
 rm -f "$HOME/.claude-devbox/shared/$marker" "$HOME/.claude/$marker"
 eq "claude scripts dir read-only" "$(ux sh -c "touch '$TG_SCRIPT' 2>/dev/null && echo rw || echo ro")" ro
 
-if [ "$FIREWALL" = 1 ]; then
+if [ "$FIREWALL" = proxy ]; then
+  if ux curl -fsS -m 8 -o /dev/null https://example.com 2>/dev/null; then fail "proxy blocks example.com"; else ok "proxy blocks example.com"; fi
+  if ux curl -sS -m 15 -o /dev/null https://api.anthropic.com; then ok "proxy allows api.anthropic.com"; else fail "proxy allows api.anthropic.com"; fi
+  if ux curl -sS -m 8 -o /dev/null --noproxy '*' https://api.anthropic.com 2>/dev/null; then fail "no way around the proxy"; else ok "no way around the proxy"; fi
+  if ux getent hosts example.com >/dev/null 2>&1; then fail "no DNS out of the container"; else ok "no DNS out of the container"; fi
+  has "proxy logs the denial" "$(cat "$HOME/.devbox/proxy/proxy.log")" "DENY $NAME CONNECT example.com:443"
+  "$DEVBOX" net allow example.com >/dev/null
+  if ux curl -fsS -m 15 -o /dev/null https://example.com; then ok "net allow applies at once"; else fail "net allow applies at once"; fi
+elif [ "$FIREWALL" = 1 ]; then
   if ux curl -sS -m 8 -o /dev/null https://example.com 2>/dev/null; then fail "blocks example.com"; else ok "blocks example.com"; fi
   if ux curl -sS -m 15 -o /dev/null https://api.anthropic.com; then ok "allows api.anthropic.com"; else fail "allows api.anthropic.com"; fi
   if ux curl -sS -m 15 -o /dev/null https://api.telegram.org; then ok "allows api.telegram.org"; else fail "allows api.telegram.org"; fi

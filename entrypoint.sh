@@ -18,6 +18,6 @@ for d in "$HOME" "$HOME/.cache" "$HOME/.vscode-server"; do
   [ "$(stat -c %u "$d")" = "$DEVBOX_UID" ] || chown "$DEVBOX_UID:$DEVBOX_GID" "$d"
 done
 
-[ "${DEVBOX_FIREWALL:-0}" = 1 ] && /usr/local/bin/firewall.sh
+[ "${DEVBOX_FIREWALL:-0}" = 0 ] || /usr/local/bin/firewall.sh
 [ $# -gt 0 ] || set -- /usr/local/bin/session.sh
 exec setpriv --reuid="$DEVBOX_UID" --regid="$DEVBOX_GID" --init-groups --inh-caps=-all "$@"

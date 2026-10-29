@@ -11,7 +11,9 @@ from VS Code.
 - **Safe by default.**
   - Conda and datasets are mounted read-only.
   - All capabilities are dropped, with `no-new-privileges`.
-  - Outbound traffic is limited to a domain allowlist.
+  - Outbound traffic is limited to a domain allowlist ([`allowlist.txt`](allowlist.txt) plus
+    the project's `ALLOW_DOMAINS`). With `FIREWALL=proxy`, every request goes through a devbox
+    proxy that checks the hostname and logs it. See [Network](#network-allowlist).
   - Files that would later run on the host (git hooks, `.git/config`, Claude hooks and settings)
     are read-only.
 - **Telegram, one bot for everything.** Each project gets its own DM topic. A single poller runs
@@ -89,6 +91,13 @@ The first `devbox up` asks, with numbered menus where Enter takes the recommende
 | `devbox tg check` | token, topics on, paired chats, patch, daemon |
 | `devbox tg up\|down\|restart\|status\|logs` | the daemon container (`devbox up` starts it when needed) |
 
+| Network ([details](#network-allowlist)) | |
+|---|---|
+| `devbox net allow HOST…` | add hosts to this project's `ALLOW_DOMAINS`; with the proxy, in effect at once |
+| `devbox net denied` | hosts the proxy refused for this project, with counts |
+| `devbox net log [-f]` | every proxied request: time, ALLOW/DENY, container, host |
+| `devbox net up\|down\|status` | the proxy container (`devbox up` starts it when needed) |
+
 The container name is the project folder name (plus `-<session>` with `-s`). Every setting is in
 [`devbox.conf.example`](devbox.conf.example).
 
@@ -100,6 +109,20 @@ project files that you later run on the host, shared `~/.claude`, and VS Code De
 forwarding your git credentials by default (turn that off, see
 [VS Code](docs/design.md#36-vs-code)). **Patient data:** anything Claude reads goes to the API, so
 sample from anonymised datasets.
+
+## Network allowlist
+`FIREWALL` in the machine or project settings (`devbox init` asks):
+- **`1`** (default): the allowlist's hosts are resolved to IPs when a container starts, and
+  iptables allows only those. It's simple, but DNS stays open, CDN hosts change IPs (long sessions
+  start failing until `devbox restart`), and an allowed IP also serves other sites on the same CDN.
+- **`proxy`**: one `devbox-proxy` container per machine, on the `devbox-net` network. Containers
+  can reach nothing but the proxy, not even DNS. Each container gets its own proxy credentials
+  (`HTTPS_PROXY`), and the proxy checks each request's hostname against that container's list,
+  so allowing `ml2datasets.s3.eu-west-1.amazonaws.com` doesn't open other buckets. HTTPS is
+  tunnelled, not decrypted. Every request is logged (`devbox net log`), and `devbox net allow`
+  takes effect without a restart. Tools that ignore `HTTPS_PROXY` can't get out at all. The
+  Telegram daemon keeps the IP allowlist.
+- **`0`**: no limits.
 
 ## Claude's home in containers (`CLAUDE_HOME`)
 - **`devbox`** (default): containers keep history, sessions and login in `~/.claude-devbox/shared`.

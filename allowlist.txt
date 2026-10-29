@@ -1,0 +1,14 @@
+# Hosts every devbox container may reach (FIREWALL=1: resolved to IPs at start; FIREWALL=proxy:
+# matched by name for every request). A leading dot also allows subdomains: .example.com
+# Projects add their own with ALLOW_DOMAINS in .devbox.conf.
+api.anthropic.com statsig.anthropic.com sentry.io claude.ai console.anthropic.com
+api.telegram.org
+github.com api.github.com codeload.github.com objects.githubusercontent.com raw.githubusercontent.com
+release-assets.githubusercontent.com
+pypi.org files.pythonhosted.org download.pytorch.org
+repo.anaconda.com conda.anaconda.org
+registry.npmjs.org
+# VS Code server + extensions (Dev Containers attach)
+update.code.visualstudio.com vscode.download.prss.microsoft.com az764295.vo.msecnd.net
+marketplace.visualstudio.com vscode.gallerycdn.vsassets.io gallerycdn.vsassets.io
+vscode.blob.core.windows.net

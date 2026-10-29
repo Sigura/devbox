@@ -6,7 +6,8 @@ where they say otherwise, follow them.
   Datasets and the conda env are usually read-only. Network access is limited to an allowlist.
 - Hitting a limit (read-only path, blocked domain, missing folder) is expected. Don't work around
   it: no proxies, mirrors, copies of read-only data or other installs. Say what you need. The user
-  can add a mount, a writable path or a domain (`.devbox.conf`, then `devbox restart`).
+  can add a mount, a writable path or a domain (`devbox net allow HOST`). A 403 from the devbox
+  proxy names the host to ask for.
 - Develop and test on the samples in `inputs/samples/*/`. `SAMPLES.txt` there names the full
   dataset. Don't run anything on the full dataset, training, or anything that needs the GPU for
   more than a few minutes. Give the exact command instead, as `devbox job -- <command>`, for the
