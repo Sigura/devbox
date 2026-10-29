@@ -45,6 +45,28 @@ eq "TG_DAEMON=off" "$(grep -c 'devbox-tg\|TG_DAEMON_EXTERNAL' <<<"$prj" || true)
 eq "PROTECT_PLUGINS=0" "$(grep -c "plugins:ro" <<<"$prj" || true)" 0
 has "CLAUDE_RULES=none" "$prj" "DEVBOX_RULES=none"
 
+# Claude home: default "devbox" = ~/.claude-devbox/shared, apart from the host; shared bits mounted on top.
+sed -i '/CLAUDE_RULES=none/d' .devbox.conf
+echo "# my prefs" > "$HOME/.claude/CLAUDE.md"
+mkdir -p "$HOME/.config/devbox"; echo 'CLAUDE_CODE_OAUTH_TOKEN=x' > "$HOME/.config/devbox/claude.env"
+: > "$STUB_LOG"; "$DEVBOX" up >/dev/null; prj="$(grep -- '--name proj ' "$STUB_LOG")"
+has "devbox home mounted as ~/.claude" "$prj" "-v $HOME/.claude-devbox/shared:$HOME/.claude "
+eq "host ~/.claude not mounted whole" "$(grep -c -- "-v $HOME/.claude:$HOME/.claude " <<<"$prj" || true)" 0
+has "your CLAUDE.md shared read-only" "$prj" "$HOME/.claude/CLAUDE.md:$HOME/.claude/CLAUDE.md:ro"
+has "telegram state shared" "$prj" "-v $HOME/.claude/channels:$HOME/.claude/channels "
+has "login token passed" "$prj" "--env-file $HOME/.config/devbox/claude.env"
+has "onboarding seeded" "$(cat "$HOME/.claude-devbox/shared/.claude.json")" "hasCompletedOnboarding"
+eq "no duplicate mount targets" "$(grep -o -- '-v [^ ]*' <<<"$prj" | awk -F: '{print $2}' | sort | uniq -d)" ""
+echo 'CLAUDE_HOME=container' >> .devbox.conf
+: > "$STUB_LOG"; "$DEVBOX" up >/dev/null
+has "container mode: own home" "$(cat "$STUB_LOG")" "-v $HOME/.claude-devbox/proj:$HOME/.claude "
+sed -i 's/^CLAUDE_HOME=container/CLAUDE_HOME=host/' .devbox.conf
+: > "$STUB_LOG"; "$DEVBOX" up >/dev/null; prj="$(grep -- '--name proj ' "$STUB_LOG")"
+has "host mode: your ~/.claude" "$prj" "-v $HOME/.claude:$HOME/.claude "
+eq "host mode: no login env-file" "$(grep -c -- '--env-file' <<<"$prj" || true)" 0
+eq "host mode: no duplicate mount targets" "$(grep -o -- '-v [^ ]*' <<<"$prj" | awk -F: '{print $2}' | sort | uniq -d)" ""
+sed -i '/^CLAUDE_HOME=/d' .devbox.conf
+
 # session.sh passes the rules file to claude
 grep -q -- '--append-system-prompt "$(cat "$rules")"' "$ROOT/session.sh" && ok "session appends rules" || fail "session appends rules"
 grep -q 'COPY devbox-rules.md /etc/devbox/CLAUDE.md' "$ROOT/Dockerfile" && ok "image ships rules" || fail "image ships rules"

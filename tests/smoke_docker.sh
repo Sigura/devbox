@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end on a real Docker daemon (CI, or locally): build the image, `devbox up` a throwaway
 # project and check the user, paths, tools, ownership, VS Code label and, with FIREWALL=1, egress.
-# No GPU, no conda, no Claude login needed. Usage: FIREWALL=0|1 tests/smoke_docker.sh
+# No GPU, no conda, no Claude login needed. Usage: FIREWALL=0|1|proxy tests/smoke_docker.sh
 . "$(dirname "$0")/lib.sh"
 FIREWALL="${FIREWALL:-0}"
 echo "smoke_docker (FIREWALL=$FIREWALL)"
@@ -16,15 +16,19 @@ CONDA_ENV=base
 SHM_SIZE=64m
 CLAUDE_ARGS=""
 TG_BOT=smoketest
+IDE_EXTENSIONS="eamodio.gitlens"
 EOF
 NAME=smokeproj
 
 # Telegram daemon with a throwaway bot dir (a real ~/.claude/channels/telegram is never touched).
 TG_STATE="$HOME/.claude/channels/telegram-smoketest" TG_SCRIPT="$HOME/.claude/scripts/tg-daemon.ts"
 mkdir -p "$TG_STATE" "$(dirname "$TG_SCRIPT")"; echo 'TELEGRAM_BOT_TOKEN=0:smoke' > "$TG_STATE/.env"
+made_proxy=""; docker inspect devbox-proxy >/dev/null 2>&1 || made_proxy=1
 made_script=""; [ -f "$TG_SCRIPT" ] || { cp "$ROOT/telegram/scripts/tg-daemon.ts" "$TG_SCRIPT"; made_script=1; }
 cleanup() {
   "$DEVBOX" down >/dev/null 2>&1; docker rm -f devbox-tg-smoketest >/dev/null 2>&1
+  docker ps -aq --filter label=devbox.project="$proj" | xargs -r docker rm -f >/dev/null 2>&1
+  [ -z "$made_proxy" ] || docker rm -f devbox-proxy >/dev/null 2>&1
   rm -rf "$TG_STATE"; [ -z "$made_script" ] || rm -f "$TG_SCRIPT"; rm -rf "$T"
 }
 trap cleanup EXIT
@@ -48,10 +52,20 @@ has "claude takes --append-system-prompt" "$(ux bash -lc 'claude --help')" "--ap
 has "rules in the image" "$(ux cat /etc/devbox/CLAUDE.md)" "devbox container"
 has "telegram setup in the image" "$(ux sh -c 'command -v tg-setup.sh; ls /usr/local/share/devbox/')" "settings.telegram.json"
 has "jq in the image" "$(ux jq --version)" "jq-"
+has "uv in the image" "$(ux bash -lc 'uv --version')" "uv 0."
+# uv fetches a Python the image lacks (CI's base has no 3.10) through the allowlist / proxy.
+has "uv venv downloads Python" "$(ux bash -lc 'uv venv -q -p 3.10 /tmp/uv-smoke && /tmp/uv-smoke/bin/python -V' 2>&1)" "Python 3.10"
+has "uv Python on the cache volume" "$(ux bash -lc 'ls "$UV_PYTHON_INSTALL_DIR"')" "cpython-3.10"
+[ "$FIREWALL" != proxy ] || has "proxy let uv's Python mirror through" "$(cat "$HOME/.devbox/proxy/proxy.log")" "ALLOW $NAME CONNECT releases.astral.sh:443"
 ux touch "$proj/made-inside"
 eq "files owned by host user" "$(stat -c %u "$proj/made-inside")" "$(id -u)"
 eq "git hooks read-only" "$(ux sh -c "touch '$proj/.git/hooks/x' 2>/dev/null && echo rw || echo ro")" ro
 has "VS Code remoteUser label" "$(docker inspect -f '{{index .Config.Labels "devcontainer.metadata"}}' "$NAME")" "\"remoteUser\":\"$(id -un)\""
+meta="$(docker inspect -f '{{index .Config.Labels "devcontainer.metadata"}}' "$NAME")"
+eq "label: extensions + sync after attach" "$(python3 -c 'import json,sys; m=json.loads(sys.argv[1])[0]; print(m["customizations"]["vscode"]["extensions"], m["postAttachCommand"])' "$meta")" "['eamodio.gitlens'] devbox-ide-sync"
+ux test -x /usr/local/bin/devbox-ide-sync && ok "devbox-ide-sync in the image" || fail "devbox-ide-sync in the image"
+ux pgrep -f 'devbox-ide-sync --watch' >/dev/null && ok "extension sync waits for an IDE" || fail "extension sync waits for an IDE"
+eq "Cursor server dir owned by you" "$(ux stat -c %u "$HOME/.cursor-server")" "$(id -u)"
 eq "no capabilities left" "$(ux sh -c 'grep CapEff /proc/self/status' | awk '{print $2}')" 0000000000000000
 
 # Telegram: daemon container up, its socket reachable from the project container.
@@ -61,9 +75,21 @@ for _ in $(seq 30); do [ -S "$TG_STATE/daemon.sock" ] && break; sleep 1; done
 eq "tg daemon runs as host user" "$(docker exec devbox-tg-smoketest ps -C bun -o uid= | sort -u | tr -d ' ')" "$(id -u)"
 has "project uses external daemon" "$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$NAME")" "TG_DAEMON_EXTERNAL=1"
 eq "project reaches the daemon socket" "$(ux bun -e 'require("net").connect(process.argv[1]).on("connect",()=>{console.log("ok");process.exit(0)}).on("error",e=>{console.log(e.code);process.exit(1)})' "$TG_STATE/daemon.sock")" ok
+marker="devbox-smoke-$$"; ux touch "$HOME/.claude/$marker"
+[ -f "$HOME/.claude-devbox/shared/$marker" ] && [ ! -e "$HOME/.claude/$marker" ] \
+  && ok "Claude home apart from the host" || fail "Claude home apart from the host"
+rm -f "$HOME/.claude-devbox/shared/$marker" "$HOME/.claude/$marker"
 eq "claude scripts dir read-only" "$(ux sh -c "touch '$TG_SCRIPT' 2>/dev/null && echo rw || echo ro")" ro
 
-if [ "$FIREWALL" = 1 ]; then
+if [ "$FIREWALL" = proxy ]; then
+  if ux curl -fsS -m 8 -o /dev/null https://example.com 2>/dev/null; then fail "proxy blocks example.com"; else ok "proxy blocks example.com"; fi
+  if ux curl -sS -m 15 -o /dev/null https://api.anthropic.com; then ok "proxy allows api.anthropic.com"; else fail "proxy allows api.anthropic.com"; fi
+  if ux curl -sS -m 8 -o /dev/null --noproxy '*' https://api.anthropic.com 2>/dev/null; then fail "no way around the proxy"; else ok "no way around the proxy"; fi
+  if ux getent hosts example.com >/dev/null 2>&1; then fail "no DNS out of the container"; else ok "no DNS out of the container"; fi
+  has "proxy logs the denial" "$(cat "$HOME/.devbox/proxy/proxy.log")" "DENY $NAME CONNECT example.com:443"
+  "$DEVBOX" net allow example.com >/dev/null
+  if ux curl -fsS -m 15 -o /dev/null https://example.com; then ok "net allow applies at once"; else fail "net allow applies at once"; fi
+elif [ "$FIREWALL" = 1 ]; then
   if ux curl -sS -m 8 -o /dev/null https://example.com 2>/dev/null; then fail "blocks example.com"; else ok "blocks example.com"; fi
   if ux curl -sS -m 15 -o /dev/null https://api.anthropic.com; then ok "allows api.anthropic.com"; else fail "allows api.anthropic.com"; fi
   if ux curl -sS -m 15 -o /dev/null https://api.telegram.org; then ok "allows api.telegram.org"; else fail "allows api.telegram.org"; fi
@@ -74,4 +100,27 @@ fi
 "$DEVBOX" stop >/dev/null && "$DEVBOX" up </dev/null >/dev/null
 for _ in $(seq 30); do ux tmux has-session -t claude 2>/dev/null && break; sleep 2; done
 ux tmux has-session -t claude 2>/dev/null && ok "stop + up restarts" || fail "stop + up restarts"
+
+# ENV_SETUP builds the env in a one-off container as you, before the project container starts.
+"$DEVBOX" down >/dev/null
+env="$T/envs/smokeproj/env"
+printf 'CONDA_ENV=%s\nENV_SETUP=%q\n' "$env" 'mkdir -p "$DEVBOX_ENV/bin" && id -un > "$DEVBOX_ENV/built-by"' >> .devbox.conf
+"$DEVBOX" up </dev/null >/dev/null 2>&1 || fail "up with ENV_SETUP"
+eq "env built as you" "$(cat "$env/built-by" 2>/dev/null)" "$(id -un)"
+eq "env owned by you" "$(stat -c %u "$env")" "$(id -u)"
+eq "env visible, read-only" "$(ux sh -c "cat '$env/built-by' >/dev/null && touch '$env/x' 2>/dev/null && echo rw || echo ro")" ro
+
+# devbox job: own container, same project path, logged, exit code kept.
+"$DEVBOX" job -- sh -c 'id -un; touch "$1/job-ran"; exit 3' _ "$proj" >/dev/null
+jc="$(docker ps -aq --filter label=devbox.job=1 --filter label=devbox.project="$proj" | head -1)"
+eq "job exit code" "$(timeout 120 docker wait "$jc")" 3
+[ -f "$proj/job-ran" ] && ok "job wrote into the project" || fail "job wrote into the project"
+has "job log" "$(cat "$proj"/.devbox/logs/smokeproj-job-*.log 2>/dev/null)" "$(id -un)"
+has "ls lists the job" "$("$DEVBOX" ls)" "exited(3)"
+has "jobs: exit code" "$("$DEVBOX" jobs)" "exit 3"
+has "job logs: newest" "$("$DEVBOX" job logs)" "$(id -un)"
+"$DEVBOX" job --gpus none -- sleep 300 >/dev/null
+jid="$("$DEVBOX" jobs | awk '/running/ {print $1}' | head -1)"
+has "job stop" "$("$DEVBOX" job stop "${jid##*-job-}")" "stopped $jid (exit"
+has "jobs: marked stopped" "$("$DEVBOX" jobs | grep "$jid")" "(stopped)"
 done_

@@ -7,6 +7,8 @@ FROM ${BASE}
 
 ARG CLAUDE_VERSION=latest
 ARG NODE_MAJOR=22
+# uv for venv-based projects (uv venv / uv pip); pinned like Claude Code, rebuild to upgrade.
+ARG UV_VERSION=0.12.24
 
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 LC_ALL=C.UTF-8
 
@@ -22,11 +24,20 @@ RUN curl -fsSL https://deb.nodesource.com/setup_${NODE_MAJOR}.x | bash - \
     && npm install -g @anthropic-ai/claude-code@${CLAUDE_VERSION} \
     && curl -fsSL https://bun.sh/install | BUN_INSTALL=/usr/local bash
 
+# uv from its GitHub release (hosts already on the allowlist), checked against the release's sha256
+RUN url="https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-$(uname -m)-unknown-linux-gnu.tar.gz" \
+    && curl -fsSL "$url" -o /tmp/uv.tgz \
+    && echo "$(curl -fsSL "$url.sha256" | cut -d' ' -f1)  /tmp/uv.tgz" | sha256sum -c - \
+    && tar -xzf /tmp/uv.tgz -C /usr/local/bin --strip-components=1 && rm /tmp/uv.tgz && uv --version
+
 # ubuntu:24.04 ships "ubuntu" with uid 1000, which would shadow the host user
 RUN if id -u ubuntu >/dev/null 2>&1; then userdel -r ubuntu || true; fi
 
 COPY entrypoint.sh session.sh firewall.sh telegram/scripts/tg-claude.sh /usr/local/bin/
 COPY devbox-rules.md /etc/devbox/CLAUDE.md
+COPY allowlist.txt /etc/devbox/allowlist.txt
+COPY ide-sync.sh /usr/local/bin/devbox-ide-sync
+COPY proxy/devbox-proxy.mjs /usr/local/share/devbox/
 COPY telegram/tg-setup.sh /usr/local/bin/
 COPY telegram/settings.telegram.json /usr/local/share/devbox/
 COPY profile.sh /etc/profile.d/devbox.sh

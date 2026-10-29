@@ -1,10 +1,18 @@
 # Copy to <project>/.devbox.conf (add to .gitignore) or ~/.config/devbox/default.conf.
 # Plain bash, sourced by `devbox`. Changes apply on `devbox restart`.
 
-CONDA_ENV=perfectsmile          # env name under $CONDA_ROOT/envs
+CONDA_ENV=perfectsmile          # env name under $CONDA_ROOT/envs, or a path (see ENV_SETUP)
 CONDA_MODE=ro                   # rw only for a dedicated clone: conda create -n perfectsmile-box --clone perfectsmile
+# Or build the project's own env in a container from its files (devbox up/job/setup; rebuilt when they change):
+# CONDA_ENV="$HOME/.devbox/envs/ml2perfect-smile/env"
+# ENV_SETUP='conda env create -p "$DEVBOX_ENV" -f environment.yaml && "$DEVBOX_ENV/bin/pip" install -r requirements-dev.txt'
+# A venv instead (uv is in the image; ml2modules' make setup):
+# CONDA_ENV="$HOME/.devbox/envs/ml2modules/env"
+# ENV_SETUP='uv venv -p 3.10 "$DEVBOX_ENV" && uv pip install -p "$DEVBOX_ENV/bin/python" -e ".[dev]"'
+# ENV_SETUP_FILES="environment.yml environment.yaml requirements*.txt setup.py setup.cfg pyproject.toml uv.lock"
 
 GPUS=all                        # or '"device=1"' to leave GPU 0 for yourself, or none
+                                # (one job elsewhere: devbox job --gpus device=0 -- …)
 SHM_SIZE=32g                    # PyTorch DataLoader workers live in /dev/shm
 MEMORY=96g
 CPUS=16
@@ -22,15 +30,23 @@ RW_MOUNTS=(
 PORTS=(127.0.0.1:6006:6006)     # tensorboard; bind to localhost only
 ENV_FILE="$HOME/.config/devbox/secrets.env"   # GEMINI_API_KEY=..., PERFECTSMILE_API_TOKEN=...
 
-FIREWALL=1
+FIREWALL=1                      # 1: IP allowlist; proxy: hostname allowlist via the devbox proxy, logged; 0: open
+# Extra hosts on top of allowlist.txt (devbox init suggests them from the code; devbox net allow adds more).
+# A leading dot also allows subdomains: .hf.co
 ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com generativelanguage.googleapis.com"
 
+# VS Code / Cursor extensions for the container (devbox init picks them from your editor; devbox ide import FILE)
+# IDE_EXTENSIONS="ms-python.python ms-python.vscode-pylance ms-toolsai.jupyter eamodio.gitlens"
 # CONTAINER_NAME=ps          # default: the project folder name
 # TG_BOT=perfectsmile           # own bot for this project; default: the shared bot, one topic per project
 # TG_DAEMON=off                 # don't start the Telegram daemon container (default: auto)
+# JOB_NOTIFY=off                # no Telegram message when a devbox job ends (default: auto, if Telegram is set up)
 # CLAUDE_RULES=none             # drop devbox-rules.md, or CLAUDE_RULES=/path/to/rules.md
 # PROTECT_PLUGINS=0             # only if a plugin must write into ~/.claude/plugins
 # PLUGINS_RW="telegram@claude-plugins-official other@market"   # private writable copy per container
+# CLAUDE_HOME=devbox            # devbox: ~/.claude-devbox/shared (history apart from the host)
+#                               # container: one per container; host: share ~/.claude with the host
+# SAMPLES_ANONYMIZE='python scripts/anonymize.py "$1" "$2"'   # host-side, per sample: IN OUT
 CLAUDE_ARGS="--dangerously-skip-permissions"   # acceptable only with FIREWALL=1 and ro data
 
 # Random samples to develop on: N top-level entries of each DIR -> inputs/samples/<DIR name>/

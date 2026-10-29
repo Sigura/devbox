@@ -20,13 +20,16 @@ printf '#!/usr/bin/env bash\nprintf "GPU 0: RTX A6000 (UUID: a)\\nGPU 1: RTX A60
 printf '#!/usr/bin/env bash\n[ "$1 $2" = "env list" ] && printf "# conda environments:\\n#\\nbase  /c\\nml  /c/envs/ml\\nperfectsmile  /c/envs/perfectsmile\\n"\n[ "$1" = info ] && echo /c\nexit 0\n' > "$T/bin/conda"
 chmod +x "$T/bin/"*; export PATH="$T/bin:$PATH" DEVBOX_DATA_ROOTS="$T/data"
 unset CONDA_DEFAULT_ENV
+export DEVBOX_IDE_CLIS=""   # editors installed on the test machine add no menu
 cd "$T/ws/proj" || exit 1
 
 answers=(
   3          # GPU 1
   ""         # allowlist: yes
   3          # never ask
+  ""         # Claude home: separate from the host (devbox)
   n          # build image: no
+  2          # login: inside the container later
   n          # telegram: no
   3          # conda: perfectsmile
   ""         # read-only
@@ -35,8 +38,10 @@ answers=(
   "$T/extra" ""            # another ro folder, done
   "$T/out new" y ""        # writable folder (created), done
   y "$T/data/ds1" 5 '*.txp' 7   # samples
+  1 'cp -r "$1" "$2"'            # anonymised copies, with this command
   6006       # port
   ""         # no secrets file
+  "a.example.com  b.example.com"   # other domains (nothing in the repo to suggest)
   ""         # write: yes
 )
 out="$(printf '%s\n' "${answers[@]}" | "$DEVBOX" init 2>&1)" || fail "init exit: $out"
@@ -45,6 +50,8 @@ g="$HOME/.config/devbox/default.conf"
 has "gpu picked" "$(cat "$g")" 'GPUS="device=1"'
 has "allowlist on" "$(cat "$g")" "FIREWALL=1"
 has "never ask" "$(cat "$g")" "CLAUDE_ARGS=--dangerously-skip-permissions"
+has "Claude home apart from host" "$(cat "$g")" "CLAUDE_HOME=devbox"
+has "login left for later" "$out" "later: devbox login"
 
 c="$T/ws/proj/.devbox.conf"
 ( f0=$FAILS; . "$c"
@@ -55,7 +62,10 @@ c="$T/ws/proj/.devbox.conf"
   eq "samples" "${SAMPLES[*]}" "$T/data/ds1:5"
   eq "sample glob" "$SAMPLES_GLOB" '*.txp'
   eq "sample seed" "$SAMPLES_SEED" 7
+  eq "anonymise command" "$SAMPLES_ANONYMIZE" 'cp -r "$1" "$2"'
   eq "port" "${PORTS[*]}" "127.0.0.1:6006:6006"
+  eq "extra domains" "$ALLOW_DOMAINS" "a.example.com b.example.com"
+  [ -z "${ENV_SETUP:-}" ] && ok "existing env: no ENV_SETUP" || fail "existing env: no ENV_SETUP"
   [ -z "${ENV_FILE:-}" ] && ok "no env file" || fail "no env file"
   exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
 [ -d "$T/out new" ] && ok "writable folder created" || fail "writable folder created"
@@ -65,7 +75,48 @@ has "devbox reads it" "$("$DEVBOX" config)" 'GPUS="device=1"'
 
 # Second init: machine settings kept unless asked; project re-done with defaults.
 before="$(cat "$g")"
-printf '%s\n' n "" "" "" "" "" "" n "" "" "" | "$DEVBOX" init >/dev/null 2>&1 || fail "second init"
+printf '%s\n' n "" "" "" "" "" "" n "" "" "" "" | "$DEVBOX" init >/dev/null 2>&1 || fail "second init"
 eq "machine settings kept" "$(cat "$g")" "$before"
 ( f0=$FAILS; . "$c"; eq "re-init: default conda env" "$CONDA_ENV" base; exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
+
+# A project like ml2perfect-smile: environment.yaml + requirements, S3 and Gemini in the code.
+p="$T/ws/smile"; mkdir -p "$p"; cd "$p" || exit 1; git init -q
+printf 'name: smile\ndependencies:\n  - python=3.10\n  - pip\n' > environment.yaml
+echo 'torch==2.5.1' > requirements.txt; echo '-r requirements.txt' > requirements-dev.txt
+printf 'import os\nKEY = os.environ["GEMINI_API_KEY"]\nSRC = "s3://ml2datasets/txp/"\n' > fetch.py
+git add -A
+answers=(
+  ""         # conda: Enter = the new project env (no active env, deps listed)
+  ""         # build command: the suggested one
+  ""         # read-only
+  "" "" "" ""   # siblings, data, another ro, writable: none
+  n          # samples: no
+  ""         # port
+  ""         # secrets
+  all        # suggested domains: Gemini and S3
+  ""         # S3 region: default
+  ""         # other domains: none
+  ""         # write: yes
+)
+out="$(printf '%s\n' n "${answers[@]}" | "$DEVBOX" init 2>&1)" || fail "init smile: $out"
+has "new env offered" "$out" "a new env for this project, built in a container from: environment.yaml requirements-dev.txt requirements.txt"
+has "gemini suggested" "$out" "Gemini API: generativelanguage.googleapis.com"
+has "bucket suggested" "$out" "S3 buckets ml2datasets"
+( f0=$FAILS; . "$p/.devbox.conf"
+  eq "env path" "$CONDA_ENV" "$HOME/.devbox/envs/smile/env"
+  eq "env read-only" "$CONDA_MODE" ro
+  eq "build command" "$ENV_SETUP" 'conda env create -p "$DEVBOX_ENV" -f environment.yaml && "$DEVBOX_ENV/bin/pip" install -r requirements-dev.txt'
+  eq "domains" "$ALLOW_DOMAINS" "generativelanguage.googleapis.com s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com"
+  exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
+has "devbox reads ENV_SETUP" "$("$DEVBOX" config)" 'ENV_SETUP='
+
+# uv projects get a uv build command: from the Makefile's `uv venv` (ml2modules), or uv.lock.
+mkdir -p "$T/uvmk" "$T/uvlock"; touch "$T/uvlock/uv.lock"
+printf 'setup:\n\tuv venv -p 3.10 $(VENV)\n\tuv pip install -p $(PY) -e %s\n' "'.[dev]'" > "$T/uvmk/Makefile"
+# shellcheck disable=SC2030,SC2031  # PROJECT only for the guess
+eq "uv Makefile: venv + editable install" "$(PROJECT="$T/uvmk"; . "$ROOT/wizard.sh"; w_setup_guess)" \
+  "uv venv -p 3.10 \"\$DEVBOX_ENV\" && uv pip install -p \"\$DEVBOX_ENV/bin/python\" -e \".[dev]\""
+# shellcheck disable=SC2030,SC2031
+eq "uv.lock: uv sync into the env" "$(PROJECT="$T/uvlock"; . "$ROOT/wizard.sh"; w_setup_guess)" \
+  'UV_PROJECT_ENVIRONMENT="$DEVBOX_ENV" uv sync --frozen --all-extras'
 done_

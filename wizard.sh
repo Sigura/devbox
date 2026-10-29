@@ -52,6 +52,60 @@ w_array() {  # w_array NAME item... → NAME=( 'item' ... ) quoted for bash
   printf '%s=(' "$name"; [ $# -eq 0 ] || printf ' %q' "$@"; printf ' )\n'
 }
 
+# Build command for a new project env, from the files the project has (edited in the menu).
+w_setup_guess() {
+  local c f py
+  # uv projects: a lock file, or a Makefile that makes its venv with uv (ml2modules: make setup)
+  if [ -f "$PROJECT/uv.lock" ]; then
+    printf '%s' 'UV_PROJECT_ENVIRONMENT="$DEVBOX_ENV" uv sync --frozen --all-extras'; return
+  elif grep -qsE '^\s+uv venv' "$PROJECT/Makefile"; then
+    py="$(grep -soE 'uv venv +(-p|--python)[ =]*[0-9.]+' "$PROJECT/Makefile" | grep -oE '[0-9.]+$' | head -1)"
+    c="uv venv ${py:+-p $py }\"\$DEVBOX_ENV\" && uv pip install -p \"\$DEVBOX_ENV/bin/python\" -e "
+    if grep -qsF '.[dev]' "$PROJECT/Makefile"; then c+='".[dev]"'; else c+=.; fi
+    printf '%s' "$c"; return
+  fi
+  if [ -f "$PROJECT/environment.yaml" ] || [ -f "$PROJECT/environment.yml" ]; then
+    f=environment.yaml; [ -f "$PROJECT/$f" ] || f=environment.yml
+    c="conda env create -p \"\$DEVBOX_ENV\" -f $f"
+  else
+    c="conda create -y -p \"\$DEVBOX_ENV\" python pip"
+  fi
+  for f in requirements-dev.txt requirements.txt; do
+    [ -f "$PROJECT/$f" ] && { c+=" && \"\$DEVBOX_ENV/bin/pip\" install -r $f"; printf '%s' "$c"; return; }
+  done
+  if [ -f "$PROJECT/setup.py" ] || [ -f "$PROJECT/pyproject.toml" ]; then c+=" && \"\$DEVBOX_ENV/bin/pip\" install -e ."; fi
+  printf '%s' "$c"
+}
+
+# Extra hosts for the network allowlist, suggested from what the project's tracked files use
+# (S3 buckets, the Gemini API, Hugging Face downloads) → space-separated domains on stdout.
+w_domains() {
+  local src="" buckets=() picks=() opts=() o region d out=()
+  src="$(git -C "$PROJECT" grep -hIE 's3://|boto3|generativelanguage|google\.generativeai|google\.genai|GEMINI_API_KEY|huggingface|transformers|diffusers|timm' 2>/dev/null || true)"
+  mapfile -t buckets < <(grep -oE 's3://[a-z0-9][a-z0-9.-]{2,62}' <<<"$src" | cut -c6- | sed 's/\.$//' | sort -u | head -5)
+  grep -qE 'generativelanguage|google\.generativeai|google\.genai|GEMINI_API_KEY' <<<"$src" \
+    && opts+=("Gemini API: generativelanguage.googleapis.com")
+  if [ ${#buckets[@]} -gt 0 ] || grep -q boto3 <<<"$src"; then
+    opts+=("S3${buckets[*]:+ buckets ${buckets[*]}} (asks the region)")
+  fi
+  grep -qE 'huggingface|transformers|diffusers|timm' <<<"$src" \
+    && opts+=("Hugging Face model downloads: huggingface.co cdn-lfs.huggingface.co cas-bridge.xethub.hf.co")
+  w_say "Network: the allowlist covers Anthropic, Telegram, GitHub, PyPI, PyTorch and conda."
+  mapfile -t picks < <(w_multi "The project also seems to use:" "${opts[@]}")
+  for o in "${picks[@]}"; do
+    case "$o" in
+      S3*) region="$(sed -n 's/^region *= *//p' "$HOME/.aws/config" 2>/dev/null | head -1)"
+           region="$(w_ask "S3 region" "${region:-eu-west-1}")"
+           out+=("s3.$region.amazonaws.com")
+           for d in "${buckets[@]}"; do out+=("$d.s3.$region.amazonaws.com"); done ;;
+      *) read -ra d <<<"${o#*: }"; out+=("${d[@]}") ;;
+    esac
+  done
+  read -ra d <<<"$(w_ask "Other domains Claude may reach, space-separated (Enter for none)")"
+  out+=("${d[@]}")
+  printf '%s' "${out[*]}"
+}
+
 wizard_global() {
   w_say "Machine settings → $GLOBAL_CONF"
   docker info >/dev/null 2>&1 || die "docker is not reachable: install Docker and add yourself to the docker group (or use rootless Docker)"
@@ -69,8 +123,13 @@ wizard_global() {
     w_note "no NVIDIA GPU found (nvidia-smi): containers run without GPU"
   fi
 
-  local fw=1
-  w_yn "Limit containers' network to an allowlist (Anthropic, Telegram, GitHub, PyPI, conda…)? Recommended" Y || fw=0
+  local fw
+  case "$(w_pick "Containers' network (allowlist: Anthropic, Telegram, GitHub, PyPI, conda… plus per-project hosts):" 1 \
+      "allowlist by IP, resolved at container start (recommended)" \
+      "allowlist by host name through the devbox proxy, every request logged (new)" \
+      "open, no limits")" in
+    *IP*) fw=1 ;; *proxy*) fw=proxy ;; *) fw=0 ;;
+  esac
 
   local mode args
   mode="$(w_pick "When should Claude ask before acting?" 2 \
@@ -81,8 +140,16 @@ wizard_global() {
     before*) args="" ;;
     only*) args="--permission-mode acceptEdits" ;;
     never*) args="--dangerously-skip-permissions"
-      [ "$fw" = 1 ] || w_yn "Without the allowlist, Claude could send data anywhere unasked. Still never ask?" N \
+      [ "$fw" != 0 ] || w_yn "Without the allowlist, Claude could send data anywhere unasked. Still never ask?" N \
         || args="--permission-mode acceptEdits" ;;
+  esac
+
+  local home
+  case "$(w_pick "Claude's history, sessions and login inside containers:" 1 \
+      "separate from the host, shared by all containers (recommended)" \
+      "separate for each project container" \
+      "the same as on the host (a folder's sessions mix with the host's)")" in
+    "separate from"*) home=devbox ;; "separate for"*) home=container ;; *) home=host ;;
   esac
 
   mkdir -p "$(dirname "$GLOBAL_CONF")"
@@ -91,12 +158,22 @@ wizard_global() {
     echo "GPUS=$gpus"
     echo "FIREWALL=$fw"
     printf 'CLAUDE_ARGS=%q\n' "$args"
+    echo "CLAUDE_HOME=$home"
   } > "$GLOBAL_CONF"
   # shellcheck disable=SC2034  # globals of devbox, used by tg_setup / up right after
-  GPUS="$gpus" FIREWALL="$fw" CLAUDE_ARGS="$args"
+  GPUS="$gpus" FIREWALL="$fw" CLAUDE_ARGS="$args" CLAUDE_HOME="$home"
   w_note "saved $GLOBAL_CONF"
 
   if ! docker image inspect "$IMAGE" >/dev/null 2>&1 && w_yn "Build the devbox image now (a few minutes)?" Y; then build; fi
+  if [ "$home" != host ] && [ ! -f "$CLAUDE_LOGIN_ENV" ]; then
+    case "$(w_pick "How should containers log in to Claude?" 1 \
+        "a long-lived token, made once with claude setup-token (recommended)" \
+        "log in inside the container on first attach")" in
+      a*) claude_login ;;
+      *) w_note "later: devbox login" ;;
+    esac
+  fi
+
   if [ -f "$TG_STATE/.env" ] && [ -f "$TG_DAEMON_TS" ]; then
     w_note "Telegram is set up already (devbox tg check)"
   elif w_yn "Set up Telegram now (plugin, bot token, pairing your account)?" Y; then
@@ -110,15 +187,25 @@ wizard_project() {
   local conf="$PROJECT/.devbox.conf"
   w_say "Project settings for $(basename "$PROJECT") → .devbox.conf"
 
-  local env="" cmode=ro envs=() def=1 i
+  local env="" cmode=ro envs=() def=1 i setup="" deps new
+  deps="$(env_files)"
+  new="a new env for this project, built in a container from: ${deps:-nothing yet}"
   if command -v conda >/dev/null; then
     mapfile -t envs < <(conda env list 2>/dev/null | awk '!/^#/ && NF && $1 !~ /^\// {print $1}')
-    for i in "${!envs[@]}"; do [ "${envs[$i]}" = "${CONDA_DEFAULT_ENV:-}" ] && def=$((i + 1)); done
+    def=0; for i in "${!envs[@]}"; do [ "${envs[$i]}" = "${CONDA_DEFAULT_ENV:-}" ] && def=$((i + 1)); done
+    # No active env to reuse, but the project lists its deps: building its own env is the better default.
+    [ "$def" -gt 0 ] || { if [ -n "$deps" ]; then def=$((${#envs[@]} + 1)); else def=1; fi; }
   fi
   if [ ${#envs[@]} -gt 0 ]; then
-    env="$(w_pick "Conda env to use inside the container:" "$def" "${envs[@]}")"
-    [ "$env" = base ] || case "$(w_pick "Can Claude install packages into $env?" 1 \
-        "no, read-only (recommended; clone the env first if it needs installs)" "yes, writable")" in
+    env="$(w_pick "Conda env to use inside the container:" "$def" "${envs[@]}" "$new")"
+    if [ "$env" = "$new" ]; then
+      env="$HOME/.devbox/envs/$(basename "$PROJECT")/env"
+      w_note "It is built at $env by a container with the network allowlist, so install scripts"
+      w_note "never run on the host. devbox up/job rebuild it when these files change: $ENV_SETUP_FILES"
+      setup="$(w_ask 'Command that builds it ($DEVBOX_ENV is the env path)' "$(w_setup_guess)")"
+    fi
+    [ "$env" = base ] || case "$(w_pick "Can Claude install packages into $(basename "$env")?" 1 \
+        "no, read-only (recommended; ${setup:+rebuilt from the project files, }clone the env first if it needs installs)" "yes, writable")" in
       yes*) cmode=rw ;;
     esac
   else
@@ -139,7 +226,7 @@ wizard_project() {
   mapfile -t -O "${#ro[@]}" ro < <(w_paths "Another read-only folder")
   mapfile -t rw < <(w_paths "Writable folder for outputs, e.g. full dataset builds")
 
-  local samples="" sglob='*' sseed=""
+  local samples="" sglob='*' sseed="" sanon=""
   if w_yn "Fill inputs/samples with random samples from a dataset to develop on?" N; then
     local sdir n last=""
     [ ${#ro[@]} -eq 0 ] || last="${ro[${#ro[@]}-1]}"
@@ -149,7 +236,13 @@ wizard_project() {
       sglob="$(w_ask "Which entries count as a sample (glob)" '*')"
       sseed="$(w_ask "Seed, so everyone gets the same pick (Enter for random)")"
       samples="$(readlink -f "$sdir"):$n"
-      w_note "Anything Claude reads goes to the API: use anonymised data, not patient data."
+      w_note "Anything Claude reads goes to the API. Patient data must be anonymised first."
+      if [[ $(readlink -f "$sdir")/ != "$PROJECT"/* ]] \
+         && [[ "$(w_pick "How should Claude see these samples?" 1 \
+               "anonymised copies made by your script; the dataset stays outside (recommended for patient data)" \
+               "as they are (read-only links into the dataset)")" == anon* ]]; then
+        sanon="$(w_ask 'Command that anonymises one sample; gets IN and OUT as $1 $2' 'python scripts/anonymize.py "$1" "$2"')"
+      fi
     else
       w_note "$sdir is not a folder; skipped (devbox samples DIR:N later)"
     fi
@@ -162,19 +255,26 @@ wizard_project() {
   envf="$(w_ask "File with secrets as KEY=value, e.g. ~/.config/devbox/secrets.env (Enter for none)")"
   envf="${envf/#\~/$HOME}"
   [ -z "$envf" ] || [ -f "$envf" ] || { w_note "$envf not found; skipped"; envf=""; }
+  local domains="" ide
+  [ "$FIREWALL" = 0 ] || domains="$(w_domains)"
+  ide="$(w_ide)"
 
   local out
   out="$(
     echo "# devbox settings for this project (devbox init). Plain bash; see devbox.conf.example."
     [ -z "$env" ] || { printf 'CONDA_ENV=%q\n' "$env"; echo "CONDA_MODE=$cmode"; }
+    [ -z "$setup" ] || printf 'ENV_SETUP=%q\n' "$setup"
     w_array RO_MOUNTS "${ro[@]}"
     w_array RW_MOUNTS "${rw[@]}"
     if [ -n "$samples" ]; then
       w_array SAMPLES "$samples"; printf 'SAMPLES_GLOB=%q\n' "$sglob"
+      [ -z "$sanon" ] || printf 'SAMPLES_ANONYMIZE=%q\n' "$sanon"
       [ -z "$sseed" ] || printf 'SAMPLES_SEED=%q\n' "$sseed"
     fi
     w_array PORTS "${ports[@]}"
     [ -z "$envf" ] || printf 'ENV_FILE=%q\n' "$envf"
+    [ -z "$domains" ] || printf 'ALLOW_DOMAINS=%q\n' "$domains"
+    [ -z "$ide" ] || printf 'IDE_EXTENSIONS=%q\n' "$ide"
   )"
   w_say "Settings for $(basename "$PROJECT"):"; sed 's/^/    /' <<<"$out" >&2
   w_yn "Write them to .devbox.conf?" Y || { w_note "nothing written"; return 1; }

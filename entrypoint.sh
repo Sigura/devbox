@@ -13,11 +13,11 @@ getent passwd "$DEVBOX_UID" >/dev/null || useradd -u "$DEVBOX_UID" -g "$DEVBOX_G
 DEVBOX_USER="$(getent passwd "$DEVBOX_UID" | cut -d: -f1)"; export DEVBOX_USER
 # Docker creates $HOME (parent of the mounts) and fresh volumes as root. Create everything before
 # handing $HOME over: without CAP_DAC_OVERRIDE, root can't write into a dir it no longer owns.
-mkdir -p "$HOME/.cache" "$HOME/.vscode-server"
-for d in "$HOME" "$HOME/.cache" "$HOME/.vscode-server"; do
+mkdir -p "$HOME/.cache" "$HOME/.vscode-server" "$HOME/.cursor-server"
+for d in "$HOME" "$HOME/.cache" "$HOME/.vscode-server" "$HOME/.cursor-server"; do
   [ "$(stat -c %u "$d")" = "$DEVBOX_UID" ] || chown "$DEVBOX_UID:$DEVBOX_GID" "$d"
 done
 
-[ "${DEVBOX_FIREWALL:-0}" = 1 ] && /usr/local/bin/firewall.sh
+[ "${DEVBOX_FIREWALL:-0}" = 0 ] || /usr/local/bin/firewall.sh
 [ $# -gt 0 ] || set -- /usr/local/bin/session.sh
 exec setpriv --reuid="$DEVBOX_UID" --regid="$DEVBOX_GID" --init-groups --inh-caps=-all "$@"

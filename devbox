@@ -4,6 +4,7 @@
 # Paths inside == paths on the host, so conda envs, symlinks and Claude's per-project history (~/.claude/projects/<path>) work unchanged.
 #
 #   devbox init                                     menus for machine + project settings (first `up` runs it)
+#   devbox login                                    long-lived Claude login for containers (claude setup-token)
 #   devbox [-s NAME] up [--continue|--resume ID] [SAMPLE OPTS]
 #                                                   create/start the container, claude runs in tmux
 #   devbox samples DIR[:N] [SAMPLE OPTS]            only (re)fill the samples, no container
@@ -13,6 +14,13 @@
 #   devbox [-s NAME] sh                             login shell with conda env
 #   devbox [-s NAME] code                           open VS Code attached to the container (Dev Containers)
 #   devbox [-s NAME] run -- CMD...                  long job in a new tmux window, log in .devbox/logs
+#   devbox [-s NAME] job [--gpus G] -- CMD...       full run in its own container: same env/mounts/GPU, no Claude;
+#                                                   --gpus overrides GPUS for this job (device=1, device=0,1, none)
+#   devbox jobs                                     this project's jobs: state/exit code, started, run time, GPUs, log
+#   devbox job logs [-f] [ID] | stop ID             a job's log (-f: until it ends) / stop it; ID = name or its
+#                                                   timestamp suffix, none = newest. A finished job posts to Telegram
+#   devbox [-s NAME] setup [--force]                build the project env with ENV_SETUP (up/job run it when deps change)
+#   devbox ide list | import FILE|code|cursor | sync   VS Code / Cursor extensions for the containers
 #   devbox [-s NAME] restart                        recreate (picks up config/mount changes) + --continue
 #   devbox [-s NAME] mount SRC [rw]                 live-mount SRC at /mnt/devbox/<name> (needs sudo)
 #   devbox [-s NAME] umount NAME
@@ -21,7 +29,7 @@
 #   devbox logs | config
 #
 # Any container from anywhere: devbox -n CONTAINER <cmd>   (e.g. devbox -n ml2modules attach)
-# Fleet:  devbox ls                    all devbox containers, state, image current/outdated
+# Fleet:  devbox ls                    all devbox containers and jobs, state, image current/outdated
 #         devbox stats                 CPU / memory / GPU per container
 #         devbox stop|down|restart --all   (restart: running ones)
 #         devbox build [--no-cache]    new image, tagged :latest and :<date>
@@ -32,6 +40,11 @@
 #         devbox tg setup              first run: plugin, patch, token, topics, pairing, hooks (interactive)
 #         devbox tg check              token, topics on, paired chats, patch, daemon
 #         devbox tg up|down|restart|status|logs   the daemon container (`up` starts it on demand)
+# Network (FIREWALL=proxy): one egress proxy container, hostname allowlist per container, request log
+#         devbox net allow HOST...     add to this project's ALLOW_DOMAINS (applies at once with the proxy)
+#         devbox net denied            hosts the proxy refused for this project's containers
+#         devbox net log [-f]          every request: ALLOW/DENY, container, host
+#         devbox net up|down|status    the proxy container (`up` starts it on demand)
 set -euo pipefail
 shopt -s extglob
 
@@ -42,6 +55,7 @@ KEEP_IMAGES=2            # prune keeps this many newest dated tags (plus any in 
 die() { echo "devbox: $*" >&2; exit 1; }
 label() { docker inspect -f "{{index .Config.Labels \"$2\"}}" "$1"; }
 all_boxes() { docker ps -a --filter label=devbox=1 --format '{{.Names}}' | sort; }
+all_jobs() { docker ps -a --filter label=devbox.job=1 --format '{{.Names}}' | sort; }
 
 SESSION=""
 case "${1:-}" in
@@ -70,19 +84,26 @@ PROJECT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 
 # --- config: defaults < ~/.config/devbox/default.conf < <project>/.devbox.conf ----------------
 CONDA_ROOT="${CONDA_ROOT:-$(conda info --base 2>/dev/null || echo "$HOME/miniconda3")}"
-CONDA_ENV="${CONDA_DEFAULT_ENV:-base}"
+CONDA_ENV="${CONDA_DEFAULT_ENV:-base}"   # env name under $CONDA_ROOT/envs, or an absolute path (prefix env)
 CONDA_MODE=ro            # ro: Claude can't break the env; rw: env dir writable (pip install)
+ENV_SETUP=""             # command that builds CONDA_ENV (a path) in a one-off container, e.g.
+                         # 'conda env create -p "$DEVBOX_ENV" -f environment.yaml && conda run -p "$DEVBOX_ENV" pip install -r requirements.txt'
+ENV_SETUP_FILES="environment.yml environment.yaml requirements*.txt setup.py setup.cfg pyproject.toml uv.lock"   # changes re-run it
 GPUS=all                 # all | '"device=0,1"' | none
 NVIDIA_CAPS=all          # compute,utility,graphics(EGL rendering),video(nvenc)
 SHM_SIZE=16g MEMORY="" CPUS=""
 RO_MOUNTS=() RW_MOUNTS=() PORTS=()
 ENV_FILE=""              # secrets: GEMINI_API_KEY=..., never in the image or CLI args
-FIREWALL=1
+FIREWALL=1               # 1: IP allowlist (allowlist.txt + ALLOW_DOMAINS, resolved at start);
+                         # proxy: hostnames checked per request by the devbox proxy, logged; 0: open
 ALLOW_DOMAINS=""
 CONTAINER_NAME=""        # default: project folder name
 TG_BOT=""                # empty: the shared bot (topic per project); NAME: own bot in channels/telegram-NAME
 TG_DAEMON=auto           # auto: run the topic daemon in its own container when telegram/ is installed; off
 CLAUDE_RULES=default     # default: devbox-rules.md appended to Claude's prompt; none; or a path
+CLAUDE_HOME=devbox       # devbox: ~/.claude-devbox/shared for all containers (history apart from the host);
+                         # container: one per container; host: your ~/.claude (sessions shared with the host)
+CLAUDE_LOGIN_ENV="$HOME/.config/devbox/claude.env"   # CLAUDE_CODE_OAUTH_TOKEN=… (devbox login), if present
 CLAUDE_ARGS="--permission-mode acceptEdits"
 PROTECT_HOST=1           # ro-overlay files that would run on the host later (hooks, settings, scripts)
 PROTECT_PLUGINS=1        # also ~/.claude/plugins ro; set 0 if a plugin must write its own dir
@@ -95,15 +116,20 @@ SAMPLES_DEST=inputs/samples   # relative to the project; kept out of git via .gi
 SAMPLES_SEED=""          # empty: random; set it for a reproducible pick
 SAMPLES_COPY=0           # 0: symlink (DIR gets mounted ro); 1: copy (Claude may modify them)
 SAMPLES_REFRESH=0        # 0: keep an existing pick across up/restart; 1: pick again
+SAMPLES_ANONYMIZE=""     # command run on the host per sample with IN OUT as $1 $2; Claude sees only OUT
+IDE_EXTENSIONS=""        # VS Code / Cursor extension IDs for the containers (+ the project's .vscode/extensions.json)
+JOB_NOTIFY=auto          # auto: a finished `devbox job` posts exit code, run time and log tail to the
+                         # project's Telegram topic (when Telegram is set up); off
 # shellcheck disable=SC1090
 for f in "$HOME/.config/devbox/default.conf" "$PROJECT/.devbox.conf"; do [ -f "$f" ] && . "$f"; done
+case "$FIREWALL" in 0|1|proxy) ;; *) die "FIREWALL must be 0, 1 or proxy" ;; esac
 [ -n "$BASE" ] || BASE="$(. /etc/os-release; echo "${ID}:${VERSION_ID}")"
 IMAGE="${IMAGE:-$IMAGE_REPO:latest}"
 
 # Container name = project folder name (+ -session); CONTAINER_NAME in .devbox.conf overrides it.
 NAME="${CONTAINER_NAME:-$(basename "$PROJECT")}${SESSION:+-$SESSION}"
 NAME="$(printf '%s' "$NAME" | tr -c 'a-zA-Z0-9_.-' '-' | sed 's/^[^a-zA-Z0-9]*//')"
-case "$cmd" in build|upgrade|ls|stats|images|prune|tg) ;;   # fleet commands work from any dir
+case "$cmd" in build|upgrade|ls|stats|images|prune|tg|login|net) ;;   # fleet commands work from any dir
   *) [ -n "$NAME" ] || die "can't make a container name from $PROJECT; set CONTAINER_NAME" ;; esac
 LIVE_DIR="$HOME/.devbox/mounts/$NAME"
 
@@ -128,10 +154,11 @@ build() {
 
 ls_boxes() {
   local cur c img state; cur="$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null || true)"
-  printf '%-28s %-9s %-9s %s\n' CONTAINER STATE IMAGE PROJECT
-  for c in $(all_boxes); do
-    img="$(docker inspect -f '{{.Image}}' "$c")"; state="$(docker inspect -f '{{.State.Status}}' "$c")"
-    printf '%-28s %-9s %-9s %s\n' "$c" "$state" "$([ "$img" = "$cur" ] && echo current || echo OUTDATED)" \
+  printf '%-36s %-11s %-9s %s\n' CONTAINER STATE IMAGE PROJECT
+  for c in $(all_boxes) $(all_jobs); do
+    img="$(docker inspect -f '{{.Image}}' "$c")"
+    state="$(docker inspect -f '{{.State.Status}}{{if eq .State.Status "exited"}}({{.State.ExitCode}}){{end}}' "$c")"
+    printf '%-36s %-11s %-9s %s\n' "$c" "$state" "$([ "$img" = "$cur" ] && echo current || echo OUTDATED)" \
       "$(label "$c" devbox.project)"
   done
 }
@@ -165,22 +192,28 @@ prune() {
   local c stopped
   stopped="$(docker ps -a --filter label=devbox=1 --filter status=exited --filter status=created --format '{{.Names}}')"
   for c in $stopped; do docker rm "$c" >/dev/null && echo "devbox: removed stopped $c"; done
+  stopped="$(docker ps -a --filter label=devbox.job=1 --filter status=exited --format '{{.Names}}')"
+  for c in $stopped; do docker rm "$c" >/dev/null && echo "devbox: removed finished job $c"; done
   # dated tags beyond the newest $KEEP_IMAGES; docker refuses to remove ones a container still uses
-  docker images "$IMAGE_REPO" --format '{{.Tag}}' | grep -E '^[0-9]{8}-[0-9]{4}$' | sort -r \
+  { docker images "$IMAGE_REPO" --format '{{.Tag}}' | grep -E '^[0-9]{8}-[0-9]{4}$' || true; } | sort -r \
     | tail -n +"$((KEEP_IMAGES + 1))" | while read -r t; do
-        docker rmi "$IMAGE_REPO:$t" >/dev/null 2>&1 && echo "devbox: removed image $IMAGE_REPO:$t"
+        if docker rmi "$IMAGE_REPO:$t" >/dev/null 2>&1; then echo "devbox: removed image $IMAGE_REPO:$t"; fi
       done
   docker image prune -f --filter label=devbox.image=1 >/dev/null
   for d in "$HOME"/.devbox/plugins/*/; do
     [ -d "$d" ] || continue
     docker inspect "$(basename "$d")" >/dev/null 2>&1 || { rm -rf "$d" && echo "devbox: removed stale $d"; }
   done
+  for d in "$PROXY_DIR"/clients/*; do
+    [ -f "$d" ] || continue
+    docker inspect "$(basename "$d")" >/dev/null 2>&1 || { rm -f "$d" && echo "devbox: removed stale proxy client $(basename "$d")"; }
+  done
   for d in "$HOME"/.devbox/mounts/*/; do
     [ -d "$d" ] || continue; c="$(basename "$d")"
     if ! docker inspect "$c" >/dev/null 2>&1 && rmdir "$d" 2>/dev/null; then echo "devbox: removed stale $d"; fi
   done
   if [ "${1:-}" = --cache ]; then
-    docker volume rm "devbox-cache-$(id -un)" "devbox-vscode-$(id -un)" >/dev/null && echo "devbox: removed cache volumes"
+    docker volume rm "devbox-cache-$(id -un)" "devbox-vscode-$(id -un)" "devbox-cursor-$(id -un)" >/dev/null && echo "devbox: removed cache volumes"
   fi
 }
 
@@ -204,23 +237,33 @@ sample() {
     local all=(); mapfile -t all < <(find "$src" -mindepth 1 -maxdepth 1 -name "$SAMPLES_GLOB" ! -name '.*' -printf '%f\n' | LC_ALL=C sort)
     total=${#all[@]}; [ "$total" -gt 0 ] || die "samples: nothing matches '$SAMPLES_GLOB' in $src"
     local picks=(); mapfile -t picks < <(printf '%s\n' "${all[@]}" | shuf -n "$n" --random-source=<(seeded "$seed"))
+    local mode=symlink
+    if [ -n "$SAMPLES_ANONYMIZE" ]; then mode=anonymized; elif [ "$SAMPLES_COPY" = 1 ]; then mode=copy; fi
     rm -rf "$dest"; mkdir -p "$dest"
     for p in "${picks[@]}"; do
-      if [ "$SAMPLES_COPY" = 1 ]; then cp -a --reflink=auto "$src/$p" "$dest/"; else ln -s "$src/$p" "$dest/$p"; fi
+      case "$mode" in
+        # Runs on the host, outside the sandbox: Claude only ever sees what the command writes.
+        anonymized) bash -c "$SAMPLES_ANONYMIZE" devbox-anonymize "$src/$p" "$dest/$p" \
+                      || { rm -rf "$dest"; die "samples: SAMPLES_ANONYMIZE failed on $src/$p"; } ;;
+        copy)       cp -a --reflink=auto "$src/$p" "$dest/" ;;
+        symlink)    ln -s "$src/$p" "$dest/$p" ;;
+      esac
     done
     { echo "# source: $src"; echo "# picked: ${#picks[@]} of $total matching '$SAMPLES_GLOB'"
-      echo "# seed: $seed  mode: $([ "$SAMPLES_COPY" = 1 ] && echo copy || echo symlink)  date: $(date -Is)"
+      echo "# seed: $seed  mode: $mode  date: $(date -Is)"
       printf '%s\n' "${picks[@]}"; } > "$dest/SAMPLES.txt"
-    echo "devbox: samples: ${#picks[@]} of $total from $src -> ${dest#"$PROJECT"/} (seed $seed$([ "$SAMPLES_COPY" = 1 ] && echo ", $(du -sh "$dest" | cut -f1)"))"
+    echo "devbox: samples: ${#picks[@]} of $total from $src -> ${dest#"$PROJECT"/} ($mode, seed $seed$([ "$mode" = symlink ] || echo ", $(du -sh "$dest" | cut -f1)"))"
   fi
 
   local excl="$PROJECT/.git/info/exclude"
   if [ -d "$PROJECT/.git" ] && ! grep -qxF "/$SAMPLES_DEST/" "$excl" 2>/dev/null; then
     mkdir -p "$(dirname "$excl")"; echo "/$SAMPLES_DEST/" >> "$excl"
   fi
-  # Symlinks resolve inside only if the source is mounted at the same path.
+  # Symlinks resolve inside only if the source is mounted at the same path. Copies and anonymized
+  # samples need no mount, so the dataset itself never enters the container.
   src="$(sed -n 's/^# source: //p' "$dest/SAMPLES.txt")"
-  if ! grep -q '^# seed: .*mode: copy' "$dest/SAMPLES.txt"; then
+  if grep -q '^# seed: .*mode: symlink' "$dest/SAMPLES.txt"; then
+    [[ $src/ == "$PROJECT"/* ]] && return 0
     for m in "${RO_MOUNTS[@]}" "${RW_MOUNTS[@]}"; do [[ $src/ == "$(readlink -f "$m")"/* ]] && return 0; done
     RO_MOUNTS+=("$src")
     running && echo "devbox: samples: $src is not mounted in the running container — devbox restart"
@@ -251,6 +294,9 @@ parse_opts() {
 
 fill_samples() { local s; for s in "${SAMPLES[@]}"; do sample "$s"; done; }
 
+# shellcheck source=ide.sh
+. "$DEVBOX_DIR/ide.sh"
+
 # --- Telegram topic daemon -----------------------------------------------------------------
 TG_STATE="$HOME/.claude/channels/telegram${TG_BOT:+-$TG_BOT}"
 TG_NAME="devbox-tg${TG_BOT:+-$TG_BOT}"
@@ -274,7 +320,8 @@ tg_up() {
     -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)"
     -e TELEGRAM_STATE_DIR="$TG_STATE"
     -v "$TG_STATE:$TG_STATE" -v "$HOME/.claude/scripts:$HOME/.claude/scripts:ro")
-  [ "$FIREWALL" = 1 ] && a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=1)
+  # The Telegram containers keep the IP allowlist in proxy mode too (they only need api.telegram.org).
+  [ "$FIREWALL" != 0 ] && a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=1)
   # The daemon exits after 10 idle minutes; the restart policy brings it back.
   docker "${a[@]}" "$IMAGE" bash -c 'set -a; . "$TELEGRAM_STATE_DIR/.env"; set +a; exec bun "$HOME/.claude/scripts/tg-daemon.ts"' >/dev/null
   echo "devbox: started $TG_NAME (Telegram daemon for $TG_STATE)"
@@ -305,7 +352,7 @@ tg_setup() {
     -e CLAUDE_CONFIG_DIR="$HOME/.claude" -e TELEGRAM_STATE_DIR="$TG_STATE" -e TERM=xterm-256color
     -v "$HOME/.claude:$HOME/.claude")
   [ -t 0 ] && [ -t 1 ] && a+=(-t)
-  [ "$FIREWALL" = 1 ] && a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=1)
+  [ "$FIREWALL" != 0 ] && a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=1)
   docker "${a[@]}" "$IMAGE" tg-setup.sh || die "tg: setup did not finish; re-run: devbox tg setup"
   [ "$TG_DAEMON" = off ] || tg_up
 }
@@ -338,65 +385,434 @@ tg_check() {
   return $rc
 }
 
+# --- egress proxy (FIREWALL=proxy) ------------------------------------------------------------
+# One proxy container per machine on the devbox-net network (proxy/devbox-proxy.mjs). A container
+# in proxy mode can reach only the proxy (firewall.sh); the proxy checks each request's hostname
+# against allowlist.txt + that container's ALLOW_DOMAINS and logs it. Each container proves who
+# it is with a token in its proxy URL; the tokens and lists are in ~/.devbox/proxy/clients/<name>,
+# which only the proxy container mounts.
+PROXY_NAME=devbox-proxy PROXY_NET=devbox-net PROXY_DIR="$HOME/.devbox/proxy"
+proxy_running() { [ "$(docker inspect -f '{{.State.Running}}' "$PROXY_NAME" 2>/dev/null)" = true ]; }
+
+proxy_up() {
+  docker network inspect "$PROXY_NET" >/dev/null 2>&1 \
+    || docker network create --label devbox.net=1 "$PROXY_NET" >/dev/null
+  mkdir -p "$PROXY_DIR/clients"; chmod 700 "$PROXY_DIR"
+  if docker inspect "$PROXY_NAME" >/dev/null 2>&1; then
+    proxy_running || docker start "$PROXY_NAME" >/dev/null; return 0
+  fi
+  docker image inspect "$IMAGE" >/dev/null 2>&1 || build
+  docker run -d --init --name "$PROXY_NAME" --hostname "$PROXY_NAME" --restart unless-stopped \
+    --network "$PROXY_NET" --label devbox.proxy=1 \
+    --security-opt no-new-privileges --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add CHOWN \
+    --memory 256m --pids-limit 256 \
+    -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)" \
+    -e DEVBOX_PROXY_DIR="$PROXY_DIR" -v "$PROXY_DIR:$PROXY_DIR" \
+    "$IMAGE" node /usr/local/share/devbox/devbox-proxy.mjs >/dev/null
+  echo "devbox: started $PROXY_NAME (egress proxy, log: devbox net log)" >&2
+}
+
+# A fresh token and the project's extra domains for container $1; appends its network and proxy env to a.
+proxy_client() {
+  local tok url net
+  tok="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+  # shellcheck disable=SC2086  # one domain per line
+  (umask 077; { echo "$tok"; printf '%s\n' $ALLOW_DOMAINS; } > "$PROXY_DIR/clients/$1")
+  net="$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' "$PROXY_NET" | awk '{print $1}')"
+  url="http://$1:$tok@$PROXY_NAME:3128"
+  # Docker's DNS still answers container names (devbox-proxy), but forwards other names to the
+  # host's resolver from outside the container's firewall. A dead upstream (TEST-NET-1, never
+  # routed) leaves names only to the proxy, so DNS can't carry data out.
+  a+=(--network "$PROXY_NET" --dns 192.0.2.1 -e DEVBOX_PROXY_NET="$net"
+    -e HTTPS_PROXY="$url" -e HTTP_PROXY="$url" -e https_proxy="$url" -e http_proxy="$url"
+    -e NO_PROXY="localhost,127.0.0.1" -e no_proxy="localhost,127.0.0.1")
+}
+
+# The project's containers known to the proxy: this one, its setup and its jobs.
+proxy_clients() {
+  local f; for f in "$PROXY_DIR/clients/$NAME" "$PROXY_DIR/clients/$NAME-setup" "$PROXY_DIR/clients/$NAME-job-"*; do
+    [ -f "$f" ] && echo "$f"; done; return 0
+}
+
+net_allow() {
+  [ $# -gt 0 ] || die "net allow HOST..."
+  local h f conf="$PROJECT/.devbox.conf"
+  for h in "$@"; do
+    [[ $h =~ ^\.?[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || die "net allow: '$h' is not a host name"
+    [[ " $ALLOW_DOMAINS " == *" $h "* ]] && continue
+    echo "ALLOW_DOMAINS+=\" $h\"" >> "$conf"; ALLOW_DOMAINS+=" $h"
+    while read -r f; do echo "$h" >> "$f"; done < <(proxy_clients)
+  done
+  case "$FIREWALL" in
+    proxy) echo "devbox: allowed $*: in effect now, kept in $conf" ;;
+    1)     echo "devbox: added $* to $conf; devbox restart applies it" ;;
+    0)     echo "devbox: added $* to $conf (FIREWALL=0: nothing is blocked anyway)" ;;
+  esac
+}
+
+# Where Claude keeps history, sessions and login inside the container.
+claude_home() {
+  case "$CLAUDE_HOME" in
+    host)      echo "$HOME/.claude" ;;
+    devbox)    echo "$HOME/.claude-devbox/shared" ;;
+    container) echo "$HOME/.claude-devbox/$NAME" ;;
+    *) die "CLAUDE_HOME must be devbox, container or host" ;;
+  esac
+}
+
+# Appends the ~/.claude mounts to a: the Claude home, plus (outside host mode) what stays shared with
+# the host: settings, your CLAUDE.md, hooks, scripts, plugins, agents, commands, skills (read-only
+# with PROTECT_HOST, since the host runs them) and the Telegram state (writable).
+claude_mounts() {
+  local ch item ro
+  ch="$(claude_home)"; mkdir -p "$ch" "$HOME/.claude"
+  a+=(-v "$ch:$HOME/.claude")
+  if [ "$CLAUDE_HOME" = host ]; then
+    [ "$PROTECT_HOST" = 1 ] || return 0
+    for item in settings.json hooks scripts; do
+      [ -e "$HOME/.claude/$item" ] && a+=(-v "$HOME/.claude/$item:$HOME/.claude/$item:ro")
+    done
+  else
+    [ -f "$ch/.claude.json" ] || echo '{"hasCompletedOnboarding": true}' > "$ch/.claude.json"
+    mkdir -p "$HOME/.claude/channels"; a+=(-v "$HOME/.claude/channels:$HOME/.claude/channels")
+    for item in settings.json CLAUDE.md hooks scripts agents commands skills output-styles; do
+      ro=""; [ "$PROTECT_HOST" = 1 ] && ro=":ro"
+      [ -e "$HOME/.claude/$item" ] && a+=(-v "$HOME/.claude/$item:$HOME/.claude/$item$ro")
+    done
+    [ -f "$CLAUDE_LOGIN_ENV" ] && a+=(--env-file "$CLAUDE_LOGIN_ENV")
+  fi
+  [ -d "$HOME/.claude/plugins" ] || return 0
+  if [ "$PROTECT_HOST" = 1 ] && [ "$PROTECT_PLUGINS" = 1 ]; then
+    a+=(-v "$HOME/.claude/plugins:$HOME/.claude/plugins:ro")
+    # Plugins whose start writes their own dir (`bun install`) get a fresh private copy, so
+    # nothing a container writes reaches the plugin code the host runs.
+    local id src dst
+    for id in $PLUGINS_RW; do
+      src="$(plugin_path "$id")"; [ -n "$src" ] && [ -d "$src" ] || continue
+      dst="$HOME/.devbox/plugins/$NAME/${id%%@*}"
+      rm -rf "$dst"; mkdir -p "$(dirname "$dst")"; cp -a "$src" "$dst"
+      a+=(-v "$dst:$src")
+    done
+  elif [ "$CLAUDE_HOME" != host ]; then
+    a+=(-v "$HOME/.claude/plugins:$HOME/.claude/plugins")
+  fi
+}
+
+# Long-lived login for containers (CLAUDE_HOME devbox/container): `claude setup-token` in a one-off
+# container, then the token goes to $CLAUDE_LOGIN_ENV (mode 600), passed to every container.
+claude_login() {
+  docker image inspect "$IMAGE" >/dev/null 2>&1 || build
+  echo "devbox: claude setup-token opens a login link; copy the token it prints at the end." >&2
+  docker run --rm -it --init --security-opt no-new-privileges --cap-drop ALL \
+    --cap-add SETUID --cap-add SETGID --cap-add CHOWN \
+    -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)" \
+    "$IMAGE" claude setup-token || true
+  local tok; read -r -s -p "  Paste the token (Enter to skip): " tok; echo >&2
+  [ -n "$tok" ] || { echo "devbox: no token saved; log in inside the container on first attach" >&2; return 0; }
+  mkdir -p "$(dirname "$CLAUDE_LOGIN_ENV")"
+  (umask 077; printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$tok" > "$CLAUDE_LOGIN_ENV")
+  echo "devbox: saved $CLAUDE_LOGIN_ENV; containers pick it up on the next devbox up/restart" >&2
+}
+
+# The env the containers activate: a name under $CONDA_ROOT/envs, or an absolute path.
+env_prefix() { if [[ $CONDA_ENV == /* ]]; then echo "$CONDA_ENV"; else echo "$CONDA_ROOT/envs/$CONDA_ENV"; fi; }
+
+# Appends to the caller's a the docker run args every container of this project shares (Claude's,
+# jobs, env setup): your user, the project and data at the same paths, conda, GPU, limits, firewall,
+# secrets. $1 = claude | job | setup (setup gets the env's folder writable and no GPU); $2 = the
+# container's name, which is also its identity at the proxy.
+box_args() {
+  local kind="$1" envp m; envp="$(env_prefix)"
+  a+=(--init --label devbox.project="$PROJECT"
+    --security-opt no-new-privileges --cap-drop ALL --pids-limit 8192 --shm-size "$SHM_SIZE"
+    -w "$PROJECT" -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)"
+    --cap-add SETUID --cap-add SETGID --cap-add CHOWN -e TERM=xterm-256color -e TZ="$(cat /etc/timezone 2>/dev/null || echo UTC)"
+    -e DEVBOX_PROJECT="$PROJECT" -e DEVBOX_CONDA_ROOT="$CONDA_ROOT" -e CONDA_PKGS_DIRS="$HOME/.cache/conda/pkgs"
+    -v "$PROJECT:$PROJECT"
+    -v "devbox-cache-$(id -un):$HOME/.cache")
+  case "$FIREWALL" in
+    1)     a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=1 -e DEVBOX_ALLOW_DOMAINS="$ALLOW_DOMAINS") ;;
+    proxy) proxy_up; a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=proxy); proxy_client "$2" ;;
+  esac
+  [ -d "$CONDA_ROOT" ] && a+=(-v "$CONDA_ROOT:$CONDA_ROOT:ro")
+  if [ "$kind" = setup ]; then a+=(-v "$(dirname "$envp"):$(dirname "$envp")")
+  elif [ "$CONDA_ENV" != base ] && [ "$CONDA_MODE" = rw ]; then a+=(-v "$envp:$envp")
+  elif [[ $envp != "$CONDA_ROOT"/* ]] && [ -d "$envp" ]; then a+=(-v "$envp:$envp:ro"); fi
+  [ "$GPUS" != none ] && [ "$kind" != setup ] && a+=(--gpus "$GPUS" -e NVIDIA_DRIVER_CAPABILITIES="$NVIDIA_CAPS")
+  [ -n "$MEMORY" ] && a+=(--memory "$MEMORY")
+  [ -n "$CPUS" ] && a+=(--cpus "$CPUS")
+  [ -n "$ENV_FILE" ] && a+=(--env-file "$ENV_FILE")
+  [ -f "$HOME/.gitconfig" ] && a+=(-v "$HOME/.gitconfig:$HOME/.gitconfig:ro")
+  for m in "${RO_MOUNTS[@]}"; do [ -e "$m" ] || die "missing $m"; a+=(-v "$m:$m:ro"); done
+  for m in "${RW_MOUNTS[@]}"; do [ -e "$m" ] || die "missing $m"; a+=(-v "$m:$m"); done
+  if [ "$PROTECT_HOST" = 1 ]; then
+    # Git files the container could edit that later execute on the host outside the sandbox.
+    for m in "$PROJECT/.git/hooks" "$PROJECT/.git/config"; do
+      [ -e "$m" ] && a+=(-v "$m:$m:ro")
+    done
+  fi
+  return 0
+}
+
+# ENV_SETUP builds CONDA_ENV in a one-off container (same image, mounts and allowlist, no Claude),
+# so the project's install scripts never run on the host, and the env still works on the host
+# because it lives at the same path. Its folder is devbox's: marked with .devbox-env, and
+# .devbox-setup holds a hash of ENV_SETUP and the dependency files, so a change rebuilds the env.
+env_files() { (cd "$PROJECT" && for f in $ENV_SETUP_FILES; do if [ -f "$f" ]; then echo "$f"; fi; done) | paste -sd" " -; }
+env_hash() {
+  { printf '%s\n' "$ENV_SETUP"; local f; for f in $(env_files); do echo "== $f"; cat "$PROJECT/$f"; done; } \
+    | sha256sum | cut -c1-16
+}
+env_current() { [ -z "$ENV_SETUP" ] || [ "$(cat "$(dirname "$(env_prefix)")/.devbox-setup" 2>/dev/null)" = "$(env_hash)" ]; }
+
+env_setup() {
+  [ -n "$ENV_SETUP" ] || die "setup: set ENV_SETUP in .devbox.conf (devbox init asks for it)"
+  local envp dir log others; envp="$(env_prefix)"; dir="$(dirname "$envp")"
+  [[ $CONDA_ENV == /* ]] || die "setup: CONDA_ENV must be a path for ENV_SETUP, e.g. $HOME/.devbox/envs/$(basename "$PROJECT")/env"
+  case "$dir" in /|"$HOME"|"$CONDA_ROOT"|"$CONDA_ROOT"/envs|"$PROJECT") die "setup: give the env a folder of its own, e.g. $HOME/.devbox/envs/$(basename "$PROJECT")/env" ;; esac
+  if [ -e "$dir" ] && [ ! -f "$dir/.devbox-env" ] && [ -n "$(ls -A "$dir")" ]; then
+    die "setup: $dir exists and was not made by devbox; refusing to replace it"
+  fi
+  others="$(docker ps --filter label=devbox.project="$PROJECT" --format '{{.Names}}' | paste -sd' ' -)"
+  [ -z "$others" ] || die "setup: $others use $envp; stop them first (devbox down)"
+  docker image inspect "$IMAGE" >/dev/null 2>&1 || build
+  rm -rf "$envp" "$dir/.devbox-setup"; mkdir -p "$dir"; touch "$dir/.devbox-env"
+  log="$PROJECT/.devbox/logs/setup-$(date +%Y%m%d-%H%M%S).log"; mkdir -p "$(dirname "$log")"
+  echo "devbox: building $envp (ENV_SETUP; deps: $(env_files)), log: $log" >&2
+  local a=(run --rm --name "$NAME-setup" --hostname "$NAME-setup" --label devbox.setup=1 -e DEVBOX_ENV="$envp")
+  box_args setup "$NAME-setup"
+  docker "${a[@]}" "$IMAGE" bash -lc "set -eo pipefail; $ENV_SETUP" 2>&1 | tee "$log" >&2 \
+    || { rm -rf "$envp"; die "setup failed (log: $log); fix ENV_SETUP or the deps, then: devbox setup"; }
+  [ -d "$envp" ] || die "setup: ENV_SETUP finished but made no $envp (log: $log)"
+  env_hash > "$dir/.devbox-setup"
+  echo "devbox: env ready: $envp" >&2
+}
+
+# Before a container starts: build the env if it is missing or its deps changed.
+env_ready() {
+  if [ -n "$ENV_SETUP" ] && { ! env_current || [ ! -d "$(env_prefix)" ]; }; then env_setup; fi
+  [ -d "$(env_prefix)" ] || [ "$CONDA_ENV" = base ] || die "no conda env $(env_prefix) (ENV_SETUP can build one: devbox init)"
+}
+
+# Full-size run in its own container: same image, env, mounts and GPU as Claude's, but no Claude,
+# conda read-only, output only to the project and RW_MOUNTS. Listed by `devbox jobs` and `devbox ls`.
+# --gpus G overrides GPUS for this job only: all, none, a count, device=1, device=0,1.
+job() {
+  local gpus="" re='^(all|none|[0-9]+|"?device=[A-Za-z0-9,:-]+"?)$'
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --gpus)   gpus="${2:?job --gpus all|none|device=N}"; shift 2 ;;
+      --gpus=*) gpus="${1#--gpus=}"; shift ;;
+      --)       shift; break ;;
+      *)        break ;;
+    esac
+  done
+  [ $# -gt 0 ] || die "job [--gpus G] -- CMD..."
+  if [ -n "$gpus" ]; then
+    [[ $gpus =~ $re ]] || die "job: --gpus takes all, none, a count or device=0,1"
+    [[ $gpus == device=*,* ]] && gpus="\"$gpus\""   # docker reads --gpus as CSV: quote a device list
+    GPUS="$gpus"
+  fi
+  docker image inspect "$IMAGE" >/dev/null 2>&1 || build
+  env_ready
+  local ts jname log n=1; ts="$(date +%Y%m%d-%H%M%S)"; jname="$NAME-job-$ts"
+  # Two jobs in the same second: -2, -3, …
+  while docker inspect "$jname" >/dev/null 2>&1 || [ -e "$PROJECT/.devbox/logs/$jname.log" ]; do
+    n=$((n + 1)); jname="$NAME-job-$ts-$n"
+  done
+  log="$PROJECT/.devbox/logs/$jname.log"; mkdir -p "$(dirname "$log")"
+  local a=(run -d --name "$jname" --hostname "$jname" --label devbox.job=1
+    --label devbox.job.cmd="$*" --label devbox.job.gpus="$GPUS" -e DEVBOX_CONDA_ENV="$CONDA_ENV")
+  CONDA_MODE=ro; box_args job "$jname"
+  docker "${a[@]}" "$IMAGE" bash -lc "set -o pipefail; $(printf '%q ' "$@") 2>&1 | tee $(printf '%q' "$log")" >/dev/null
+  echo "devbox: $jname started${gpus:+ (GPUs $GPUS)}, log: $log (devbox jobs; devbox job logs -f ${jname##*-job-})"
+  job_watch "$jname"
+}
+
+# This project's jobs, oldest first: their containers, and the logs of those `devbox prune` removed.
+job_names() {
+  { docker ps -a --filter label=devbox.job=1 --filter "label=devbox.project=$PROJECT" --format '{{.Names}}'
+    find "$PROJECT/.devbox/logs" -maxdepth 1 -name '*-job-*.log' -printf '%f\n' 2>/dev/null | sed 's/\.log$//' || true
+  } | awk 'NF && !seen[$0]++ {n = split($0, p, "-job-"); print p[n], $0}' | sort | cut -d' ' -f2
+}
+
+# A job by its name or a suffix of its timestamp (20261029-101500, 101500); no ID: the newest.
+job_find() {
+  local id="${1:-}" j all=() m=()
+  mapfile -t all < <(job_names)
+  [ ${#all[@]} -gt 0 ] || die "no jobs in $PROJECT yet (devbox job -- CMD)"
+  [ -n "$id" ] || { echo "${all[-1]}"; return 0; }
+  for j in "${all[@]}"; do
+    [ "$j" = "$id" ] && { echo "$j"; return 0; }
+    [[ $j == *-job-*"$id" ]] && m+=("$j")
+  done
+  [ ${#m[@]} -gt 0 ] || die "no job '$id' in $PROJECT (devbox jobs)"
+  [ ${#m[@]} -eq 1 ] || die "'$id' matches ${m[*]}; give more of it"
+  echo "${m[0]}"
+}
+
+dur() {
+  local s="$1"
+  if [ "$s" -lt 60 ]; then echo "${s}s"; elif [ "$s" -lt 3600 ]; then printf '%dm%02ds\n' $((s / 60)) $((s % 60))
+  elif [ "$s" -lt 86400 ]; then printf '%dh%02dm\n' $((s / 3600)) $((s % 3600 / 60))
+  else printf '%dd%02dh\n' $((s / 86400)) $((s % 86400 / 3600)); fi
+}
+
+# Sets J_STATE (running, exit N, removed…), J_RAN (how long it ran or has been running) and J_GPUS for job $1.
+job_info() {
+  local code oom start end
+  J_RAN="" J_GPUS=""
+  read -r J_STATE code oom start end < <(docker inspect -f \
+    '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}} {{.State.StartedAt}} {{.State.FinishedAt}}' "$1" 2>/dev/null) \
+    || { J_STATE=removed; return 0; }
+  J_GPUS="$(label "$1" devbox.job.gpus)"; [ "$J_GPUS" != "<no value>" ] || J_GPUS=""
+  case "$J_STATE" in
+    running) end="$(date +%s)" ;;
+    exited)  end="$(date -d "$end" +%s)"; J_STATE="exit $code"
+             # The exit code of a stopped job is the command's (143, 1, …); `job stop` leaves a mark.
+             [ -f "$PROJECT/.devbox/logs/$1.stopped" ] && code=143
+             case "$code" in
+               143) J_STATE+=" (stopped)" ;;
+               137) if [ "$oom" = true ]; then J_STATE+=" (out of memory)"; else J_STATE+=" (killed)"; fi ;;
+             esac ;;
+    *)       return 0 ;;
+  esac
+  J_RAN="$(dur $((end - $(date -d "$start" +%s))))"
+}
+
+jobs_ls() {
+  local j ts all; all="$(job_names)"
+  [ -n "$all" ] || { echo "devbox: no jobs in $PROJECT yet (devbox job -- CMD)"; return 0; }
+  printf '%-40s %-18s %-12s %-8s %-12s %s\n' JOB STATE STARTED RAN GPUS LOG
+  for j in $all; do
+    job_info "$j"; ts="${j##*-job-}"
+    printf '%-40s %-18s %-12s %-8s %-12s %s\n' "$j" "$J_STATE" "${ts:4:2}-${ts:6:2} ${ts:9:2}:${ts:11:2}" \
+      "${J_RAN:--}" "${J_GPUS:--}" "$([ -f "$PROJECT/.devbox/logs/$j.log" ] && echo ".devbox/logs/$j.log" || echo -)"
+  done
+}
+
+# The job's log (it sits in the project, same path as inside); -f follows it until the job ends.
+job_logs() {
+  local follow="" j log t
+  [ "${1:-}" = -f ] && { follow=1; shift; }
+  j="$(job_find "${1:-}")"; log="$PROJECT/.devbox/logs/$j.log"
+  [ -f "$log" ] || exec docker logs ${follow:+-f} "$j"
+  if [ -n "$follow" ] && [ "$(docker inspect -f '{{.State.Running}}' "$j" 2>/dev/null)" = true ]; then
+    tail -n 50 -F "$log" & t=$!
+    docker wait "$j" >/dev/null 2>&1 || true
+    sleep 1; kill "$t" 2>/dev/null; wait "$t" 2>/dev/null || true
+    job_info "$j"; echo "devbox: $j ended: $J_STATE after $J_RAN"
+  else
+    cat "$log"
+  fi
+}
+
+job_stop() {
+  [ -n "${1:-}" ] || die "job stop ID (devbox jobs lists them)"
+  local j; j="$(job_find "$1")"
+  if [ "$(docker inspect -f '{{.State.Running}}' "$j" 2>/dev/null)" != true ]; then
+    job_info "$j"; echo "devbox: $j is not running ($J_STATE)"; return 0
+  fi
+  touch "$PROJECT/.devbox/logs/$j.stopped"
+  docker stop -t 30 "$j" >/dev/null
+  job_info "$j"; echo "devbox: stopped $j ($J_STATE after $J_RAN)"
+}
+
+# --- job end notice in Telegram ---------------------------------------------------------------
+# The daemon's socket only registers Claude sessions (a hello opens a topic), and the hook bridge is
+# each Claude's own loopback port, so neither carries a message from outside Claude. sendMessage
+# doesn't compete with the daemon's getUpdates poller, so the notice goes straight to the Bot API,
+# into the thread topics.json keeps for the project folder (its Claude session's topic). It is sent
+# from the host: the token never enters the job container.
+tg_notify_wanted() { [ "$JOB_NOTIFY" != off ] && [ -f "$TG_STATE/.env" ] && [ -f "$TG_STATE/access.json" ]; }
+
+# A detached host process waits for job $1 and posts how it ended. It survives the terminal
+# closing; after a reboot there is nothing to report (the job is gone too).
+job_watch() {
+  tg_notify_wanted || return 0
+  command -v python3 >/dev/null || { echo "devbox: no python3 on the host: no Telegram message when $1 ends" >&2; return 0; }
+  (cd "$PROJECT" || exit; setsid "$SELF" _job-notify "$1" </dev/null >>"$PROJECT/.devbox/logs/notify.log" 2>&1 &)
+}
+
+# The notice for finished job $1: how it ended, how long it ran, the command, the log's last lines.
+job_report() {
+  local log="$PROJECT/.devbox/logs/$1.log" cmd
+  job_info "$1"; cmd="$(label "$1" devbox.job.cmd 2>/dev/null || true)"
+  printf '%s %s: %s after %s\n' "$([ "$J_STATE" = "exit 0" ] && echo ✅ || echo ❌)" "$1" "$J_STATE" "${J_RAN:-?}"
+  [ -z "$cmd" ] || [ "$cmd" = "<no value>" ] || printf '$ %.300s\n' "$cmd"
+  [ -f "$log" ] || return 0
+  printf '%s, last lines:\n\n' "${log#"$PROJECT"/}"
+  # Progress bars (\r), colours and long lines would drown the message.
+  { tr '\r' '\n' < "$log" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | grep -v '^[[:space:]]*$' | tail -n 20 | cut -c1-300; } || true
+}
+
+# Posts stdin to every paired chat: in the project's topic, or in the chat itself when the project
+# has no topic (yet, or it was deleted). DEVBOX_TG_API points the tests at a local stub.
+tg_post() {
+  python3 -I -c '
+import json, os, sys, urllib.request
+state, key = sys.argv[1], sys.argv[2]
+text = sys.stdin.buffer.read().decode("utf-8", "replace").strip()
+if len(text) > 4000:  # Telegram takes 4096 characters
+    text = text[:600] + "\n…\n" + text[-3300:]
+env = dict(l.split("=", 1) for l in open(os.path.join(state, ".env")).read().splitlines() if "=" in l)
+token = env.get("TELEGRAM_BOT_TOKEN", "").strip().strip("\"\x27")
+chats = json.load(open(os.path.join(state, "access.json"))).get("allowFrom", [])
+try:
+    topics = json.load(open(os.path.join(state, "topics.json")))
+except FileNotFoundError:
+    topics = {}
+api = os.environ.get("DEVBOX_TG_API") or "https://api.telegram.org"
+def send(chat, thread):
+    body = {"chat_id": chat, "text": text, "disable_web_page_preview": True}
+    if thread is not None:
+        body["message_thread_id"] = thread
+    req = urllib.request.Request(f"{api}/bot{token}/sendMessage", json.dumps(body).encode(),
+                                 {"content-type": "application/json"})
+    urllib.request.urlopen(req, timeout=20).read()
+rc = 0
+for chat in chats:
+    thread = topics.get(str(chat), {}).get(key)
+    for t in ([thread, None] if thread is not None else [None]):
+        try:
+            send(chat, t)
+            break
+        except OSError as e:
+            err = e
+    else:
+        rc = 1
+        print(f"devbox: telegram {chat}: {err}", file=sys.stderr)
+sys.exit(rc)
+' "$TG_STATE" "$(readlink -f "$PROJECT")"
+}
+
+job_notify() {
+  local code; code="$(docker wait "$1")" || return 1
+  job_report "$1" | tg_post && echo "$(date -Is) $1: exit $code, posted to Telegram"
+}
+
 up() {
   parse_opts "$@"; [ ${#REST[@]} -eq 0 ] || die "up: unexpected ${REST[*]}"
   fill_samples
   local resume="$RESUME"
   if exists; then
     running || docker start "$NAME" >/dev/null
+    env_current || echo "devbox: $(env_files) changed since the env was built — devbox restart re-runs ENV_SETUP"
     echo "devbox: $NAME is up — devbox ${SESSION:+-s $SESSION }attach"; return
   fi
   docker image inspect "$IMAGE" >/dev/null 2>&1 || build
-  [ -d "$CONDA_ROOT/envs/$CONDA_ENV" ] || [ "$CONDA_ENV" = base ] || die "no conda env $CONDA_ROOT/envs/$CONDA_ENV"
-  mkdir -p "$LIVE_DIR" "$HOME/.claude"
+  env_ready
+  mkdir -p "$LIVE_DIR"
 
-  local a=(run -d --init --name "$NAME" --hostname "$NAME"
-    --label devbox=1 --label devbox.project="$PROJECT" --label devbox.session="$SESSION"
-    --security-opt no-new-privileges --cap-drop ALL --pids-limit 8192 --shm-size "$SHM_SIZE"
-    -w "$PROJECT" -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)"
-    --cap-add SETUID --cap-add SETGID --cap-add CHOWN -e TERM=xterm-256color -e TZ="$(cat /etc/timezone 2>/dev/null || echo UTC)"
-    -e CLAUDE_CONFIG_DIR="$HOME/.claude" -e DEVBOX_PROJECT="$PROJECT"
-    -e DEVBOX_CONDA_ROOT="$CONDA_ROOT" -e DEVBOX_CONDA_ENV="$CONDA_ENV"
+  local a=(run -d --name "$NAME" --hostname "$NAME" --label devbox=1 --label devbox.session="$SESSION"
+    -e CLAUDE_CONFIG_DIR="$HOME/.claude" -e DEVBOX_CONDA_ENV="$CONDA_ENV"
     -e DEVBOX_TG_BOT="$TG_BOT" -e DEVBOX_CLAUDE_ARGS="$CLAUDE_ARGS" -e DEVBOX_RESUME="$resume"
-    -v "$PROJECT:$PROJECT"
-    -v "$HOME/.claude:$HOME/.claude"
-    -v "devbox-cache-$(id -un):$HOME/.cache"
-    -v "devbox-vscode-$(id -un):$HOME/.vscode-server"
-    --label devcontainer.metadata="[{\"remoteUser\":\"$(id -un)\"}]"
+    -v "devbox-vscode-$(id -un):$HOME/.vscode-server" -v "devbox-cursor-$(id -un):$HOME/.cursor-server"
+    -e DEVBOX_IDE_EXTENSIONS="$(ide_wanted | paste -sd' ' -)" --label devcontainer.metadata="$(ide_metadata)"
     --mount "type=bind,src=$LIVE_DIR,dst=/mnt/devbox,bind-propagation=rslave")
-
-  [ "$FIREWALL" = 1 ] && a+=(--cap-add NET_ADMIN --cap-add NET_RAW
-    -e DEVBOX_FIREWALL=1 -e DEVBOX_ALLOW_DOMAINS="$ALLOW_DOMAINS")
-  [ -d "$CONDA_ROOT" ] && a+=(-v "$CONDA_ROOT:$CONDA_ROOT:ro")
-  [ "$CONDA_MODE" = rw ] && [ "$CONDA_ENV" != base ] && a+=(-v "$CONDA_ROOT/envs/$CONDA_ENV:$CONDA_ROOT/envs/$CONDA_ENV")
-  [ "$GPUS" != none ] && a+=(--gpus "$GPUS" -e NVIDIA_DRIVER_CAPABILITIES="$NVIDIA_CAPS")
-  [ -n "$MEMORY" ] && a+=(--memory "$MEMORY")
-  [ -n "$CPUS" ] && a+=(--cpus "$CPUS")
-  [ -n "$ENV_FILE" ] && a+=(--env-file "$ENV_FILE")
-  [ -f "$HOME/.gitconfig" ] && a+=(-v "$HOME/.gitconfig:$HOME/.gitconfig:ro")
-  local m p
-  for m in "${RO_MOUNTS[@]}"; do [ -e "$m" ] || die "missing $m"; a+=(-v "$m:$m:ro"); done
-  for m in "${RW_MOUNTS[@]}"; do [ -e "$m" ] || die "missing $m"; a+=(-v "$m:$m"); done
-  for p in "${PORTS[@]}"; do a+=(-p "$p"); done
-  if [ "$PROTECT_HOST" = 1 ]; then
-    # Things the container could edit that later execute on the host outside the sandbox.
-    for m in "$HOME/.claude/settings.json" "$HOME/.claude/hooks" "$HOME/.claude/scripts" \
-             "$PROJECT/.git/hooks" "$PROJECT/.git/config"; do
-      [ -e "$m" ] && a+=(-v "$m:$m:ro")
-    done
-    if [ "$PROTECT_PLUGINS" = 1 ] && [ -d "$HOME/.claude/plugins" ]; then
-      a+=(-v "$HOME/.claude/plugins:$HOME/.claude/plugins:ro")
-      # Plugins whose start writes their own dir (`bun install`) get a fresh private copy, so
-      # nothing a container writes reaches the plugin code the host runs.
-      local id src dst
-      for id in $PLUGINS_RW; do
-        src="$(plugin_path "$id")"; [ -n "$src" ] && [ -d "$src" ] || continue
-        dst="$HOME/.devbox/plugins/$NAME/${id%%@*}"
-        rm -rf "$dst"; mkdir -p "$(dirname "$dst")"; cp -a "$src" "$dst"
-        a+=(-v "$dst:$src")
-      done
-    fi
-  fi
+  box_args claude "$NAME"
+  local p; for p in "${PORTS[@]}"; do a+=(-p "$p"); done
+  claude_mounts
 
   if tg_wanted; then tg_up; a+=(-e TG_DAEMON_EXTERNAL=1); fi
   case "$CLAUDE_RULES" in
@@ -410,7 +826,7 @@ up() {
   echo "devbox: started $NAME — devbox ${SESSION:+-s $SESSION }attach"
 }
 
-case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init) ;; *) mine ;; esac
+case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net|ide|_job-notify) ;; *) mine ;; esac
 
 # First run on a terminal: menus instead of flags, then start over with the new settings.
 if [ "$cmd" = up ] && [ -t 0 ] && [ -t 1 ] && { [ ! -f "$HOME/.config/devbox/default.conf" ] || [ ! -f "$PROJECT/.devbox.conf" ]; }; then
@@ -422,9 +838,11 @@ fi
 case "$cmd" in
   build)   build "$@" ;;
   init)    . "$DEVBOX_DIR/wizard.sh"; wizard_init ;;
+  login)   claude_login ;;
   upgrade) build "$@"
            tgs="$(docker ps --filter label=devbox.tg=1 --format '{{.Names}}')"
            for c in $tgs; do docker rm -f "$c" >/dev/null; done
+           docker rm -f "$PROXY_NAME" >/dev/null 2>&1 || true   # running containers' restart brings it back
            for c in $(docker ps --filter label=devbox=1 --format '{{.Names}}'); do "$SELF" -n "$c" restart; done
            [ -z "$tgs" ] || tg_running || tg_up ;;
   tg)
@@ -438,6 +856,38 @@ case "$cmd" in
       status)  docker ps -a --filter label=devbox.tg=1 --format 'table {{.Names}}\t{{.Status}}\t{{.Label "devbox.tg.state"}}' ;;
       logs)    exec docker logs -f "$TG_NAME" ;;
       *)       die "tg setup|check|up|down|restart|status|logs|install" ;;
+    esac ;;
+  net)
+    case "${1:-status}" in
+      up)      proxy_up ;;
+      down)    docker rm -f "$PROXY_NAME" >/dev/null && echo "devbox: removed $PROXY_NAME" ;;
+      status)  docker ps -a --filter label=devbox.proxy=1 --format 'table {{.Names}}\t{{.Status}}'
+               echo "clients: $(find "$PROXY_DIR/clients" -type f 2>/dev/null | wc -l), log: $PROXY_DIR/proxy.log" ;;
+      log)     [ -f "$PROXY_DIR/proxy.log" ] || die "no proxy log yet ($PROXY_DIR/proxy.log)"
+               if [ "${2:-}" = -f ]; then exec tail -n 50 -f "$PROXY_DIR/proxy.log"; else tail -n 50 "$PROXY_DIR/proxy.log"; fi ;;
+      denied)  [ -n "$NAME" ] || die "net denied: run it in a project"
+               { grep -sh " DENY \($NAME\|$NAME-setup\|$NAME-job-[0-9-]*\) " "$PROXY_DIR/proxy.log.1" "$PROXY_DIR/proxy.log" || true; } \
+                 | awk '{split($5, h, ":"); print h[1]}' | sort | uniq -c | sort -rn \
+                 | awk '{printf "  %5d  %s\n", $1, $2} END {if (NR) print "allow with: devbox net allow HOST"; else print "devbox: nothing denied for '"$NAME"'"}' ;;
+      allow)   [ -n "$NAME" ] || die "net allow: run it in a project"; shift; net_allow "$@" ;;
+      *)       die "net allow|denied|log|up|down|status" ;;
+    esac ;;
+  ide)
+    case "${1:-list}" in
+      list)   ide_wanted ;;
+      import) # a shared list (any format ide_ids reads) as is; your editor's through the menu
+              [ -n "${2:-}" ] || die "ide import FILE|code|cursor"
+              . "$DEVBOX_DIR/wizard.sh"
+              if [ "$2" = code ] || [ "$2" = cursor ]; then new="$(DEVBOX_IDE_CLIS="$2" w_ide)"
+              else [ -f "$2" ] || die "ide import: no file $2"
+                   new="$(ide_ids "$2" | while read -r id; do ide_local "$id" || echo "$id"; done | paste -sd' ' -)"; fi
+              [ -n "$new" ] || { echo "devbox: nothing to add"; exit 0; }
+              IDE_EXTENSIONS="$(printf '%s\n' $IDE_EXTENSIONS $new | awk 'NF && !seen[$0]++' | paste -sd' ' -)"
+              { grep -v '^IDE_EXTENSIONS=' "$PROJECT/.devbox.conf" 2>/dev/null || true; printf 'IDE_EXTENSIONS=%q\n' "$IDE_EXTENSIONS"; } > "$PROJECT/.devbox.conf.new"
+              mv "$PROJECT/.devbox.conf.new" "$PROJECT/.devbox.conf"
+              echo "devbox: $(wc -w <<<"$IDE_EXTENSIONS") extensions in .devbox.conf; devbox restart gives them to the container" ;;
+      sync)   need; docker exec "$NAME" devbox-ide-sync && echo "devbox: synced; log: ~/.cache/devbox-ide-sync.log in the container" ;;
+      *)      die "ide list|import FILE|code|cursor|sync" ;;
     esac ;;
   ls)      ls_boxes ;;
   stats)   stats ;;
@@ -458,9 +908,19 @@ case "$cmd" in
       "bash -lc $(printf '%q' "$(printf '%q ' "$@") 2>&1 | tee $(printf '%q' "$log")"); exec bash -l"
     echo "devbox: job-$ts started, log: $log" ;;
   restart) docker rm -f "$NAME" >/dev/null 2>&1 || true; up --continue "$@" ;;
+  job)     case "${1:-}" in
+             logs) shift; job_logs "$@" ;;
+             stop) shift; job_stop "$@" ;;
+             *)    job "$@" ;;
+           esac ;;
+  jobs)    jobs_ls ;;
+  _job-notify) job_notify "${1:?_job-notify JOB}" ;;   # the watcher job_watch starts
+  setup)   if [ "${1:-}" != --force ] && [ -n "$ENV_SETUP" ] && env_current && [ -d "$(env_prefix)" ]; then
+             echo "devbox: env up to date: $(env_prefix) (setup --force rebuilds it)"
+           else env_setup; fi ;;
   samples) parse_opts "$@"; for d in "${REST[@]}"; do SAMPLES+=("$d"); done
            [ ${#SAMPLES[@]} -gt 0 ] || die "samples DIR[:N] (or SAMPLES=() in .devbox.conf)"; fill_samples ;;
-  down)    docker rm -f "$NAME" >/dev/null && echo "devbox: removed $NAME" ;;
+  down)    docker rm -f "$NAME" >/dev/null && echo "devbox: removed $NAME"; rm -f "$PROXY_DIR/clients/$NAME" ;;
   logs)    exec docker logs -f "$NAME" ;;
   mount)
     src="$(readlink -f "${1:?mount SRC [rw]}")"; dst="$LIVE_DIR/$(basename "$src")"
@@ -470,7 +930,7 @@ case "$cmd" in
   umount)  sudo umount "$LIVE_DIR/${1:?umount NAME}" && rmdir "$LIVE_DIR/$1" ;;
   config)
     # shellcheck disable=SC2090  # names, not expansions
-    declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT CONDA_ENV CONDA_MODE GPUS FIREWALL TG_BOT TG_DAEMON TG_NAME CLAUDE_RULES \
-             CLAUDE_ARGS RO_MOUNTS RW_MOUNTS PORTS SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST 2>/dev/null ;;
-  *)       sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+    declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT CONDA_ENV CONDA_MODE ENV_SETUP GPUS FIREWALL TG_BOT TG_DAEMON TG_NAME CLAUDE_RULES CLAUDE_HOME \
+             CLAUDE_ARGS ALLOW_DOMAINS IDE_EXTENSIONS JOB_NOTIFY RO_MOUNTS RW_MOUNTS PORTS SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
+  *)       awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 1 ;;
 esac

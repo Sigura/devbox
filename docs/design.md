@@ -22,20 +22,30 @@ Everything is mounted at the **same absolute path** as on the host, and the cont
 host                                         container  <project folder>[-<session>]
 ────                                         ─────────────────────────────────────────
 devbox CLI ── docker run ──────────────────► entrypoint.sh (root: create user, [iptables] → drop to user)
-.devbox.conf (per project, gitignored)        └ session.sh: conda activate, tmux "claude"
-~/.claude            rw ───────────────────►     ├ window 0: tg-claude.sh → claude --channels telegram
+.devbox.conf (per project, gitignored)        └ session.sh: conda activate, tmux "claude", devbox-ide-sync
+~/.claude-devbox/shared  rw (CLAUDE_HOME) ─►     ├ window 0: tg-claude.sh → claude --channels telegram
 <project>            rw ───────────────────►     ├ window job-*: devbox run -- … (long jobs, logged)
-$CONDA_ROOT          ro (env rw optional) ─►     └ devbox sh: extra shells
+$CONDA_ROOT          ro (env rw optional) ─►     └ devbox sh / VS Code / Cursor: extra shells
+~/.devbox/envs/<project>/env  ro (ENV_SETUP)►
 datasets, siblings   ro ───────────────────►
 scratch/output dirs  rw ───────────────────►
 ~/.devbox/mounts/<name> ── rslave ─────────► /mnt/devbox   (live mounts added while running)
 nvidia-container-toolkit ── --gpus ────────► /dev/nvidia*, libcuda from host driver
+
+Same image, other containers:
+  <name>-setup         one-off: builds the env (ENV_SETUP), env folder rw, no Claude, no GPU
+  <name>-job-<time>    devbox job: same env/mounts/GPU (or --gpus), no Claude, label devbox.job=1
+                       └ host: setsid devbox _job-notify <job> (docker wait → Bot API, Telegram set up only)
+  devbox-tg[-<bot>]    the Telegram poller (one per bot)
+  devbox-proxy         FIREWALL=proxy: the only way out for the others (devbox-net, port 3128)
 ```
 
 Files (in this folder):
-- `Dockerfile`: **one image for all projects and users** (`devbox-claude:latest`). Ubuntu matching the host, node + Claude Code pinned, Bun (Telegram plugin), tmux, git-lfs, ffmpeg, EGL. `entrypoint.sh` creates your user (uid/gid/home) at container start.
-- `devbox`: host CLI. Per project: `up / attach / sh / code / run / restart / stop / down / mount / samples`. Fleet: `ls / stats / images / build / upgrade / prune`, and `stop|down|restart --all`. `devbox help` lists them.
-- `entrypoint.sh`, `session.sh`, `profile.sh`, `firewall.sh`, `tg-claude.sh` (yours, unchanged).
+- `Dockerfile`: **one image for all projects and users** (`devbox-claude:latest`). Ubuntu matching the host, node + Claude Code pinned, Bun (Telegram plugin), uv (pinned `UV_VERSION`, from its GitHub release with the release's sha256), tmux, git-lfs, ffmpeg, EGL. `entrypoint.sh` creates your user (uid/gid/home) at container start.
+- `devbox`: host CLI. Per project: `up / attach / sh / code / run / job / jobs / setup / restart / stop / down / mount / samples / ide`. Fleet: `ls / stats / images / build / upgrade / prune`, `stop|down|restart --all`, `tg …`, `net …`. `devbox help` lists them.
+- `wizard.sh` (first-run menus), `ide.sh` (editor extensions), sourced by `devbox`.
+- `entrypoint.sh`, `session.sh`, `profile.sh`, `firewall.sh`, `tg-claude.sh` (yours, unchanged), `ide-sync.sh` (`devbox-ide-sync` in the image).
+- `allowlist.txt`: hosts every container may reach, for both firewall modes. `proxy/devbox-proxy.mjs`: the egress proxy.
 - `devbox.conf.example`: per-project config.
 
 Install: see the [README](../README.md#quick-start).
@@ -45,6 +55,12 @@ Install: see the [README](../README.md#quick-start).
 ### 3.1 Conda inside the container, and package installs
 - The host conda install is mounted **read-only**, so Claude can't break the env you also use on the host. `profile.sh` activates `CONDA_ENV` in every shell and tmux window.
 - If Claude must `pip install`, give it a **clone**: `conda create -n perfectsmile-box --clone perfectsmile`, then set `CONDA_ENV=perfectsmile-box CONDA_MODE=rw`. Only that env dir is mounted writable. Promote changes to `requirements.txt` by PR, as the repo convention says.
+- **No env on this machine yet, or it should follow the repo: `ENV_SETUP`.** `CONDA_ENV` is then a path (`~/.devbox/envs/<project>/env`) and `ENV_SETUP` the command that builds it, e.g. for ml2perfect-smile `conda env create -p "$DEVBOX_ENV" -f environment.yaml && "$DEVBOX_ENV/bin/pip" install -r requirements-dev.txt`.
+  - **Where it runs:** a one-off `<name>-setup` container (`box_args setup`): same image, project, read-only mounts, firewall and secrets as Claude's container; no Claude, no GPU. Only the env's own folder is writable besides the project, and the host conda is used read-only (`conda` from `$CONDA_ROOT`, packages cached in `~/.cache/conda/pkgs` on the cache volume). So `setup.py`, build hooks and post-link scripts of the deps never run on the host, yet the env is at the same path and works on the host too.
+  - **When:** `devbox up` (when creating the container), `devbox job` and `devbox setup` compare a hash of `ENV_SETUP` plus the files in `ENV_SETUP_FILES` with `.devbox-setup` next to the env. Missing or different means a rebuild. This is the "align on the fly" loop: Claude edits `requirements.txt` → you `devbox restart` → the env matches the repo again. A running `devbox up` on an existing container only warns.
+  - **Rebuild, never patch:** the env is deleted and built again, since conda envs can't be moved and patching drifts. Hand installs (`CONDA_MODE=rw`) are lost on purpose. A rebuild is refused while another container of the project (another session, a job) is running on the env. devbox only deletes a folder it made (`.devbox-env` marker); a failed build is removed and nothing starts.
+  - **Without conda** (venv-based repos such as ml2modules, whose `make setup` is `uv venv -p 3.10 .venv && uv pip install -e '.[dev]'`): the image has `uv`, so `make setup` works by hand in `devbox sh` (the `.venv` is in the project and survives restarts), or as `ENV_SETUP` with `CONDA_ENV` as the venv's path: `uv venv -p 3.10 "$DEVBOX_ENV" && uv pip install -p "$DEVBOX_ENV/bin/python" -e ".[dev]"` (`devbox init` proposes it from the Makefile, or `uv sync` from `uv.lock`). `profile.sh` activates a venv (it has `pyvenv.cfg`) with its `bin/activate` instead of `conda activate`.
+  - **uv's Pythons:** a Python the image lacks is downloaded from `releases.astral.sh` (uv's mirror, on the allowlist), falling back to `github.com` → `release-assets.githubusercontent.com` (also on it). Checked with uv 0.12.24: with the mirror blocked it falls back and still succeeds, after a failed request. `profile.sh` sets `UV_PYTHON_INSTALL_DIR=~/.cache/uv/python`, on the cache volume, so a venv made in a container keeps its interpreter across restarts (uv's default, `~/.local/share/uv/python`, is container-local and would vanish). `UV_LINK_MODE=copy`, because hard links can't cross from the volume to the project. Such a venv works in every devbox container, but not on the host; there, `make setup` again. Mounting a shared host dir for these Pythons would make the venv work on both sides, but it would be writable host code shared by every project's container, so we don't.
 - The base image must have glibc ≥ the host's, so `BASE` defaults to the host's `/etc/os-release`.
 - The GPU needs only the **driver** from the host. PyTorch wheels/conda packages bring their own CUDA runtime, so the image doesn't need `nvidia/cuda`.
 
@@ -54,12 +70,13 @@ Install: see the [README](../README.md#quick-start).
    - These are **symlinks** by default, and DIR is added to the read-only mounts, so samples cost no disk and Claude can't modify the originals. `--samples-copy` makes real copies, for when the script must write next to its inputs.
    - Writes `SAMPLES.txt` with the source, seed and picked names, so Claude knows where the full dataset is and the same pick can be reproduced with `--samples-seed`.
    - The pick is **kept** across `up`/`restart`, so results stay comparable while iterating. `--samples-refresh` re-picks.
+   - **Patient data:** `SAMPLES_ANONYMIZE` runs your anonymiser on the host for each pick (IN OUT as `$1 $2`), so Claude only sees anonymised copies and the dataset isn't mounted. Alternatively, sample from an anonymised folder inside the project.
    - `/inputs/samples/` goes into `.git/info/exclude` automatically, so samples can't be committed or pushed to LFS by accident.
    - **Patient data:** anything in the samples goes through Claude to the API. If DIR holds real patient data, use an anonymised set. Also note that ml2perfect-smile's CLAUDE.md forbids touching `/mnt/ml2datasets`, and the symlinks resolve there. So either sample from an anonymised dataset, or update that rule deliberately.
 1. Claude writes and polishes the script against these samples (and the anonymised fixtures in `inputs/`).
 2. The full run goes to `RW_MOUNTS` (e.g. `/data/scratch/<project>`), never to the ro source.
-3. **The human starts the full run**: `devbox run -- python scripts/build_ds.py --out /data/scratch/...`. This runs in a new tmux window of the same container, with the same env and GPU, and logs to `.devbox/logs/job-*.log`. Claude can `tail` the log and report to Telegram, but the decision to spend hours of GPU is yours. This matches the CLAUDE.md rule "don't run training / build.sh, print the command".
-4. For long runs, use `nice`, `CUDA_VISIBLE_DEVICES` and `--memory/--cpus` so a job can't starve the Claude session. For heavier runs, a separate job container from the same image without Claude: `devbox -s job up` with `CLAUDE_ARGS` empty.
+3. **The human starts the full run**: `devbox job -- python scripts/build_ds.py --out /data/scratch/...`. This runs in its own container `<name>-job-<time>` (label `devbox.job=1`, listed by `devbox ls` with its exit code, removed by `devbox prune` when finished) with the same image, env, mounts, GPU, firewall and secrets as Claude's container, but no Claude, no `~/.claude`, no ports and the env read-only. It logs to `.devbox/logs/<name>-job-*.log`. Restarting or upgrading Claude's container doesn't touch it. `--gpus G` overrides `GPUS` for that job only (labelled `devbox.job.gpus`, with the command in `devbox.job.cmd`). `devbox jobs` lists the project's jobs (containers with its `devbox.project` label, plus logs whose container `prune` removed). `devbox job logs [-f] ID` and `devbox job stop ID` take the name or a suffix of its timestamp. `devbox run -- …` is the lighter option: a tmux window in Claude's container, log in `.devbox/logs/job-*.log`. Claude can `tail` the log and report to Telegram, but the decision to spend hours of GPU is yours. This matches the CLAUDE.md rule "don't run training / build.sh, print the command".
+4. For long runs, use `nice`, `CUDA_VISIBLE_DEVICES` and `MEMORY`/`CPUS` so a job can't starve the Claude session; with `devbox job` those limits apply to the job container on its own.
 5. Uploads to S3 stay with the human. The container has no AWS credentials by default. If it needs reads, mount a **read-only IAM profile** (`-v ~/.aws-ro:$HOME/.aws:ro`), never your main credentials.
 
 "Permissions" therefore comes in two layers:
@@ -103,7 +120,9 @@ Docker can't add mounts to a running container. Two options:
 
 What devbox does to make this work:
 - **Runs as you:** the label `devcontainer.metadata = [{"remoteUser": "<you>"}]` makes VS Code attach as your user, not root.
-- **Keeps the VS Code server:** a `devbox-vscode-<user>` volume on `~/.vscode-server` keeps the server and extensions across restarts and shares them between containers.
+- **Keeps the VS Code and Cursor servers:** `devbox-vscode-<user>` on `~/.vscode-server` and `devbox-cursor-<user>` on `~/.cursor-server` keep the servers and extensions across restarts and share them between containers, so an extension is installed once per machine.
+- **Brings your extensions:** `IDE_EXTENSIONS` (picked in `devbox init` from `code`/`cursor --list-extensions`, filtered to the project's languages, or `devbox ide import FILE` from a shared list) plus the project's `.vscode/extensions.json` go into the `devcontainer.metadata` label (`customizations.vscode.extensions`) for VS Code's attach. `devbox-ide-sync` (`ide-sync.sh`, started by `session.sh` and run as `postAttachCommand`) installs what is still missing with each server's own CLI (`code-server`/`cursor-server --install-extension`). It waits 90 s after a server appears so it doesn't race the IDE, and runs once per server version. This covers Cursor, whose handling of the label is unverified. Extensions an IDE's marketplace lacks (Microsoft-only ones on Open VSX) are logged and skipped.
+- **Python:** the label sets `python.defaultInterpreterPath` to the container's conda env.
 - **Conda in terminals:** VS Code terminals get the conda env (`/etc/bash.bashrc` sources the devbox profile).
 - **Same paths:** the folder is opened at the same path, so `launch.json`, debug paths and the interpreter path (`$CONDA_ROOT/envs/<env>/bin/python`) work as on the host.
 - **Firewall:** the VS Code download and marketplace domains are in the allowlist.
@@ -133,10 +152,14 @@ Escape vectors that remain, and the mitigation for each:
    - `.git/hooks/*`, and `.git/config` (`core.hooksPath`, `core.fsmonitor` run commands): these are mounted **ro** (`PROTECT_HOST=1`).
    - `~/.claude/settings.json` hooks, `~/.claude/hooks/`, `~/.claude/scripts/` and `~/.claude/plugins/` (`PROTECT_PLUGINS`): run by your host claude unsandboxed, so they're mounted **ro**. Side effect: `/plugin install`, plugin updates, `tg-patch.sh` and settings changes must be made on the host.
    - Makefile, `scripts/*.sh`, `.envrc`, notebooks: visible in `git diff`. Review the diff before running anything on the host. Prefer to run project code *in the devbox* (`devbox sh`).
-2. **`~/.claude` is shared rw.** The container sees all your Claude history and the OAuth token. For stricter isolation, use a separate config dir (`-v ~/.claude-box:$HOME/.claude`) plus a long-lived token from `claude setup-token` in `ENV_FILE` (`CLAUDE_CODE_OAUTH_TOKEN=…`). The cost is that history isn't shared with the host.
-   `~/.claude.json` isn't bind-mounted as a single file because atomic rename-writes fail on single-file bind mounts. Instead `CLAUDE_CONFIG_DIR=~/.claude` keeps it inside the dir; user-scoped MCP servers from the host `~/.claude.json` must be re-added once. (Verify on your Claude Code version.)
+2. **Claude home.** By default (`CLAUDE_HOME=devbox`) containers keep history, sessions and login in `~/.claude-devbox/shared`, apart from the host, so a folder's host and container sessions don't mix. Settings, hooks, your CLAUDE.md, plugins and scripts are shared read-only, and the Telegram state is shared writable. `container` gives each container its own home; `host` shares `~/.claude` as before. `devbox login` stores a long-lived `claude setup-token` token in `~/.config/devbox/claude.env`. Docker-group members can read it through `docker inspect`, like any env var.
 3. **Git push credentials.** Don't forward `SSH_AUTH_SOCK`: the agent could push to *any* repo you can. Either push from the host (the safest and simplest option, since commits are already on the shared working tree), or give the container a fine-grained token limited to these repos via `ENV_FILE` + `git credential` helper.
-4. **Firewall limits.** IPs are resolved at start, DNS stays open, and CDN hosts rotate. Phase 2: replace iptables with an egress proxy (squid/tinyproxy with a hostname allowlist, `HTTPS_PROXY` in the container, and the container on an `--internal` network). This is more robust and logs every request.
+4. **Firewall limits, and the proxy.** With `FIREWALL=1`, IPs are resolved at start, DNS stays open (an exfiltration channel), CDN hosts rotate (long sessions break), and an allowed IP also serves every other site on that CDN (another S3 bucket in the region). `FIREWALL=proxy` fixes these:
+   - **The proxy** is `proxy/devbox-proxy.mjs`, about 140 lines of Node with no dependencies, run from the same image in a `devbox-proxy` container on the `devbox-net` bridge network. It is the only container with real egress. HTTPS goes through `CONNECT` and is tunnelled, never decrypted; plain HTTP is forwarded. Ports 443 and 80 only. Names that resolve to loopback or link-local addresses (cloud metadata) are refused.
+   - **Identity:** each container gets `HTTPS_PROXY=http://<container>:<token>@devbox-proxy:3128`, with a fresh token for each container start. `~/.devbox/proxy/clients/<container>` holds the token and that project's `ALLOW_DOMAINS`, and only the proxy container mounts it. So one project's allowlist doesn't apply to another, and a container can't claim another's name. The files are re-read on every request, so `devbox net allow` works without a restart.
+   - **Inside each container**, `firewall.sh` allows only `devbox-net:3128`, plus loopback for Docker's DNS, which resolves the proxy's name. Direct connections and other containers on the network are rejected. Docker's DNS forwards other names from outside the container's firewall (always when the host uses a local resolver such as systemd-resolved), so proxy-mode containers get `--dns 192.0.2.1`, a TEST-NET address that is never routed. Container names still resolve; nothing else does, so DNS can't carry data out. Name lookups happen only in the proxy. It's in-container iptables, not an `--internal` network, because Docker doesn't publish ports (`PORTS`, TensorBoard) from internal networks. The capability is dropped after start, as with `FIREWALL=1`.
+   - **The log** is `~/.devbox/proxy/proxy.log`, rotated at 10 MB. `devbox net denied` sums up what a project was refused.
+   - **Not covered:** clients that ignore `HTTPS_PROXY` fail closed. The Telegram daemon keeps the IP allowlist, because its Bun client's proxy support is unverified.
 5. **Docker group = root on host.** Consider rootless Docker or Podman. The toolkit supports both with `--gpus` / CDI.
 6. **Secrets** only via `ENV_FILE` (mode 600), never in the image, `.devbox.conf`, or CLI args (visible in `ps` and `docker inspect`; note `docker inspect` still shows env-file values to anyone in the docker group).
 7. **Resource limits.** `--memory`, `--cpus` and `--pids-limit` keep a runaway script from freezing the workstation.
@@ -147,17 +170,18 @@ Other things worth adding:
 - **Ports** only on `127.0.0.1` (tensorboard/jupyter).
 - **Time zone/locale** are passed through, so log timestamps match the host.
 - **Project files**: add `.devbox/` and `.devbox.conf` to `.gitignore` (`inputs/samples/` is excluded automatically).
-- **Notifications**: the Telegram channel already covers "job finished". Claude can watch `.devbox/logs/job-*.log` and message you.
+- **Notifications**: a finished `devbox job` posts to the project's Telegram topic (exit code, run time, command, last 20 log lines). Neither Telegram path for Claude works from outside Claude: the daemon's socket only takes a session's `hello` (which opens a topic), and the hook bridge is a port on each Claude's loopback. But `sendMessage` doesn't compete with the daemon's single `getUpdates` poller, so `devbox` calls the Bot API itself, with the thread id that `topics.json` keeps for the project folder (the key the daemon uses for the folder's first session). No change to the patch (`ours.ts`) or the daemon. It runs on the host as a detached `devbox _job-notify <job>` (`docker wait`, then Python's urllib), so the token never enters the job container; if the topic is gone, it posts to the chat itself. A host reboot loses the watcher, but the job dies with it too. `devbox run` jobs (tmux windows) have no notice: Claude can watch `.devbox/logs/job-*.log` and message you.
 - **Team rollout**: keep this folder as a small repo (`smile2impress/ml2devbox`) so everyone uses the same image and rules. In each ML repo, the `CLAUDE.md` can say "full runs: `devbox run -- …`, started by the human".
 
 ## 5. Rollout plan
 1. Install the toolkit on one workstation, then `devbox build`, then `FIREWALL=0` first to validate conda + GPU + Telegram: `devbox sh -c 'python -c "import torch;print(torch.cuda.is_available())"'`.
-2. Turn on `FIREWALL=1` and fill in `ALLOW_DOMAINS` by watching what breaks (S3 endpoint, Gemini, model downloads).
+2. Turn on `FIREWALL=1` and fill in `ALLOW_DOMAINS` by watching what breaks (S3 endpoint, Gemini, model downloads). `devbox init` suggests the ones it finds in the code.
 3. Turn on `PROTECT_HOST`, decide shared vs separate `~/.claude`, and switch `CLAUDE_ARGS` to `--dangerously-skip-permissions` only after steps 2–3.
-4. Phase 2: egress proxy, rootless Docker, shared repo for the team.
+4. Phase 2: `FIREWALL=proxy` on the workstation (watch `devbox net denied`, then make it the default once proven), rootless Docker, shared repo for the team.
 
 ## 6. Testing
-- `make check`: shellcheck plus unit tests (`tests/test_*.sh`). No Docker needed. `samples` is tested on a fake 500-case dataset (seed reproducibility, symlink/copy, N > total, names with spaces, git exclude, refusing foreign dirs). Naming, the ownership guard and the fleet commands are tested against a stub `docker`.
-- `make smoke` (and CI): builds the image, runs `devbox up` on a throwaway project with and without the firewall, and checks the user, paths, ownership, read-only hooks, dropped capabilities, the VS Code label, egress, and stop/up.
+- `make check`: shellcheck plus unit tests (`tests/test_*.sh`). No Docker needed. `test_env_job.sh` covers `ENV_SETUP` (build before start, rebuild on a changed dependency file, refusing busy or foreign folders, cleanup after a failure), venv activation in `profile.sh`, and `devbox job` against a stub `docker`. `test_jobs.sh` covers `--gpus`, `jobs`, `job logs`/`stop` and their IDs, and the Telegram notice against a local stub of the Bot API (topic, no topic, deleted topic, log tail trimmed, the watcher not holding up `devbox job`). `samples` is tested on a fake 500-case dataset (seed reproducibility, symlink/copy, N > total, names with spaces, git exclude, refusing foreign dirs). Naming, the ownership guard and the fleet commands are tested against a stub `docker`.
+- `make smoke` (and CI): builds the image, runs `devbox up` on a throwaway project with and without the firewall, and checks the user, paths, ownership, read-only hooks, dropped capabilities, the VS Code label, egress, stop/up, jobs (`jobs`, `job logs`, `job stop`), and that `uv venv -p 3.10` downloads a Python through each firewall mode.
 - `tests/test_telegram.sh` runs the real daemon under Bun. It refuses to start next to a live daemon whose pid it can't see (another container) and takes over from a dead one; the original starts a second poller. The smoke test also starts the daemon container and connects to its socket from a project container.
+- `tests/test_proxy.sh` runs the proxy under node with curl as the client: tokens, per-container lists, CONNECT and plain HTTP, denials, live changes, the log. `tests/test_proxy_cli.sh` covers the devbox side against a stub `docker`. In CI, the smoke matrix also runs with `FIREWALL=proxy`: only the proxy is reachable, no DNS out, denials logged, `net allow` applies at once.
 - Not covered by CI: GPUs, a real conda env, talking to a real bot, and VS Code attach. Check those by hand on the workstation (rollout step 1).

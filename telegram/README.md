@@ -49,6 +49,21 @@ workstation runs at the same time, it needs its own bot.
 - `TG_BOT=<name>` in `.devbox.conf` gives a project its own bot (`channels/telegram-<name>`, own
   daemon container `devbox-tg-<name>`).
 
+## Job notices (posting from outside Claude)
+When a `devbox job` ends, `devbox` posts its exit code, run time and last log lines to the
+project's topic. Neither route that Claude sessions use works from outside Claude: the daemon's
+socket only takes a session's `hello`, which opens a topic (a second one, `name (2)`, if the
+project's session is connected), and the hook bridge is a port on each Claude's own loopback.
+Instead, `devbox` calls `sendMessage` on the Bot API itself. Telegram allows only one
+`getUpdates` poller per token, but sending doesn't count, so this doesn't clash with the daemon.
+- **Where:** `topics.json` maps chat → project folder → thread id. The folder's key (no `#n`) is
+  the topic of its first session, the one `devbox up` starts. With no entry, or a deleted topic,
+  the message goes to the chat itself.
+- **Who:** every chat in `access.json`'s `allowFrom`, with the token from `.env`. It runs on the host
+  (`devbox _job-notify`, started detached by `devbox job`), so the token never enters the job
+  container.
+- No change to `ours.ts` or `tg-daemon.ts`. `JOB_NOTIFY=off` in `.devbox.conf` turns it off.
+
 ## Read-only plugins and `bun install`
 The plugin starts with `bun install`, which fails in a read-only directory even when nothing needs
 installing. Containers mount `~/.claude/plugins` read-only, because the host runs that code. Each
