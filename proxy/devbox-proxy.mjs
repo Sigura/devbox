@@ -86,27 +86,43 @@ async function handle(sock, head, rest) {
     return reply(sock, '403 Forbidden',
       `devbox: ${host}:${port} is not on the allowlist of ${c.name}. To allow it: devbox net allow ${host}`);
   }
-  let ip;
-  try { ({ address: ip } = await dns.lookup(host)); } catch { log('FAIL', c.name, what + ' (dns)'); return reply(sock, '502 Bad Gateway', `devbox proxy: can't resolve ${host}`); }
-  if (internal(ip)) { log('DENY', c.name, `${what} (${ip})`); return reply(sock, '403 Forbidden', `devbox proxy: ${host} resolves to ${ip}`); }
+  // Every address, IPv4 first: Docker networks usually have no IPv6, and dual-stack names often list it first.
+  let ips;
+  try { ips = (await dns.lookup(host, { all: true })).sort((x, y) => x.family - y.family).map((x) => x.address); }
+  catch { log('FAIL', c.name, what + ' (dns)'); return reply(sock, '502 Bad Gateway', `devbox proxy: can't resolve ${host}`); }
+  const bad = ips.find(internal);
+  if (bad) { log('DENY', c.name, `${what} (${bad})`); return reply(sock, '403 Forbidden', `devbox proxy: ${host} resolves to ${bad}`); }
 
-  const up = net.connect(port, ip);
-  up.on('error', (e) => { log('FAIL', c.name, `${what} (${e.code})`); reply(sock, '502 Bad Gateway', `devbox proxy: ${e.code}`); });
-  up.on('connect', () => {
-    log('ALLOW', c.name, what);
-    if (method === 'CONNECT') {
-      sock.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-    } else {
-      // origin-form request line; proxy headers stay here; one request per connection
-      const u = new URL(target);
-      const keep = lines.filter((l) => l && !/^(proxy-authorization|proxy-connection|connection|keep-alive):/i.test(l));
-      up.write([`${method} ${u.pathname}${u.search} ${requestLine.split(' ')[2] || 'HTTP/1.1'}`, ...keep, 'Connection: close', '', ''].join('\r\n'));
-    }
-    if (rest.length) up.write(rest);
-    sock.pipe(up).pipe(sock);
-  });
+  let up;
+  try { up = await connectAny(ips, port); }
+  catch (e) { log('FAIL', c.name, `${what} (${e.code})`); return reply(sock, '502 Bad Gateway', `devbox proxy: ${e.code}`); }
+  log('ALLOW', c.name, what);
+  if (method === 'CONNECT') {
+    sock.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+  } else {
+    // origin-form request line; proxy headers stay here; one request per connection
+    const u = new URL(target);
+    const keep = lines.filter((l) => l && !/^(proxy-authorization|proxy-connection|connection|keep-alive):/i.test(l));
+    up.write([`${method} ${u.pathname}${u.search} ${requestLine.split(' ')[2] || 'HTTP/1.1'}`, ...keep, 'Connection: close', '', ''].join('\r\n'));
+  }
+  if (rest.length) up.write(rest);
+  sock.pipe(up).pipe(sock);
+  up.on('error', () => sock.destroy());
   sock.on('error', () => up.destroy());
   up.on('close', () => sock.destroy());
+}
+
+// Connects to the first address that answers; rejects with the last error.
+function connectAny(ips, port) {
+  return new Promise((resolve, reject) => {
+    const next = (i, err) => {
+      if (i >= ips.length) return reject(err);
+      const up = net.connect(port, ips[i]);
+      up.once('connect', () => { up.removeAllListeners('error'); resolve(up); });
+      up.once('error', (e) => next(i + 1, e));
+    };
+    next(0, Object.assign(new Error('no address'), { code: 'ENOADDR' }));
+  });
 }
 
 const server = net.createServer((sock) => {
