@@ -114,9 +114,16 @@ if [ "$paired" -eq 0 ] || yes_no "$paired account(s) paired. Pair another?" N; t
   info "Open https://t.me/$BOT in Telegram, press Start (or send any message) from the account that"
   info "should drive Claude. Its name shows up here to confirm (waiting up to $((wait_s / 60)) min)…"
   info "  Nothing shows up? Check you wrote to @$BOT itself (not BotFather, not a group)."
-  deadline=$(( SECONDS + wait_s )) done_pairing=""
-  while [ -z "$done_pairing" ] && [ $SECONDS -lt $deadline ]; do
-    upd="$(tg getUpdates "{\"offset\":$offset,\"timeout\":25,\"allowed_updates\":[\"message\"]}" || echo '{}')"
+  info "  Ctrl-C stops waiting; setup goes on (accounts paired already stay paired)."
+  deadline=$(( SECONDS + wait_s )) done_pairing="" stop="" noted=$SECONDS
+  # Ctrl-C ends only the wait: the hooks step and the daemon's restart still run.
+  trap 'stop=1' INT
+  while [ -z "$done_pairing$stop" ] && [ $SECONDS -lt $deadline ]; do
+    if [ $(( SECONDS - noted )) -ge 60 ]; then
+      noted=$SECONDS; info "  still waiting ($(( deadline - SECONDS )) s left; Ctrl-C stops waiting)"
+    fi
+    # The fallback outside $(…): a Ctrl-C makes the substitution itself fail, which set -e would end on.
+    upd="$(tg getUpdates "{\"offset\":$offset,\"timeout\":25,\"allowed_updates\":[\"message\"]}")" || upd='{}'
     # Updates come in on fd 3 so the yes/no questions below still read the keyboard.
     while read -r u <&3; do
       [ -n "$u" ] || continue
@@ -125,6 +132,9 @@ if [ "$paired" -eq 0 ] || yes_no "$paired account(s) paired. Pair another?" N; t
       id="$(jq -r .message.from.id <<<"$u")"
       who="$(jq -r '.message.from | [.first_name, .last_name] | map(select(.)) | join(" ")' <<<"$u")"
       handle="$(jq -r '.message.from.username // empty' <<<"$u")"
+      if jq -e --arg id "$id" '.allowFrom | index($id)' "$ACCESS" >/dev/null; then
+        info "$who${handle:+ (@$handle)} is paired already; stopped waiting"; done_pairing=1; break
+      fi
       if yes_no "Pair $who${handle:+ (@$handle)}, id $id?" N; then
         jq --arg id "$id" '.allowFrom = (.allowFrom + [$id] | unique)' "$ACCESS" > "$ACCESS.tmp" && mv "$ACCESS.tmp" "$ACCESS"
         tg sendMessage "$(jq -nc --arg c "$id" --arg h "$(hostname)" \
@@ -134,8 +144,10 @@ if [ "$paired" -eq 0 ] || yes_no "$paired account(s) paired. Pair another?" N; t
       fi
     done 3< <(jq -c '.result[]?' <<<"$upd")
   done
+  trap - INT
+  [ -z "$stop" ] || { echo >&2; info "stopped waiting"; }
   tg getUpdates "{\"offset\":$offset,\"timeout\":0}" >/dev/null || true   # acknowledge what we read
-  [ -n "$done_pairing" ] || [ "$(jq -r '.allowFrom | length' "$ACCESS")" -gt "$paired" ] \
+  [ -n "$done_pairing$stop" ] || [ "$(jq -r '.allowFrom | length' "$ACCESS")" -gt "$paired" ] \
     || info "no account paired (timed out); re-run devbox tg setup when you have Telegram at hand"
 fi
 if [ "$(jq -r .dmPolicy "$ACCESS")" != allowlist ] && [ "$(jq -r '.allowFrom | length' "$ACCESS")" -gt 0 ] \
