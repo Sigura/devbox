@@ -12,7 +12,8 @@
 #                                                   /login (there: /login in the attached Claude, once per machine)
 #   devbox doctor                                   what a first run needs: docker, image vs this checkout, Claude login,
 #                                                   Telegram, network, conda env, mounts, GPUs; each FAIL says the fix.
-#                                                   Also (info): sshd port for VS Code Remote-SSH, the docker
+#                                                   Also (info): the Claude account (email) on the host and in
+#                                                   containers, sshd port for VS Code Remote-SSH, the docker
 #                                                   context line for a laptop, Docker's API version (warns when
 #                                                   too old for a laptop's client), dotfiles sourced from ~, CPU/memory/disk,
 #                                                   each GPU's load and user, which host GPU is cuda:N in the
@@ -1761,6 +1762,16 @@ doctor() {
     else d_ok "Claude login: token from devbox login ($CLAUDE_LOGIN_ENV)"; fi
   elif [ -s "$(claude_home)/.credentials.json" ]; then d_ok "Claude login: logged in inside a container ($(claude_home))"
   else d_fail "Claude login: none for containers (CLAUDE_HOME=$CLAUDE_HOME): devbox login"; fi
+  # Which account each side uses (the host's can be personal, the containers' the company's): the
+  # email /login recorded in .oauthAccount, nothing else (the credentials are in .credentials.json).
+  local acct cfg
+  for cfg in "$HOME/.claude.json" "$(claude_home)/.claude.json"; do
+    acct="$(json_query '.oauthAccount.emailAddress // empty' < "$cfg" 2>/dev/null || true)"
+    if [ "$cfg" = "$HOME/.claude.json" ]; then
+      [ -z "$acct" ] || d_info "Claude account on the host: $acct (~/.claude.json)"
+    elif [ -n "$acct" ]; then d_info "Claude account in containers: $acct ($cfg)"
+    else d_info "Claude account in containers: no /login account in $cfg"; fi
+  done
 
   if [ -f "$TG_STATE/.env" ] || [ -n "$TG_BOT" ]; then
     tg_check | sed 's/^/  /' || D_RC=1
