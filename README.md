@@ -113,7 +113,7 @@ are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every set
 | `devbox mount SRC [rw]` / `umount NAME` | live-mount a folder at `/mnt/devbox/<name>` (sudo) |
 | `devbox ide list` / `import FILE\|code\|cursor` / `sync` | editor extensions for the container: show / add from a shared list or your editor's / install now |
 | `devbox restart [--rebuild] [setup flags]` / `stop` / `down` | recreate with `--continue`, so changed settings apply / stop / remove (history stays in `~/.claude`) |
-| `devbox doctor` | what a first run needs, one line each: Docker access, image vs this checkout, Claude login, Telegram (`tg check`), firewall/proxy, conda env, mounts, GPUs. Each FAIL names its fix; exit 1 if any. `info` lines: the sshd port for VS Code Remote-SSH and the `ssh -t … devbox attach` line for a terminal on another machine, what to check when Telegram channels are refused, CPUs/load/memory, free disk where Docker keeps images and volumes, each GPU's memory and load and which devbox containers have it, which host GPU is `cuda:N` in the containers (and, while running, what the container sees), the container's and jobs' CPU and memory, forwarded ports (or one taken on the host), the project's Telegram topic and job notices, every devbox container running or stopped (this project's in bold) |
+| `devbox doctor` | what a first run needs, one line each: Docker access, image vs this checkout, Claude login, Telegram (`tg check`), firewall/proxy, conda env, mounts, GPUs. Each FAIL names its fix; exit 1 if any. `info` lines: the sshd port for VS Code Remote-SSH, the `docker context create` line for VS Code on a laptop, the `ssh -t … devbox attach` line for a terminal on another machine, what to check when Telegram channels are refused, CPUs/load/memory, free disk where Docker keeps images and volumes, each GPU's memory and load and which devbox containers have it, which host GPU is `cuda:N` in the containers (and, while running, what the container sees), the container's and jobs' CPU and memory, forwarded ports (or one taken on the host), the project's Telegram topic and job notices, every devbox container running or stopped (this project's in bold) |
 | `devbox help` / `help CMD` / `CMD --help` | every command, with its options / just the lines about CMD |
 | `devbox --version` | this checkout's commit, and whether the image was built from it |
 
@@ -241,9 +241,27 @@ extensions survive restarts and are shared by every container on the machine.
 
 **From another machine** (your laptop, with the containers on a workstation): there is no SSH into a
 container and no port to open. You SSH to the host, on its usual port, and reach the container from there.
-- **VS Code:** *Remote-SSH: Connect to Host…* → `you@workstation`, then in that window's integrated
-  terminal `cd` to the project and run `devbox code` (or *Dev Containers: Attach to Running Container…*).
-  The `code` command exists only in VS Code's own terminal, not in a plain `ssh` session.
+- **VS Code (recommended): a Docker context over SSH.** Your laptop's Docker CLI talks to the
+  workstation's Docker through your normal SSH login, so VS Code attaches in one step, with no
+  Remote-SSH window. The laptop needs only the Docker CLI (Docker Desktop or `docker-ce-cli`, no
+  daemon needed) and an SSH key that logs in to the workstation without a password prompt:
+  ```bash
+  docker context create workstation --docker "host=ssh://you@workstation"
+  ```
+  ```bash
+  docker context use workstation
+  ```
+  Then in local VS Code: *Dev Containers: Attach to Running Container…* → the project's container.
+  The folder is at the same path as on the workstation (*File → Open Folder* the first time; later
+  *Open Recent*). Back to the laptop's own Docker: `docker context use default`. `docker context ls`
+  marks the active one. `docker context use` is global for your user; to target the workstation
+  without switching, use `docker --context workstation ps` for one command, or
+  `export DOCKER_CONTEXT=workstation` in one shell. `devbox doctor` on the workstation prints the
+  `docker context create` line for it.
+- **VS Code, the other way:** *Remote-SSH: Connect to Host…* → `you@workstation`, then in that
+  window's integrated terminal `cd` to the project and run `devbox code` (or *Dev Containers: Attach
+  to Running Container…*). The `code` command exists only in VS Code's own terminal, not in a plain
+  `ssh` session.
 - **Terminal:** join Claude's tmux session; `C-b d` detaches and leaves Claude running:
   ```bash
   ssh -t you@workstation 'cd ~/project && ~/.local/bin/devbox attach'
@@ -255,7 +273,8 @@ container and no port to open. You SSH to the host, on its usual port, and reach
   Always pass `-u`: a bare `docker exec` is root, which can't write your `~/.claude` (Claude reports
   EACCES) and doesn't see your tmux session ("no sessions").
 - Before the first remote attach, turn off Dev Containers' credential forwarding
-  ([design doc 3.6](docs/design.md#36-vs-code)).
+  ([design doc 3.6](docs/design.md#36-vs-code)). With a Docker context it copies your *laptop's*
+  `~/.gitconfig` and git credentials.
 
 Which extensions a container gets:
 - **The project's `.vscode/extensions.json`** (`recommendations`), if the team commits one.

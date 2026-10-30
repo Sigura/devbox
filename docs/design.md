@@ -126,7 +126,10 @@ Docker can't add mounts to a running container. Two options:
 ### 3.6 VS Code
 **No SSH into the container is needed.** Use the Dev Containers extension's *Attach to Running Container*. It talks to the Docker socket on the host:
 - **On the workstation:** run `devbox code` (opens the project folder inside the container), or *Dev Containers: Attach to Running Container…* → `ml2perfect-smile`.
-- **From a laptop:** Remote-SSH to the workstation first (your normal SSH key, to the host). Then attach from there. The container itself never listens on a port.
+- **From a laptop, with a Docker context (recommended):** `docker context create ws --docker "host=ssh://you@workstation"`, then `docker context use ws`. The laptop's Docker CLI (no daemon needed) reaches the workstation's Docker socket over your normal SSH login, so local VS Code's *Attach to Running Container* lists the workstation's containers and attaches in one step. `docker context use default` goes back to the laptop's Docker. It gives the laptop no more than your SSH login already has: you are in the workstation's docker group.
+- **From a laptop, through Remote-SSH:** Remote-SSH to the workstation first (your normal SSH key, to the host). Then attach from there.
+
+Either way the container itself never listens on a port.
 
 What devbox does to make this work:
 - **Runs as you:** the label `devcontainer.metadata = [{"remoteUser": "<you>"}]` makes VS Code attach as your user, not root.
@@ -143,9 +146,10 @@ What devbox does to make this work:
 "dev.containers.gitCredentialHelperConfigLocation": "none",
 "remote.SSH.enableAgentForwarding": false   // agent reaches the container through the SSH hop
 ```
+With a Docker context, what it copies is the *laptop's* `~/.gitconfig` and credentials.
 Keep VS Code *workspace trust* on for the host window. A Claude-edited `.vscode/tasks.json` or `settings.json` opened **locally** (not attached) runs on the host.
 
-**Why not sshd in the container?** It's possible: sshd on `127.0.0.1:<port>`, your `~/.ssh/authorized_keys` mounted ro (it holds *public* keys, so it's safe to share), and VS Code Remote-SSH with `ProxyJump` via the workstation. But it adds a daemon, a port per container, and host keys to persist, while attach gives the same result. Keep it as a fallback, for example for JetBrains Gateway or users without docker-group access.
+**Why not sshd in the container?** It's possible: sshd on `127.0.0.1:<port>`, your `~/.ssh/authorized_keys` mounted ro (it holds *public* keys, so it's safe to share), and VS Code Remote-SSH with `ProxyJump` via the workstation. But it adds a daemon, a port per container, and host keys to persist, while attach (through a Docker context or Remote-SSH) gives the same result. Keep it as a fallback, for example for JetBrains Gateway or users without docker-group access.
 
 ### 3.7 NVIDIA GPU
 - Host: install `nvidia-container-toolkit`, run `nvidia-ctk runtime configure --runtime=docker`, then restart docker.
