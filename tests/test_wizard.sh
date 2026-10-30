@@ -39,6 +39,7 @@ answers=(
   n          # build image: no
   2          # login: inside the container later
   n          # telegram: no
+  2          # empty folder: role none (no agent template)
   3          # conda: perfectsmile
   ""         # read-only
   2          # sibling: beta
@@ -68,6 +69,7 @@ eq "history not offered" "$(grep -c bash_history <<<"$out" || true)" 0
 
 c="$T/ws/proj/.devbox.conf"
 ( f0=$FAILS; . "$c"
+  eq "role asked in an empty folder" "$ROLE" none
   eq "conda env" "$CONDA_ENV" perfectsmile
   eq "conda read-only" "$CONDA_MODE" ro
   eq "ro mounts" "${RO_MOUNTS[*]}" "$T/ws/beta $T/data/ds1 $T/extra"
@@ -85,12 +87,14 @@ c="$T/ws/proj/.devbox.conf"
 has "notes dir not offered" "$(grep -c "ws/notes" <<<"$out" || true)" 0
 has "config kept out of git" "$(cat "$T/ws/proj/.git/info/exclude")" "/.devbox.conf"
 has "devbox reads it" "$("$DEVBOX" config)" 'GPUS="device=1"'
+has "role menu: ml template and none" "$out" "1) ml"
 
 # Second init: machine settings kept unless asked; project re-done with defaults.
 before="$(cat "$g")"
-printf '%s\n' n "" "" "" "" "" "" n "" "" "" "" | "$DEVBOX" init >/dev/null 2>&1 || fail "second init"
+printf '%s\n' n "" "" "" "" "" "" "" n "" "" "" "" | "$DEVBOX" init >/dev/null 2>&1 || fail "second init"
 eq "machine settings kept" "$(cat "$g")" "$before"
-( f0=$FAILS; . "$c"; eq "re-init: default conda env" "$CONDA_ENV" base; exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
+( f0=$FAILS; . "$c"; eq "re-init: default conda env" "$CONDA_ENV" base
+  eq "re-init: role menu defaults to the set role" "$ROLE" none; exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
 
 # A project like ml2perfect-smile: environment.yaml + requirements, S3 and Gemini in the code.
 p="$T/ws/smile"; mkdir -p "$p"; cd "$p" || exit 1; git init -q
@@ -114,6 +118,7 @@ answers=(
 out="$(printf '%s\n' n "${answers[@]}" | "$DEVBOX" init 2>&1)" || fail "init smile: $out"
 has "new env offered" "$out" "a new env for this project, built in a container from: environment.yaml requirements-dev.txt requirements.txt"
 has "gemini suggested" "$out" "Gemini API: generativelanguage.googleapis.com"
+eq "folder with files: no role menu" "$(grep -c 'Agent setup' <<<"$out" || true)" 0
 has "bucket suggested" "$out" "S3 buckets ml2datasets"
 ( f0=$FAILS; . "$p/.devbox.conf"
   eq "env path" "$CONDA_ENV" "$HOME/.devbox/envs/smile/env"

@@ -242,6 +242,15 @@ wizard_project() {
   local conf="$PROJECT/.devbox.conf"
   w_say "Project settings for $(basename "$PROJECT") → .devbox.conf"
 
+  # An empty folder starts with a role's agent template (.claude/: hooks, skills, settings).
+  local role="" roles=() r rdef=1
+  if [ -z "${ROLE_GIVEN:-}" ] && [ ${#ROLE_TEMPLATES[@]} -gt 0 ] && project_clean; then
+    mapfile -t roles < <(role_names); roles+=(none)
+    for r in "${!roles[@]}"; do [ "${roles[$r]}" != "$ROLE" ] || rdef=$((r + 1)); done
+    role="$(w_pick "The folder is empty. Agent setup to start with (.claude/ hooks, skills, settings from the role's template):" "$rdef" "${roles[@]}")"
+    ROLE="$role"
+  fi
+
   local env="" cmode=ro envs=() def=1 i setup="" deps new
   deps="$(env_files)"
   new="a new env for this project, built in a container from: ${deps:-nothing yet}"
@@ -319,6 +328,7 @@ wizard_project() {
   local out
   out="$(
     echo "# devbox settings for this project (devbox init). Plain bash; see devbox.conf.example."
+    [ -z "$role" ] || echo "ROLE=$role"
     [ -z "$env" ] || { printf 'CONDA_ENV=%q\n' "$env"; echo "CONDA_MODE=$cmode"; }
     [ -z "$setup" ] || printf 'ENV_SETUP=%q\n' "$setup"
     w_array RO_MOUNTS "${ro[@]}"

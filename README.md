@@ -81,7 +81,7 @@ each problem. `devbox init` runs the menus again. Both files are plain bash, and
 ## Commands
 | Per project (run in the project, or `devbox -n <container> …` from anywhere) | |
 |---|---|
-| `devbox up [--continue\|--resume ID] [--samples DIR[:N] …]` | create or start the container; Claude runs in tmux |
+| `devbox up [--continue\|--resume ID] [--role ROLE] [--samples DIR[:N] …]` | create or start the container; Claude runs in tmux. An empty folder first gets the role's agent template (default `ml`, see [Roles](#roles-agent-templates-for-new-projects)) |
 | `devbox approvals` | what still makes Claude ask in the container, how `APPROVALS` answers it, the last answers |
 | `devbox attach` / `sh` / `code` | tmux / login shell (`LOGIN_SHELL`) with conda / VS Code attached |
 | `devbox run -- CMD…` | long job in a new tmux window, log in `.devbox/logs/` |
@@ -333,6 +333,21 @@ anonymised:
   dataset isn't mounted into the container at all.
 - Or keep an **anonymised folder inside the project** and sample from it; nothing extra gets
   mounted.
+
+## Roles: agent templates for new projects
+`devbox up` in an **empty folder** (nothing but `.git`, `.devbox.conf`, `.devbox/`) first gives it
+the agent setup of a role: hooks, skills, rules and `settings.json` in `.claude/`. The default role
+is `ml`, the ML template [ml2danlapko-agent-template](https://github.com/smile2impress/ml2danlapko-agent-template).
+- `devbox up --role NAME` (or `ROLE=NAME` in `.devbox.conf`; the first-run menu asks in an empty
+  folder) picks another role. A role without a template, or `--role none`, adds nothing, so the
+  folder gets no ml files.
+- `ROLE_TEMPLATES` maps roles to git URLs, e.g. in `~/.config/devbox/default.conf`:
+  `ROLE_TEMPLATES+=( "backend=git@github.com:smile2impress/<backend-template>.git" )`.
+- A folder with files in it is never touched: an existing repo keeps its own setup.
+- The template is cloned on the host with your git credentials (containers have none) and copied
+  the way its `sync.sh` does: `claude/` → `.claude/`, `templates/settings.json` →
+  `.claude/settings.json`, plus `.claude/template-version`. Per-repo files (`AGENTS.md`, `CLAUDE.md`,
+  prod S3 prefixes) are the template's `agent-bootstrap` skill's job. A failed clone only warns.
 
 ## Who decides what Claude does
 1. The **project's CLAUDE.md**, for its conventions and guardrails.

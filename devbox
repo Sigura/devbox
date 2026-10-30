@@ -7,8 +7,10 @@
 #   devbox login                                    long-lived Claude login for containers (claude setup-token)
 #   devbox doctor                                   what a first run needs: docker, image vs this checkout, Claude login,
 #                                                   Telegram, network, conda env, mounts, GPUs; each FAIL says the fix
-#   devbox [-s NAME] up [--continue|--resume ID] [SAMPLE OPTS]
-#                                                   create/start the container, claude runs in tmux
+#   devbox [-s NAME] up [--continue|--resume ID] [--role ROLE] [SAMPLE OPTS]
+#                                                   create/start the container, claude runs in tmux; an empty
+#                                                   folder first gets ROLE's agent template in .claude/
+#                                                   (default ml; another role or none: no ml files)
 #   devbox samples DIR[:N] [SAMPLE OPTS]            only (re)fill the samples, no container
 #     SAMPLE OPTS: --samples DIR[:N] (repeatable)   all entries of DIR (N given: N random ones) -> inputs/samples/<DIR name>
 #                  --samples-n N  --samples-glob '*.txp'  --samples-seed S  --samples-copy  --samples-refresh
@@ -210,6 +212,10 @@ GIT_SIGNING=host         # host: your git config as is (signed commits fail in c
                          # off: commit.gpgsign/tag.gpgSign false in containers only
 DOTFILES=()              # your shell/editor config, read-only at the same path: paths relative to ~ (or absolute),
                          # e.g. (.bashrc .inputrc .tmux.conf .oh-my-zsh); missing ones are skipped
+ROLE=ml                  # agent setup an empty project folder starts with on its first `up` (--role overrides):
+                         # a name in ROLE_TEMPLATES, or none. Folders with files in them never get one
+ROLE_TEMPLATES=( "ml=git@github.com:smile2impress/ml2danlapko-agent-template.git" )   # ROLE=git URL, cloned
+                         # on the host; its claude/ goes to .claude/, templates/settings.json to .claude/settings.json
 # shellcheck disable=SC1090
 for f in "$HOME/.config/devbox/default.conf" "$PROJECT/.devbox.conf"; do [ -f "$f" ] && . "$f"; done
 case "$FIREWALL" in 0|1|proxy) ;; *) die "FIREWALL must be 0, 1 or proxy" ;; esac
@@ -414,6 +420,7 @@ parse_opts() {
       --samples-seed)    val "$1" "${2:-}" "a seed"; SAMPLES_SEED="$2"; shift ;;
       --samples-copy)    SAMPLES_COPY=1 ;;
       --samples-refresh) SAMPLES_REFRESH=1 ;;
+      --role)            val "$1" "${2:-}" "a role: $(role_names | paste -sd' ' -) none"; ROLE="$2"; shift ;;
       -s|-n)             die "$1 goes before the command: devbox $1 NAME $cmd" ;;
       -*)                die "unknown option $1 (devbox $cmd --help)" ;;
       *)                 REST+=("$1") ;;
@@ -424,6 +431,44 @@ parse_opts() {
 }
 
 fill_samples() { local s; for s in "${SAMPLES[@]}"; do sample "$s"; done; }
+
+# --- role templates: the agent setup an empty project starts with -----------------------------
+# Only a folder with nothing in it yet (besides .git and devbox's own files) gets one, so a repo's
+# own setup is never touched, and a role without a template (or none) gets nothing.
+project_clean() {
+  local f
+  for f in "$PROJECT"/* "$PROJECT"/.*; do
+    case "${f##*/}" in .|..|.git|.devbox.conf|.devbox) ;; *) [ ! -e "$f" ] && [ ! -L "$f" ] || return 1 ;; esac
+  done
+}
+role_names() { local e; for e in "${ROLE_TEMPLATES[@]}"; do printf '%s\n' "${e%%=*}"; done; }
+role_url() { local e; for e in "${ROLE_TEMPLATES[@]}"; do [ "${e%%=*}" != "$1" ] || { printf '%s' "${e#*=}"; return 0; }; done; return 1; }
+
+# Cloned on the host, with your git credentials (containers have none), and copied the way the
+# template's sync.sh does: claude/ → .claude/, templates/settings.json → .claude/settings.json.
+# A clone that fails only warns: the container starts without the template.
+role_apply() {
+  local url tmp v
+  [ "$ROLE" != none ] && project_clean || return 0
+  url="$(role_url "$ROLE")" || { echo "devbox: role $ROLE has no template in ROLE_TEMPLATES: nothing added" >&2; return 0; }
+  tmp="$(mktemp -d)"
+  if ! GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 "$url" "$tmp/t" 2>"$tmp/err"; then
+    echo "devbox: role $ROLE: can't clone $url ($(tail -1 "$tmp/err")); starting without its template" >&2
+    rm -rf "$tmp"; return 0
+  fi
+  if [ -d "$tmp/t/claude" ]; then
+    mkdir -p "$PROJECT/.claude"
+    cp -R "$tmp/t/claude/." "$PROJECT/.claude/"
+    [ ! -f "$tmp/t/templates/settings.json" ] || [ -f "$PROJECT/.claude/settings.json" ] \
+      || cp "$tmp/t/templates/settings.json" "$PROJECT/.claude/settings.json"
+    v="$(cat "$tmp/t/VERSION" 2>/dev/null || true)"
+    echo "$(basename "$url" .git)${v:+ v$v} @ $(git -C "$tmp/t" rev-parse --short HEAD)" > "$PROJECT/.claude/template-version"
+    echo "devbox: role $ROLE: agent template $(basename "$url" .git) copied into .claude/"
+  else
+    echo "devbox: role $ROLE: $url has no claude/ folder; nothing added" >&2
+  fi
+  rm -rf "$tmp"
+}
 
 # shellcheck source=ide.sh
 . "$DEVBOX_DIR/ide.sh"
@@ -1132,6 +1177,7 @@ doctor() {
 
 up() {
   parse_opts "$@"; [ ${#REST[@]} -eq 0 ] || die "up: unexpected ${REST[*]}"
+  exists || role_apply
   fill_samples
   local resume="$RESUME"
   if exists; then
@@ -1187,6 +1233,7 @@ case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|
 # First run on a terminal: menus instead of flags, then start over with the new settings.
 if [ "$cmd" = up ] && [ -t 0 ] && [ -t 1 ] && { [ ! -f "$HOME/.config/devbox/default.conf" ] || [ ! -f "$PROJECT/.devbox.conf" ]; }; then
   . "$DEVBOX_DIR/wizard.sh"
+  case " $* " in *" --role "*) ROLE_GIVEN=1 ;; esac   # the menu doesn't ask what the command line says
   [ -f "$GLOBAL_CONF" ] || wizard_global
   [ -f "$PROJECT/.devbox.conf" ] || wizard_project || true
   exec "$SELF" ${SESSION:+-s "$SESSION"} up "$@"
@@ -1309,5 +1356,5 @@ case "$cmd" in
   config)
     # shellcheck disable=SC2090  # names, not expansions
     declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT CONDA_ENV CONDA_MODE ENV_SETUP GPUS FIREWALL TG_BOT TG_DAEMON TG_NAME CLAUDE_RULES CLAUDE_HOME \
-             CLAUDE_ARGS ALLOW_DOMAINS IDE_EXTENSIONS JOB_NOTIFY APPROVALS LOGIN_SHELL DOTFILES RO_MOUNTS RW_MOUNTS PORTS SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
+             CLAUDE_ARGS ALLOW_DOMAINS IDE_EXTENSIONS JOB_NOTIFY APPROVALS LOGIN_SHELL DOTFILES ROLE ROLE_TEMPLATES RO_MOUNTS RW_MOUNTS PORTS SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
 esac
