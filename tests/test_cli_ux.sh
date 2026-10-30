@@ -31,6 +31,9 @@ has "clone, no args: how to start" "$out" "devbox up --data"
 eq "clone, no args: nothing started" "$(cat "$STUB_LOG")" ""
 has "clone, a command: as usual" "$(cd "$ROOT" && "$DEVBOX" help)" "devbox [-s NAME] up"
 
+# --rebuild needs something to build the env with.
+has "--rebuild without ENV_SETUP" "$("$DEVBOX" up --rebuild 2>&1 </dev/null || true)" "--rebuild: this project has no ENV_SETUP"
+
 # Help for one command, without touching Docker or starting anything.
 : > "$STUB_LOG"; out="$("$DEVBOX" up --help)" && ok "up --help exits 0" || fail "up --help exits 0"
 has "up --help: its line" "$out" "up [--continue|--resume ID]"

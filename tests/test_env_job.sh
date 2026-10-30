@@ -6,7 +6,7 @@ echo "test_env_job"
 
 mkdir -p "$T/bin" "$T/proj" "$T/conda" "$T/out"; (cd "$T/proj" && git init -q)
 mkdir -p "$T/conda/bin"; printf '#!/bin/sh\n' > "$T/conda/bin/conda"; chmod +x "$T/conda/bin/conda"   # the host's conda
-export STUB_LOG="$T/docker.log" STUB_RUNNING="" STUB_FAIL=""
+export STUB_LOG="$T/docker.log" STUB_RUNNING="" STUB_FAIL="" STUB_BOX="$T/box-exists"   # file there: proj exists
 cat > "$T/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "docker $*" >> "$STUB_LOG"
@@ -19,8 +19,12 @@ case "$1 ${2:-}" in
       *devbox=1*) : ;;
     esac; exit 0 ;;
   "inspect -f")
+    if [ "${4:-}" = proj ] && [ -f "$STUB_BOX" ]; then
+      case "$3" in *devbox.project*) pwd ;; *Running*) echo true ;; *Mounts*) : ;; *) echo sha:x ;; esac; exit 0
+    fi
     case "$3" in *State.Status*) echo 'exited(3)' ;; *) echo sha:x ;; esac; exit 0 ;;
-  "inspect "*) exit 1 ;;
+  "inspect "*) [ "${2:-}" = proj ] && [ -f "$STUB_BOX" ] || exit 1 ;;
+  "rm -f") rm -f "$STUB_BOX" ;;
   "run --rm")   # the setup container: "builds" the env unless told to fail
     [ -z "$STUB_FAIL" ] || exit 1
     for a in "$@"; do case "$a" in DEVBOX_ENV=*) mkdir -p "${a#DEVBOX_ENV=}/conda-meta" ;; esac; done ;;
@@ -68,6 +72,21 @@ eq "deps changed: setup again" "$(grep -c -- '--name proj-setup ' "$STUB_LOG" ||
 has "devbox setup: up to date" "$("$DEVBOX" setup 2>&1)" "env up to date"
 : > "$STUB_LOG"; "$DEVBOX" setup --force >/dev/null 2>&1
 eq "setup --force rebuilds" "$(grep -c -- '--name proj-setup ' "$STUB_LOG" || true)" 1
+
+# The container exists and the deps changed: up warns and names --rebuild; --rebuild builds the env
+# again and remakes the container, with Claude continuing.
+touch "$STUB_BOX"; echo 'numpy==1.26.5' > requirements.txt
+: > "$STUB_LOG"; out="$("$DEVBOX" up 2>&1)"
+has "deps changed, running: warning" "$out" "warning: environment.yaml requirements.txt changed since the env was built; proj still runs the old env"
+has "deps changed, running: names --rebuild" "$out" "devbox up --rebuild"
+eq "deps changed, running: nothing rebuilt" "$(grep -c -- 'proj-setup\|docker rm' "$STUB_LOG" || true)" 0
+: > "$STUB_LOG"; out="$("$DEVBOX" up --rebuild 2>&1)" || fail "up --rebuild: $out"
+has "--rebuild: says so" "$out" "rebuilding the env of proj and restarting it"
+eq "--rebuild: remove, build, start" "$(grep -oE -- 'docker rm -f proj|--name proj-setup|--name proj ' "$STUB_LOG" | paste -sd'|')" "docker rm -f proj|--name proj-setup|--name proj "
+has "--rebuild: Claude continues" "$(grep -- '--name proj ' "$STUB_LOG")" "DEVBOX_RESUME=--continue"
+: > "$STUB_LOG"; "$DEVBOX" up --rebuild >/dev/null 2>&1 || fail "up --rebuild, deps unchanged"
+eq "--rebuild: builds even when unchanged" "$(grep -c -- '--name proj-setup ' "$STUB_LOG" || true)" 1
+rm -f "$STUB_BOX"
 
 # Another container of the project still uses the env: refuse to rebuild under it.
 out="$(STUB_RUNNING=proj-exp "$DEVBOX" setup --force 2>&1 || true)"

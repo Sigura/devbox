@@ -8,10 +8,12 @@
 #   devbox login                                    long-lived Claude login for containers (claude setup-token)
 #   devbox doctor                                   what a first run needs: docker, image vs this checkout, Claude login,
 #                                                   Telegram, network, conda env, mounts, GPUs; each FAIL says the fix
-#   devbox [-s NAME] up [--continue|--resume ID] [--role ROLE] [SAMPLE OPTS] [SETUP OPTS]
+#   devbox [-s NAME] up [--continue|--resume ID] [--rebuild] [--role ROLE] [SAMPLE OPTS] [SETUP OPTS]
 #                                                   create/start the container, claude runs in tmux; an empty
 #                                                   folder first gets ROLE's agent template in .claude/
-#                                                   (default ml; another role or none: no ml files)
+#                                                   (default ml; another role or none: no ml files);
+#                                                   --rebuild: build the env again with ENV_SETUP and
+#                                                   remake the container (Claude continues)
 #   devbox samples DIR[:N] [SAMPLE OPTS]            only (re)fill the samples, no container
 #     SAMPLE OPTS: --samples DIR[:N] (repeatable)   all entries of DIR (N given: N random ones) -> inputs/samples/<DIR name>
 #                  --samples-n N  --samples-glob '*.txp'  --samples-seed S  --samples-copy  --samples-refresh
@@ -62,7 +64,7 @@
 #   devbox ide list | import FILE|code|cursor | sync   VS Code / Cursor extensions for the containers
 #   devbox approvals                                what still makes Claude ask in the container, and how
 #                                                   APPROVALS answers it; the last answers
-#   devbox [-s NAME] restart [SETUP OPTS]           recreate (picks up config/mount changes) + --continue
+#   devbox [-s NAME] restart [--rebuild] [SETUP OPTS]   recreate (picks up config/mount changes) + --continue
 #   devbox [-s NAME] mount SRC [rw]                 live-mount SRC at /mnt/devbox/<name> (needs sudo)
 #   devbox [-s NAME] umount NAME
 #   devbox [-s NAME] stop                           stop, keep the container (`up` starts it again)
@@ -495,7 +497,7 @@ gpus_value() {
 dir_value() { [ -d "${2/#\~/$HOME}" ] || die "$1: no folder ${2}"; readlink -f "${2/#\~/$HOME}"; }
 
 # Parses up/restart/init/samples options into globals. ANS[key] and the A_* lists hold setup answers.
-RESUME="" REST=() ROLE_GIVEN="" ADVANCED=0 A_DATA=() A_RW=() A_PORTS=()
+RESUME="" REST=() REBUILD=0 ROLE_GIVEN="" ADVANCED=0 A_DATA=() A_RW=() A_PORTS=()
 declare -A ANS=()
 parse_opts() {
   while [ $# -gt 0 ]; do
@@ -508,6 +510,7 @@ parse_opts() {
       --samples-seed)    val "$1" "${2:-}" "a seed"; SAMPLES_SEED="$2"; shift ;;
       --samples-copy)    SAMPLES_COPY=1 ;;
       --samples-refresh) SAMPLES_REFRESH=1 ;;
+      --rebuild)         REBUILD=1 ;;
       --role)            val "$1" "${2:-}" "a role: $(role_names | paste -sd' ' -) none"; ROLE="$2"; ROLE_GIVEN=1; shift ;;
       --samples-anonymize) val "$1" "${2:-}" "a command"; ANS[anon]="$2"; shift ;;
       --gpus)            val "$1" "${2:-}"; ANS[gpus]="$(gpus_value "$1" "$2")" || exit 1; shift ;;
@@ -1407,16 +1410,23 @@ up() {
   exists || role_apply
   fill_samples
   local resume="$RESUME"
+  [ "$REBUILD" = 0 ] || [ -n "$ENV_SETUP" ] || die "--rebuild: this project has no ENV_SETUP to build its env with (devbox up --conda-env new sets one)"
   if exists && [ ${#REMOUNT[@]} -gt 0 ]; then
     echo "devbox: $NAME has no mount for the samples in ${REMOUNT[*]}: restarting it with them (Claude continues)" >&2
+    docker rm -f "$NAME" >/dev/null; resume="${RESUME:---continue}"
+  elif exists && [ "$REBUILD" = 1 ]; then   # the env is mounted read-only: it is built with no container on it
+    echo "devbox: rebuilding the env of $NAME and restarting it (Claude continues)" >&2
     docker rm -f "$NAME" >/dev/null; resume="${RESUME:---continue}"
   fi
   if exists; then
     running || docker start "$NAME" >/dev/null
-    env_current || echo "devbox: $(env_files) changed since the env was built — devbox restart re-runs ENV_SETUP" >&2
+    env_current || {
+      echo "devbox: warning: $(env_files) changed since the env was built; $NAME still runs the old env." >&2
+      echo "devbox: to build it again and restart (Claude continues): devbox ${SESSION:+-s $SESSION }up --rebuild" >&2; }
     echo "devbox: $NAME is up — devbox ${SESSION:+-s $SESSION }attach"; return
   fi
   need_image
+  [ "$REBUILD" = 0 ] || env_setup
   env_ready
   mkdir -p "$LIVE_DIR"
 

@@ -92,7 +92,7 @@ are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every set
 ## Commands
 | Per project (run in the project, or `devbox -n <container> …` from anywhere) | |
 |---|---|
-| `devbox up [--continue\|--resume ID] [--role ROLE] [--samples DIR[:N] …] [setup flags]` | create or start the container; Claude runs in tmux. An empty folder first gets the role's agent template (default `ml`, see [Roles](#roles-agent-templates-for-new-projects)). [Setup flags](#setup-flags-and-changing-answers-later) answer the first-run questions, or change a saved answer |
+| `devbox up [--continue\|--resume ID] [--rebuild] [--role ROLE] [--samples DIR[:N] …] [setup flags]` | create or start the container; Claude runs in tmux. An empty folder first gets the role's agent template (default `ml`, see [Roles](#roles-agent-templates-for-new-projects)). [Setup flags](#setup-flags-and-changing-answers-later) answer the first-run questions, or change a saved answer |
 | `devbox` | in a project: `devbox up`; in devbox's own clone: the first steps, nothing started |
 | `devbox init [setup flags]` | the first-run questions again; the current settings are the defaults (`--advanced` asks every one) |
 | `devbox approvals` | what still makes Claude ask in the container, how `APPROVALS` answers it, the last answers |
@@ -105,7 +105,7 @@ are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every set
 | `devbox samples DIR[:N]` | only (re)fill `inputs/samples/<DIR>`: all entries, or N random ones; `--samples-refresh` re-picks |
 | `devbox mount SRC [rw]` / `umount NAME` | live-mount a folder at `/mnt/devbox/<name>` (sudo) |
 | `devbox ide list` / `import FILE\|code\|cursor` / `sync` | editor extensions for the container: show / add from a shared list or your editor's / install now |
-| `devbox restart [setup flags]` / `stop` / `down` | recreate with `--continue`, so changed settings apply / stop / remove (history stays in `~/.claude`) |
+| `devbox restart [--rebuild] [setup flags]` / `stop` / `down` | recreate with `--continue`, so changed settings apply / stop / remove (history stays in `~/.claude`) |
 | `devbox doctor` | what a first run needs, one line each: Docker access, image vs this checkout, Claude login, Telegram (`tg check`), firewall/proxy, conda env, mounts, GPUs. Each FAIL names its fix; exit 1 if any |
 | `devbox help` / `help CMD` / `CMD --help` | every command, with its options / just the lines about CMD |
 | `devbox --version` | this checkout's commit, and whether the image was built from it |
@@ -310,8 +310,11 @@ Two ways to give the container a Python env:
   ```
   `devbox up` and `devbox job` run it when the env is missing, or when `ENV_SETUP` or one of
   `ENV_SETUP_FILES` (`environment.y*ml requirements*.txt setup.py setup.cfg pyproject.toml`) has
-  changed since the last build (`ENV_SETUP_FILES` also covers `uv.lock`). So when Claude edits
-  `requirements.txt`, `devbox restart` brings the env in line. The log goes to `.devbox/logs/setup-*.log`. The package cache lives on the
+  changed since the last build (`ENV_SETUP_FILES` also covers `uv.lock`). When the container is
+  already running, `devbox up` leaves it as it is and warns that its env is older than the
+  project's files; `devbox up --rebuild` then builds the env again and remakes the container
+  (Claude continues). `--rebuild` also forces a build when nothing changed; `devbox setup --force`
+  builds without touching the container (none may be running on the env). The log goes to `.devbox/logs/setup-*.log`. The package cache lives on the
   `devbox-cache-<user>` volume, so rebuilds don't download everything again. The env is rebuilt
   from scratch, never patched: what Claude installed by hand (with `CONDA_MODE=rw`) is gone after
   a rebuild. Put lasting changes in the project's files.
