@@ -55,19 +55,27 @@ ln -s ~/ml2claude-devbox/devbox ~/.local/bin/devbox
 ```
 ```bash
 cd ~/ml2perfect-smile
-devbox up            # first time: menus, no flags to remember
+devbox up --data /mnt/ml2datasets/diseases   # first time: a few menus; data folders as flags
 devbox attach        # tmux with Claude; detach with C-b d
 ```
-The first `devbox up` asks, with numbered menus where Enter takes the recommended choice:
-- **Machine, once** (`~/.config/devbox/default.conf`): which GPUs, whether to limit the network
-  to the allowlist, when Claude should ask before acting, building the image, and Telegram.
-  Telegram setup installs the plugin, asks for the bot token, checks topics, and pairs your
-  account: you message the bot and confirm in the terminal.
-- **Project, once per repo** (`.devbox.conf`, kept out of git): conda env (an existing one, or a
-  new one built from the project's files), sibling repos and data folders to mount read-only,
-  writable output folders, dataset samples, a port to forward, a secrets file, and extra domains
-  for the network allowlist (it suggests S3 buckets, the Gemini API and Hugging Face when the
-  project's code uses them).
+The first `devbox up` asks a few questions, with numbered menus where Enter takes the recommended
+choice:
+- **Machine, once** (`~/.config/devbox/default.conf`): which GPUs, building the image, the Claude
+  login, and Telegram. Telegram setup installs the plugin, asks for the bot token, checks topics,
+  and pairs your account: you message the bot and confirm in the terminal.
+- **Project, once per repo** (`.devbox.conf`, kept out of git): the agent template of an empty
+  folder, conda env (an existing one, or a new one built from the project's files), sibling repos
+  to mount read-only, writable output folders, dataset samples, a port to forward, a secrets file,
+  and extra domains for the network allowlist (it suggests S3 buckets, the Gemini API and Hugging
+  Face when the project's code uses them).
+
+Data folders aren't offered in a menu: give each one as `--data DIR` (mounted read-only). Without
+asking, it takes the recommended answers for the rest and prints them: network allowlist, Claude
+never asks (what still asks is approved and logged), Claude's history apart from the host's, your
+shell, all your shell/editor config found in `~`, and the editor extensions for the project's
+languages. `devbox up --advanced` asks those too. Every question has a flag, so a first run can be
+a single command with `-y` (no questions at all); see
+[Setup flags](#setup-flags-and-changing-answers-later).
 
 **Telegram in 5 minutes.** Have Telegram open on your phone. You create the bot yourself in
 @BotFather (`/newbot`, a name, a username ending in `bot`, copy the token) and turn on its topics;
@@ -75,13 +83,15 @@ setup walks you through both and checks each. Then you press Start in your bot's
 your name in the terminal. Details and fixes: [telegram/README.md](telegram/README.md).
 
 Something not working, or a new machine? `devbox doctor` checks what a first run needs and says how to fix
-each problem. `devbox init` runs the menus again. Both files are plain bash, and
-[`devbox.conf.example`](devbox.conf.example) lists every setting.
+each problem. A wrong answer: `devbox restart --FLAG VALUE` changes it
+([how](#setup-flags-and-changing-answers-later)), and `devbox init` runs the menus again. Both files
+are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every setting.
 
 ## Commands
 | Per project (run in the project, or `devbox -n <container> …` from anywhere) | |
 |---|---|
-| `devbox up [--continue\|--resume ID] [--role ROLE] [--samples DIR[:N] …]` | create or start the container; Claude runs in tmux. An empty folder first gets the role's agent template (default `ml`, see [Roles](#roles-agent-templates-for-new-projects)) |
+| `devbox up [--continue\|--resume ID] [--role ROLE] [--samples DIR[:N] …] [setup flags]` | create or start the container; Claude runs in tmux. An empty folder first gets the role's agent template (default `ml`, see [Roles](#roles-agent-templates-for-new-projects)). [Setup flags](#setup-flags-and-changing-answers-later) answer the first-run questions, or change a saved answer |
+| `devbox init [setup flags]` | the first-run questions again; the current settings are the defaults (`--advanced` asks every one) |
 | `devbox approvals` | what still makes Claude ask in the container, how `APPROVALS` answers it, the last answers |
 | `devbox attach` / `sh` / `code` | tmux / login shell (`LOGIN_SHELL`) with conda / VS Code attached |
 | `devbox run -- CMD…` | long job in a new tmux window, log in `.devbox/logs/` |
@@ -92,7 +102,7 @@ each problem. `devbox init` runs the menus again. Both files are plain bash, and
 | `devbox samples DIR[:N]` | only (re)fill `inputs/samples/<DIR>`: all entries, or N random ones; `--samples-refresh` re-picks |
 | `devbox mount SRC [rw]` / `umount NAME` | live-mount a folder at `/mnt/devbox/<name>` (sudo) |
 | `devbox ide list` / `import FILE\|code\|cursor` / `sync` | editor extensions for the container: show / add from a shared list or your editor's / install now |
-| `devbox restart` / `stop` / `down` | recreate with `--continue` / stop / remove (history stays in `~/.claude`) |
+| `devbox restart [setup flags]` / `stop` / `down` | recreate with `--continue`, so changed settings apply / stop / remove (history stays in `~/.claude`) |
 | `devbox doctor` | what a first run needs, one line each: Docker access, image vs this checkout, Claude login, Telegram (`tg check`), firewall/proxy, conda env, mounts, GPUs. Each FAIL names its fix; exit 1 if any |
 | `devbox help` / `help CMD` / `CMD --help` | every command, with its options / just the lines about CMD |
 | `devbox --version` | this checkout's commit, and whether the image was built from it |
@@ -348,6 +358,69 @@ is `ml`, the ML template [ml2danlapko-agent-template](https://github.com/smile2i
   the way its `sync.sh` does: `claude/` → `.claude/`, `templates/settings.json` →
   `.claude/settings.json`, plus `.claude/template-version`. Per-repo files (`AGENTS.md`, `CLAUDE.md`,
   prod S3 prefixes) are the template's `agent-bootstrap` skill's job. A failed clone only warns.
+
+## Setup flags and changing answers later
+Every first-run question has a flag on `devbox up`, `devbox restart` and `devbox init`. A question
+answered by a flag isn't asked. Answers are words, not menu numbers.
+- `-y`: ask nothing; the recommended answer for every question no flag answers. Those include the
+  Claude login (a token, made in your browser) and Telegram setup, which still talk to you: skip
+  them with `--login later --telegram no`.
+- `--advanced`: also ask the questions marked "no" below.
+
+| Question | Flag | Asked by default | Setting, file |
+|---|---|---|---|
+| GPUs for containers | `--gpus all\|none\|device=1\|device=0,1` | yes | `GPUS`, machine |
+| Containers' network | `--network ip\|proxy\|open` | no: `ip` (allowlist by IP) | `FIREWALL` (1, proxy, 0), machine |
+| When should Claude ask before acting | `--ask always\|commands\|never` | no: `never` (`commands` with an open network) | `CLAUDE_ARGS`, machine |
+| What still asks, with nobody at the prompt | `--approvals approve\|refuse\|wait` | no: `approve`, logged | `APPROVALS` (allow, deny, ask), machine |
+| Claude's history, sessions and login in containers | `--claude-home shared\|container\|host` | no: `shared` (apart from the host, shared by the containers) | `CLAUDE_HOME` (devbox, container, host), machine |
+| Your shell in containers | `--shell bash\|zsh\|fish` | no: your `$SHELL` | `LOGIN_SHELL`, machine |
+| Your config to bring along | `--dotfiles all\|none\|'.bashrc .tmux.conf'` | no: `all` found in `~` (and the dotfiles repo they link into) | `DOTFILES`, machine |
+| Build the image now | — (`-y`: yes; `up` builds it anyway) | yes | — |
+| Claude login for containers | `--login token\|later` | yes | `devbox login` |
+| Set up Telegram | `--telegram yes\|no` | yes | `devbox tg setup` |
+| Agent template of an empty folder | `--role ml\|none\|…` | yes, in an empty folder | `ROLE`, project |
+| Conda env | `--conda-env NAME\|PATH\|new`, `--env-setup CMD` | yes | `CONDA_ENV`, `ENV_SETUP`, project |
+| Can Claude install into it | `--conda-mode ro\|rw` | yes | `CONDA_MODE`, project |
+| Sibling repos (read-only) | `--siblings all\|none\|ml2cv,ml2txparser` | yes | `RO_MOUNTS`, project |
+| Data folders (read-only) | `--data DIR` (repeatable) | no menu: flag only | `RO_MOUNTS`, project |
+| Another read-only folder | `--data DIR` | no | `RO_MOUNTS`, project |
+| Writable folder for outputs | `--rw DIR` (repeatable) | yes | `RW_MOUNTS`, project |
+| Dataset samples | `--samples DIR[:N]`, `--samples-glob`, `--samples-seed`, `--samples-anonymize CMD` | yes | `SAMPLES…`, project |
+| Port to forward | `--port 6006` (repeatable) | yes | `PORTS`, project |
+| Secrets file | `--env-file FILE` | yes | `ENV_FILE`, project |
+| Extra domains for the allowlist | `--allow-domains 'a.com b.com'` | yes (not with an open network) | `ALLOW_DOMAINS`, project |
+| Editor extensions | `--ide project\|all\|none\|ID,ID` | no: `project` (those for the project's languages) | `IDE_EXTENSIONS`, project |
+
+The first run with nothing asked:
+```bash
+devbox up -y --gpus device=1 --data /mnt/ml2datasets/diseases --conda-env new --login later --telegram no
+```
+
+**Changing an answer later.** Give the same flag to `devbox restart`, which saves the answer and
+recreates the container with it (Claude continues with `--continue`):
+```bash
+devbox restart --gpus device=1          # another GPU
+```
+```bash
+devbox restart --claude-home container  # the "history, sessions and login" answer
+```
+```bash
+devbox restart --data /mnt/ml2datasets/diseases --port 6006   # lists grow: one more mount, one more port
+```
+- The answer goes into the file its question writes: machine answers into
+  `~/.config/devbox/default.conf` (every project, from its next restart), project answers into
+  `.devbox.conf`. If the project's `.devbox.conf` already sets a machine key (say `GPUS=…` for
+  this project only), it is changed there.
+- `devbox up --FLAG …` saves too, but a container that exists keeps running as it was until
+  `devbox restart`; it says so.
+- `--login` and `--telegram` answer only the first run. Later, use `devbox login` and `devbox tg setup`.
+  Editor extensions: `devbox ide import code|cursor`, or `--ide ID,ID`.
+- Removing a mount, port or domain: edit the file (plain bash), then `devbox restart`.
+- `devbox init` asks again, with your current settings as the defaults. It changes the machine part
+  only if you say so, give a machine flag, or add `--advanced`. Then `devbox restart` to apply.
+- `devbox restart --all` restarts every running container, for a machine setting that should apply
+  everywhere now.
 
 ## Who decides what Claude does
 1. The **project's CLAUDE.md**, for its conventions and guardrails.

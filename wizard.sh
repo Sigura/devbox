@@ -2,9 +2,14 @@
 # First-run wizard, sourced by `devbox` for `devbox init` and for `devbox up` on a terminal when a
 # config file is missing. Plain prompts (Enter takes the default), so it works over SSH and can be
 # driven by piped answers in tests. Writes ~/.config/devbox/default.conf (machine) and
-# <project>/.devbox.conf (project); both stay plain bash you can edit later.
+# <project>/.devbox.conf (project); both stay plain bash you can edit later. Setup flags of
+# up/restart/init answer questions instead (devbox up --help), and a second `devbox init` offers the
+# current settings as the defaults.
 
-GLOBAL_CONF="$HOME/.config/devbox/default.conf"
+# Which questions are asked: a flag's answer (ANS, the A_* lists) is never asked again; -y takes the
+# default of every other one; questions marked advanced are asked only with --advanced.
+w_flag() { [ -n "${ANS[$1]+x}" ]; }
+w_asks() { [ "$YES" = 0 ] && { [ "${1:-}" != advanced ] || [ "$ADVANCED" = 1 ]; }; }
 
 # Bold headings only on a terminal and without NO_COLOR (https://no-color.org).
 w_say()  { if [ -t 2 ] && [ -z "${NO_COLOR:-}" ]; then printf '\n\033[1m%s\033[0m\n' "$*" >&2; else printf '\n%s\n' "$*" >&2; fi; }
@@ -117,9 +122,9 @@ w_domains() {
 
 # Shell and editor config you have, from the usual setups (bash, zsh with oh-my-zsh / powerlevel10k /
 # antidote / zim, fish, starship, fzf, tmux with tpm, vim, neovim, eza, atuin) → the picked ones,
-# relative to ~, one per line.
-# A picked symlink into a dotfiles repo (stow, a bare checkout) also offers that repo's folder,
-# since rc files there source their neighbours.
+# relative to ~, one per line. `w_dotfiles ask` asks; all, none or a list (--dotfiles) don't.
+# A picked symlink into a dotfiles repo (stow, a bare checkout) also brings that repo's folder
+# (asked in the menu), since rc files there source their neighbours.
 DOTFILE_CANDIDATES=".bashrc .bash_aliases .inputrc .dircolors .zshrc .zshenv .p10k.zsh .oh-my-zsh
   .zsh_plugins.txt .zimrc .zim .config/starship.toml .fzf.bash .fzf.zsh .fzf .tmux.conf .config/tmux
   .tmux .vimrc .vim .editorconfig .config/bat .config/direnv .config/fish .config/nvim .config/eza
@@ -127,8 +132,13 @@ DOTFILE_CANDIDATES=".bashrc .bash_aliases .inputrc .dircolors .zshrc .zshenv .p1
 w_dotfiles() {
   local have=() picks=() f t top tops=()
   for f in $DOTFILE_CANDIDATES; do [ -e "$HOME/$f" ] && have+=("$f"); done
-  [ ${#have[@]} -gt 0 ] || return 0
-  mapfile -t picks < <(w_multi "Your config to bring into the containers (read-only; Claude's Bash tool loads your rc file too):" "${have[@]}")
+  case "$1" in
+    ask)  [ ${#have[@]} -gt 0 ] || return 0
+          mapfile -t picks < <(w_multi "Your config to bring into the containers (read-only; Claude's Bash tool loads your rc file too):" "${have[@]}") ;;
+    all)  picks=("${have[@]}") ;;
+    none) return 0 ;;
+    *)    read -ra picks <<<"${1//,/ }" ;;   # as given; ones missing on a machine are skipped at start
+  esac
   for f in "${picks[@]}"; do
     t="$(readlink -f "$HOME/$f")"
     [[ $t == "$HOME"/* ]] && [ "$t" != "$HOME/$f" ] || continue
@@ -136,78 +146,150 @@ w_dotfiles() {
     [[ " ${picks[*]} ${tops[*]} " == *" $top "* ]] || dotfile_secret "$HOME/$top" || tops+=("$top")
   done
   for top in "${tops[@]}"; do
-    w_yn "Your config links into $top/ in your home. Bring that folder too?" Y && picks+=("$top")
+    [ "$1" != ask ] || w_yn "Your config links into $top/ in your home. Bring that folder too?" Y && picks+=("$top")
   done
   for f in "${picks[@]}"; do
     [ -f "$HOME/$f" ] && grep -qsIE '(TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|ACCESS_KEY)[A-Za-z0-9_]*=' "$HOME/$f" \
       && w_note "$f seems to set a secret: anything in it is readable by Claude; move secrets to ENV_FILE"
   done
-  printf '%s\n' "${picks[@]}"
+  [ ${#picks[@]} -eq 0 ] || printf '%s\n' "${picks[@]}"
+}
+
+# Git repos next to the project → `w_siblings ask` asks; all, none or NAME,NAME (--siblings) don't.
+w_siblings() {
+  local d n sib=()
+  for d in "$(dirname "$PROJECT")"/*/; do
+    d="${d%/}"; [ "$d" != "$PROJECT" ] && [ -d "$d/.git" ] && sib+=("$d")
+  done
+  case "$1" in
+    ask)  w_multi "Sibling repos the project reads (mounted read-only):" "${sib[@]}" ;;
+    all)  [ ${#sib[@]} -eq 0 ] || printf '%s\n' "${sib[@]}" ;;
+    none) ;;
+    *)    for n in ${1//,/ }; do
+            d="$(dirname "$PROJECT")/$n"
+            if [ -d "$d/.git" ]; then printf '%s\n' "$d"; else w_note "--siblings: no repo $n next to the project; skipped"; fi
+          done ;;
+  esac
 }
 
 wizard_global() {
   w_say "Machine settings → $GLOBAL_CONF"
   docker info >/dev/null 2>&1 || die "docker is not reachable: install Docker and add yourself to the docker group (or use rootless Docker)"
+  # A second `devbox init` offers the current settings as the defaults; the first run, the recommended ones.
+  local again=0 d i n; [ -f "$GLOBAL_CONF" ] && again=1
 
   local gpus=none gl=() pick
-  if command -v nvidia-smi >/dev/null && mapfile -t gl < <(nvidia-smi -L 2>/dev/null) && [ ${#gl[@]} -gt 0 ]; then
+  if w_flag gpus; then gpus="${ANS[gpus]}"
+  elif command -v nvidia-smi >/dev/null && mapfile -t gl < <(nvidia-smi -L 2>/dev/null) && [ ${#gl[@]} -gt 0 ]; then
     docker info 2>/dev/null | grep -qi nvidia \
       || w_note "Docker has no NVIDIA runtime yet: install nvidia-container-toolkit, then: sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker"
-    pick="$(w_pick "GPUs for containers:" 1 "all GPUs" "${gl[@]}" "no GPU")"
-    case "$pick" in
-      "all GPUs") gpus=all ;; "no GPU") gpus=none ;;
-      *) gpus="\"device=$(sed -n 's/^GPU \([0-9]*\):.*/\1/p' <<<"$pick")\"" ;;
-    esac
+    gpus="$GPUS"
+    if w_asks; then
+      d=1; [ "$GPUS" != none ] || d=$((${#gl[@]} + 2))
+      for i in "${!gl[@]}"; do
+        n="$(sed -n 's/^GPU \([0-9]*\):.*/\1/p' <<<"${gl[$i]}")"; [ "${GPUS//\"/}" != "device=$n" ] || d=$((i + 2))
+      done
+      pick="$(w_pick "GPUs for containers:" "$d" "all GPUs" "${gl[@]}" "no GPU")"
+      case "$pick" in
+        "all GPUs") gpus=all ;; "no GPU") gpus=none ;;
+        *) gpus="device=$(sed -n 's/^GPU \([0-9]*\):.*/\1/p' <<<"$pick")" ;;
+      esac
+    fi
   else
     w_note "no NVIDIA GPU found (nvidia-smi): containers run without GPU"
   fi
 
-  local fw
-  case "$(w_pick "Containers' network (allowlist: Anthropic, Telegram, GitHub, PyPI, conda… plus per-project hosts):" 1 \
-      "allowlist by IP, resolved at container start (recommended)" \
-      "allowlist by host name through the devbox proxy, every request logged (new)" \
-      "open, no limits")" in
-    *IP*) fw=1 ;; *proxy*) fw=proxy ;; *) fw=0 ;;
-  esac
-
-  local mode args
-  mode="$(w_pick "When should Claude ask before acting?" 3 \
-    "before every edit and every command" \
-    "only before commands; file edits are fine" \
-    "never: the container is the safety net (recommended; needs the network allowlist)")"
-  case "$mode" in
-    before*) args="" ;;
-    only*) args="--permission-mode acceptEdits" ;;
-    never*) args="--dangerously-skip-permissions"
-      [ "$fw" != 0 ] || w_yn "Without the allowlist, Claude could send data anywhere unasked. Still never ask?" N \
-        || args="--permission-mode acceptEdits" ;;
-  esac
-  local appr=""
-  if [ "$args" = --dangerously-skip-permissions ]; then
-    case "$(w_pick "Even then, some actions still ask (a project's ask rules, guard hooks, risky rm), and nobody may be at the prompt:" 1 \
-        "approve them all and log it (recommended)" \
-        "refuse them and log it; Claude leaves them to you" \
-        "wait for me (devbox attach)")" in
-      approve*) appr=allow ;; refuse*) appr=deny ;; *) appr=ask ;;
+  local fw="$FIREWALL"
+  if w_flag network; then fw="${ANS[network]}"
+  elif w_asks advanced; then
+    case "$FIREWALL" in proxy) d=2 ;; 0) d=3 ;; *) d=1 ;; esac
+    case "$(w_pick "Containers' network (allowlist: Anthropic, Telegram, GitHub, PyPI, conda… plus per-project hosts):" "$d" \
+        "allowlist by IP, resolved at container start (recommended)" \
+        "allowlist by host name through the devbox proxy, every request logged (new)" \
+        "open, no limits")" in
+      *IP*) fw=1 ;; *proxy*) fw=proxy ;; *) fw=0 ;;
     esac
   fi
 
-  local home
-  case "$(w_pick "Claude's history, sessions and login inside containers:" 1 \
-      "separate from the host, shared by all containers (recommended)" \
-      "separate for each project container" \
-      "the same as on the host (a folder's sessions mix with the host's)")" in
-    "separate from"*) home=devbox ;; "separate for"*) home=container ;; *) home=host ;;
-  esac
+  local args mode
+  if [ $again = 1 ]; then args="$CLAUDE_ARGS"
+  elif [ "$fw" = 0 ]; then args="--permission-mode acceptEdits"
+  else args=--dangerously-skip-permissions; fi
+  if w_flag ask; then args="${ANS[ask]}"
+  elif w_asks advanced; then
+    case "$args" in "") d=1 ;; *acceptEdits*) d=2 ;; *) d=3 ;; esac
+    mode="$(w_pick "When should Claude ask before acting?" "$d" \
+      "before every edit and every command" \
+      "only before commands; file edits are fine" \
+      "never: the container is the safety net (recommended; needs the network allowlist)")"
+    case "$mode" in
+      before*) args="" ;;
+      only*) args="--permission-mode acceptEdits" ;;
+      never*) args="--dangerously-skip-permissions"
+        [ "$fw" != 0 ] || w_yn "Without the allowlist, Claude could send data anywhere unasked. Still never ask?" N \
+          || args="--permission-mode acceptEdits" ;;
+    esac
+  elif [ "$fw" = 0 ] && [ "$args" = --dangerously-skip-permissions ]; then
+    args="--permission-mode acceptEdits"   # never asking needs the allowlist, unless --ask never says so
+  fi
+  local appr=""
+  if w_flag approvals; then appr="${ANS[approvals]}"
+  elif [ "$args" = --dangerously-skip-permissions ]; then
+    appr="$APPROVALS"; [ "$appr" != auto ] || appr=allow
+    if w_asks advanced; then
+      case "$appr" in deny) d=2 ;; ask) d=3 ;; *) d=1 ;; esac
+      case "$(w_pick "Even then, some actions still ask (a project's ask rules, guard hooks, risky rm), and nobody may be at the prompt:" "$d" \
+          "approve them all and log it (recommended)" \
+          "refuse them and log it; Claude leaves them to you" \
+          "wait for me (devbox attach)")" in
+        approve*) appr=allow ;; refuse*) appr=deny ;; *) appr=ask ;;
+      esac
+    fi
+  fi
 
-  local shell dots=()
-  shell="$(w_pick "Your shell in the containers:" "$(case "${SHELL##*/}" in zsh) echo 2 ;; fish) echo 3 ;; *) echo 1 ;; esac)" bash zsh fish)"
-  mapfile -t dots < <(w_dotfiles)
+  local home="$CLAUDE_HOME"
+  if w_flag claude_home; then home="${ANS[claude_home]}"
+  elif w_asks advanced; then
+    case "$CLAUDE_HOME" in container) d=2 ;; host) d=3 ;; *) d=1 ;; esac
+    case "$(w_pick "Claude's history, sessions and login inside containers:" "$d" \
+        "separate from the host, shared by all containers (recommended)" \
+        "separate for each project container" \
+        "the same as on the host (a folder's sessions mix with the host's)")" in
+      "separate from"*) home=devbox ;; "separate for"*) home=container ;; *) home=host ;;
+    esac
+  fi
+
+  local shell="${SHELL##*/}" dots=()
+  [ $again = 0 ] || shell="$LOGIN_SHELL"
+  case "$shell" in bash|zsh|fish) ;; *) shell=bash ;; esac
+  if w_flag shell; then shell="${ANS[shell]}"
+  elif w_asks advanced; then
+    shell="$(w_pick "Your shell in the containers:" "$(case "$shell" in zsh) echo 2 ;; fish) echo 3 ;; *) echo 1 ;; esac)" bash zsh fish)"
+  fi
+  if w_flag dotfiles; then mapfile -t dots < <(w_dotfiles "${ANS[dotfiles]}")
+  elif w_asks advanced; then mapfile -t dots < <(w_dotfiles ask)
+  elif [ $again = 1 ]; then dots=("${DOTFILES[@]}")
+  else mapfile -t dots < <(w_dotfiles all); fi
+
+  if ! w_asks advanced; then
+    local net asks hm
+    case "$fw" in 1) net="allowlist by IP" ;; proxy) net="allowlist through the proxy" ;; *) net=open ;; esac
+    case "$args" in
+      "") asks="before every edit and command" ;;
+      *acceptEdits*) asks="before commands" ;;
+      *) asks=never; case "$appr" in allow) asks+=", what still asks is approved" ;; deny) asks+=", what still asks is refused" ;; ask) asks+=", what still asks waits for you" ;; esac ;;
+    esac
+    case "$home" in devbox) hm="separate from the host, shared by the containers" ;; container) hm="one per container" ;; *) hm="the host's" ;; esac
+    w_note "Set without asking (devbox init --advanced asks; flags: devbox up --help):"
+    w_note "  network: $net; Claude asks: $asks"
+    w_note "  Claude's history and login: $hm"
+    w_note "  shell: $shell; your config, read-only: ${dots[*]:-none}"
+  fi
 
   mkdir -p "$(dirname "$GLOBAL_CONF")"
   {
     echo "# devbox machine settings (devbox init). Projects override these in .devbox.conf."
-    echo "GPUS=$gpus"
+    echo "GPUS='$gpus'"
     echo "FIREWALL=$fw"
     printf 'CLAUDE_ARGS=%q\n' "$args"
     [ -z "$appr" ] || echo "APPROVALS=$appr"
@@ -219,19 +301,23 @@ wizard_global() {
   GPUS="$gpus" FIREWALL="$fw" CLAUDE_ARGS="$args" CLAUDE_HOME="$home" APPROVALS="${appr:-auto}" LOGIN_SHELL="$shell" DOTFILES=("${dots[@]}")
   w_note "saved $GLOBAL_CONF"
 
-  if ! docker image inspect "$IMAGE" >/dev/null 2>&1 && w_yn "Build the devbox image now (a few minutes)?" Y; then build; fi
+  if ! docker image inspect "$IMAGE" >/dev/null 2>&1 && { ! w_asks || w_yn "Build the devbox image now (a few minutes)?" Y; }; then build; fi
   if [ "$home" != host ] && [ ! -f "$CLAUDE_LOGIN_ENV" ]; then
-    case "$(w_pick "How should containers log in to Claude?" 1 \
-        "a long-lived token, made once with claude setup-token (recommended)" \
-        "log in inside the container on first attach")" in
-      a*) claude_login ;;
-      *) w_note "later: devbox login" ;;
-    esac
+    local login=token
+    if w_flag login; then login="${ANS[login]}"
+    elif w_asks; then
+      case "$(w_pick "How should containers log in to Claude?" 1 \
+          "a long-lived token, made once with claude setup-token (recommended)" \
+          "log in inside the container on first attach")" in
+        a*) login=token ;; *) login=later ;;
+      esac
+    fi
+    if [ "$login" = token ]; then claude_login; else w_note "later: devbox login"; fi
   fi
 
   if [ -f "$TG_STATE/.env" ] && [ -f "$TG_DAEMON_TS" ]; then
     w_note "Telegram is set up already (devbox tg check)"
-  elif w_yn "Set up Telegram now (plugin, bot token, pairing your account)?" Y; then
+  elif if w_flag telegram; then [ "${ANS[telegram]}" = yes ]; else ! w_asks || w_yn "Set up Telegram now (plugin, bot token, pairing your account)?" Y; fi; then
     tg_setup
   else
     w_note "later: devbox tg setup"
@@ -244,54 +330,61 @@ wizard_project() {
 
   # An empty folder starts with a role's agent template (.claude/: hooks, skills, settings).
   local role="" roles=() r rdef=1
-  if [ -z "${ROLE_GIVEN:-}" ] && [ ${#ROLE_TEMPLATES[@]} -gt 0 ] && project_clean; then
+  if [ -z "$ROLE_GIVEN" ] && w_asks && [ ${#ROLE_TEMPLATES[@]} -gt 0 ] && project_clean; then
     mapfile -t roles < <(role_names); roles+=(none)
     for r in "${!roles[@]}"; do [ "${roles[$r]}" != "$ROLE" ] || rdef=$((r + 1)); done
     role="$(w_pick "The folder is empty. Agent setup to start with (.claude/ hooks, skills, settings from the role's template):" "$rdef" "${roles[@]}")"
     ROLE="$role"
   fi
 
-  local env="" cmode=ro envs=() def=1 i setup="" deps new
+  local env="" cmode=ro envs=() def=1 i setup="" deps new path
   deps="$(env_files)"
   new="a new env for this project, built in a container from: ${deps:-nothing yet}"
-  if command -v conda >/dev/null; then
+  path="$HOME/.devbox/envs/$(basename "$PROJECT")/env"
+  if w_flag conda_env || w_flag env_setup; then
+    env="${ANS[conda_env]:-new}"
+    [ "$env" != new ] || { env="$path"; setup="${ANS[env_setup]:-$(w_setup_guess)}"; }
+  elif command -v conda >/dev/null; then
     mapfile -t envs < <(conda env list 2>/dev/null | awk '!/^#/ && NF && $1 !~ /^\// {print $1}')
     def=0; for i in "${!envs[@]}"; do [ "${envs[$i]}" = "${CONDA_DEFAULT_ENV:-}" ] && def=$((i + 1)); done
     # No active env to reuse, but the project lists its deps: building its own env is the better default.
     [ "$def" -gt 0 ] || { if [ -n "$deps" ]; then def=$((${#envs[@]} + 1)); else def=1; fi; }
-  fi
-  if [ ${#envs[@]} -gt 0 ]; then
-    env="$(w_pick "Conda env to use inside the container:" "$def" "${envs[@]}" "$new")"
-    if [ "$env" = "$new" ]; then
-      env="$HOME/.devbox/envs/$(basename "$PROJECT")/env"
-      w_note "It is built at $env by a container with the network allowlist, so install scripts"
-      w_note "never run on the host. devbox up/job rebuild it when these files change: $ENV_SETUP_FILES"
-      setup="$(w_ask 'Command that builds it ($DEVBOX_ENV is the env path)' "$(w_setup_guess)")"
+    if [ ${#envs[@]} -gt 0 ]; then
+      envs+=("$new")
+      if w_asks; then env="$(w_pick "Conda env to use inside the container:" "$def" "${envs[@]}")"; else env="${envs[$((def - 1))]}"; fi
+      if [ "$env" = "$new" ]; then
+        env="$path"
+        w_note "It is built at $env by a container with the network allowlist, so install scripts"
+        w_note "never run on the host. devbox up/job rebuild it when these files change: $ENV_SETUP_FILES"
+        if w_asks; then setup="$(w_ask 'Command that builds it ($DEVBOX_ENV is the env path)' "$(w_setup_guess)")"
+        else setup="$(w_setup_guess)"; fi
+      fi
     fi
-    [ "$env" = base ] || case "$(w_pick "Can Claude install packages into $(basename "$env")?" 1 \
-        "no, read-only (recommended; ${setup:+rebuilt from the project files, }clone the env first if it needs installs)" "yes, writable")" in
-      yes*) cmode=rw ;;
-    esac
   else
     w_note "no conda found: the container uses system Python"
   fi
+  if [ -n "$env" ] && [ "$env" != base ]; then
+    if w_flag conda_mode; then cmode="${ANS[conda_mode]}"
+    elif w_asks; then
+      case "$(w_pick "Can Claude install packages into $(basename "$env")?" 1 \
+          "no, read-only (recommended; ${setup:+rebuilt from the project files, }clone the env first if it needs installs)" "yes, writable")" in
+        yes*) cmode=rw ;;
+      esac
+    fi
+  fi
 
-  local sib=() ro=() rw=() d
-  for d in "$(dirname "$PROJECT")"/*/; do
-    d="${d%/}"; [ "$d" != "$PROJECT" ] && [ -d "$d/.git" ] && sib+=("$d")
-  done
-  mapfile -t ro < <(w_multi "Sibling repos the project reads (mounted read-only):" "${sib[@]}")
-  local data=()
-  local root
-  for root in ${DEVBOX_DATA_ROOTS:-/mnt /data /datasets}; do
-    for d in "$root"/*/; do [ -d "$d" ] && data+=("${d%/}"); done
-  done
-  mapfile -t -O "${#ro[@]}" ro < <(w_multi "Data folders (mounted read-only):" "${data[@]}")
-  mapfile -t -O "${#ro[@]}" ro < <(w_paths "Another read-only folder")
-  mapfile -t rw < <(w_paths "Writable folder for outputs, e.g. full dataset builds")
+  local ro=() rw=()
+  if w_flag siblings; then mapfile -t ro < <(w_siblings "${ANS[siblings]}")
+  elif w_asks; then mapfile -t ro < <(w_siblings ask); fi
+  if [ ${#A_DATA[@]} -gt 0 ]; then ro+=("${A_DATA[@]}")
+  else w_note "data folders are mounted read-only with: devbox up --data DIR (repeatable)"; fi
+  w_asks advanced && mapfile -t -O "${#ro[@]}" ro < <(w_paths "Another read-only folder")
+  if [ ${#A_RW[@]} -gt 0 ]; then rw=("${A_RW[@]}")
+  elif w_asks; then mapfile -t rw < <(w_paths "Writable folder for outputs, e.g. full dataset builds"); fi
 
-  local samples="" sglob='*' sseed="" sanon=""
-  if w_yn "Fill inputs/samples with samples from a dataset to develop on?" N; then
+  local samples=() sglob="$SAMPLES_GLOB" sseed="$SAMPLES_SEED" sanon="${ANS[anon]:-}"
+  if [ ${#SAMPLES[@]} -gt 0 ]; then samples=("${SAMPLES[@]}")   # --samples on the command line
+  elif w_asks && w_yn "Fill inputs/samples with samples from a dataset to develop on?" N; then
     local sdir n last=""
     [ ${#ro[@]} -eq 0 ] || last="${ro[${#ro[@]}-1]}"
     sdir="$(w_ask "Dataset folder" "$last")"; sdir="${sdir/#\~/$HOME}"
@@ -301,9 +394,9 @@ wizard_project() {
       done
       sglob="$(w_ask "Which entries count as a sample (glob)" '*')"
       sseed="$(w_ask "Seed, so everyone gets the same pick (Enter for random)")"
-      samples="$(readlink -f "$sdir")${n:+:$n}"
+      samples=("$(readlink -f "$sdir")${n:+:$n}")
       w_note "Anything Claude reads goes to the API. Patient data must be anonymised first."
-      if [[ $(readlink -f "$sdir")/ != "$PROJECT"/* ]] \
+      if [ -z "$sanon" ] && [[ $(readlink -f "$sdir")/ != "$PROJECT"/* ]] \
          && [[ "$(w_pick "How should Claude see these samples?" 1 \
                "anonymised copies made by your script; the dataset stays outside (recommended for patient data)" \
                "as they are (read-only links into the dataset)")" == anon* ]]; then
@@ -314,16 +407,25 @@ wizard_project() {
     fi
   fi
 
-  local ports=() p
-  p="$(w_ask "Port to forward to localhost, e.g. 6006 for TensorBoard (Enter for none)")"
-  [[ $p =~ ^[0-9]+$ ]] && ports+=("127.0.0.1:$p:$p")
-  local envf
-  envf="$(w_ask "File with secrets as KEY=value, e.g. ~/.config/devbox/secrets.env (Enter for none)")"
-  envf="${envf/#\~/$HOME}"
-  [ -z "$envf" ] || [ -f "$envf" ] || { w_note "$envf not found; skipped"; envf=""; }
-  local domains="" ide
-  [ "$FIREWALL" = 0 ] || domains="$(w_domains)"
-  ide="$(w_ide)"
+  local ports=("${A_PORTS[@]}") p
+  if [ ${#ports[@]} -eq 0 ] && w_asks; then
+    p="$(w_ask "Port to forward to localhost, e.g. 6006 for TensorBoard (Enter for none)")"
+    [[ $p =~ ^[0-9]+$ ]] && ports+=("127.0.0.1:$p:$p")
+  fi
+  local envf="${ANS[env_file]:-}"
+  if ! w_flag env_file && w_asks; then
+    envf="$(w_ask "File with secrets as KEY=value, e.g. ~/.config/devbox/secrets.env (Enter for none)")"
+    envf="${envf/#\~/$HOME}"
+    [ -z "$envf" ] || [ -f "$envf" ] || { w_note "$envf not found; skipped"; envf=""; }
+  fi
+  local domains="${ANS[domains]:-}" ide=""
+  if ! w_flag domains && [ "$FIREWALL" != 0 ] && w_asks; then domains="$(w_domains)"; fi
+  case "${ANS[ide]-}" in
+    "") if w_asks advanced; then ide="$(w_ide ask)"; else ide="$(w_ide project)"; fi ;;
+    none) ;;
+    all|project) ide="$(w_ide "${ANS[ide]}")" ;;
+    *) ide="${ANS[ide]}" ;;
+  esac
 
   local out
   out="$(
@@ -333,8 +435,10 @@ wizard_project() {
     [ -z "$setup" ] || printf 'ENV_SETUP=%q\n' "$setup"
     w_array RO_MOUNTS "${ro[@]}"
     w_array RW_MOUNTS "${rw[@]}"
-    if [ -n "$samples" ]; then
-      w_array SAMPLES "$samples"; printf 'SAMPLES_GLOB=%q\n' "$sglob"
+    if [ ${#samples[@]} -gt 0 ]; then
+      w_array SAMPLES "${samples[@]}"; printf 'SAMPLES_GLOB=%q\n' "$sglob"
+      [ -z "$SAMPLES_N" ] || printf 'SAMPLES_N=%q\n' "$SAMPLES_N"
+      [ "$SAMPLES_COPY" = 0 ] || echo "SAMPLES_COPY=1"
       [ -z "$sanon" ] || printf 'SAMPLES_ANONYMIZE=%q\n' "$sanon"
       [ -z "$sseed" ] || printf 'SAMPLES_SEED=%q\n' "$sseed"
     fi
@@ -344,17 +448,18 @@ wizard_project() {
     [ -z "$ide" ] || printf 'IDE_EXTENSIONS=%q\n' "$ide"
   )"
   w_say "Settings for $(basename "$PROJECT"):"; sed 's/^/    /' <<<"$out" >&2
-  w_yn "Write them to .devbox.conf?" Y || { w_note "nothing written"; return 1; }
+  if w_asks && ! w_yn "Write them to .devbox.conf?" Y; then w_note "nothing written"; return 1; fi
   printf '%s\n' "$out" > "$conf"
-  if [ -d "$PROJECT/.git" ]; then
-    local x="$PROJECT/.git/info/exclude"; mkdir -p "$(dirname "$x")"
-    for p in /.devbox.conf /.devbox/; do grep -qxF "$p" "$x" 2>/dev/null || echo "$p" >> "$x"; done
-  fi
+  conf_exclude
   w_note "saved $conf (kept out of git)"
 }
 
-# `devbox init`: both parts; existing machine settings are only changed when you say so.
+# `devbox init`: both parts; existing machine settings change when you say so (or a machine flag,
+# or --advanced, asks for it). The menus then offer the current settings as the defaults.
 wizard_init() {
-  if [ ! -f "$GLOBAL_CONF" ] || w_yn "Change the machine settings too?" N; then wizard_global; fi
+  local k machine=0
+  for k in gpus network ask approvals claude_home shell dotfiles login telegram; do w_flag "$k" && machine=1; done
+  [ "$ADVANCED" = 0 ] || machine=1
+  if [ ! -f "$GLOBAL_CONF" ] || [ $machine = 1 ] || { w_asks && w_yn "Change the machine settings too?" N; }; then wizard_global; fi
   wizard_project
 }

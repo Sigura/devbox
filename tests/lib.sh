@@ -5,6 +5,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export DEVBOX="$ROOT/devbox"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 export REAL_HOME="$HOME"; export HOME="$T/home"; mkdir -p "$HOME"
+export GIT_ALLOW_PROTOCOL=file   # no network: a role template clone (git@github.com:…) fails at once
 FAILS=0
 
 ok()   { echo "  ok   $*"; }

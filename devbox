@@ -3,17 +3,27 @@
 # One image for everything; one container per project, named after the project folder (+ -session).
 # Paths inside == paths on the host, so conda envs, symlinks and Claude's per-project history (~/.claude/projects/<path>) work unchanged.
 #
-#   devbox init                                     menus for machine + project settings (first `up` runs it)
+#   devbox init [SETUP OPTS]                        menus for machine + project settings (first `up` runs it)
 #   devbox login                                    long-lived Claude login for containers (claude setup-token)
 #   devbox doctor                                   what a first run needs: docker, image vs this checkout, Claude login,
 #                                                   Telegram, network, conda env, mounts, GPUs; each FAIL says the fix
-#   devbox [-s NAME] up [--continue|--resume ID] [--role ROLE] [SAMPLE OPTS]
+#   devbox [-s NAME] up [--continue|--resume ID] [--role ROLE] [SAMPLE OPTS] [SETUP OPTS]
 #                                                   create/start the container, claude runs in tmux; an empty
 #                                                   folder first gets ROLE's agent template in .claude/
 #                                                   (default ml; another role or none: no ml files)
 #   devbox samples DIR[:N] [SAMPLE OPTS]            only (re)fill the samples, no container
 #     SAMPLE OPTS: --samples DIR[:N] (repeatable)   all entries of DIR (N given: N random ones) -> inputs/samples/<DIR name>
 #                  --samples-n N  --samples-glob '*.txp'  --samples-seed S  --samples-copy  --samples-refresh
+#                  --samples-anonymize CMD
+#     SETUP OPTS: answers to the first-run menus; on later up/restart they change the saved setting
+#                 (restart applies it). Machine: --gpus all|none|device=0,1  --network ip|proxy|open
+#                 --ask always|commands|never  --approvals approve|refuse|wait  --claude-home shared|container|host
+#                 --shell bash|zsh|fish  --dotfiles all|none|'.bashrc .tmux.conf'  --login token|later
+#                 --telegram yes|no. Project: --conda-env NAME|PATH|new  --env-setup CMD  --conda-mode ro|rw
+#                 --siblings all|none|NAME,..  --data DIR  --rw DIR  --port N (all three repeatable)
+#                 --env-file FILE  --allow-domains 'HOST ..'  --ide project|all|none|ID,..
+#                 -y: ask nothing, defaults for the rest; --advanced: also ask network, permissions,
+#                 Claude home, shell, dotfiles, editor extensions, more read-only folders
 #   devbox [-s NAME] attach                         attach to tmux (detach: C-b d)
 #   devbox [-s NAME] sh                             login shell (LOGIN_SHELL) with conda env
 #   devbox [-s NAME] code                           open VS Code attached to the container (Dev Containers)
@@ -27,7 +37,7 @@
 #   devbox ide list | import FILE|code|cursor | sync   VS Code / Cursor extensions for the containers
 #   devbox approvals                                what still makes Claude ask in the container, and how
 #                                                   APPROVALS answers it; the last answers
-#   devbox [-s NAME] restart                        recreate (picks up config/mount changes) + --continue
+#   devbox [-s NAME] restart [SETUP OPTS]           recreate (picks up config/mount changes) + --continue
 #   devbox [-s NAME] mount SRC [rw]                 live-mount SRC at /mnt/devbox/<name> (needs sudo)
 #   devbox [-s NAME] umount NAME
 #   devbox [-s NAME] stop                           stop, keep the container (`up` starts it again)
@@ -78,7 +88,8 @@ cmd_help() {
     {show = 0}
     END {exit !hit}')" || { usage; return 0; }
   echo "$out"
-  [[ $out != *"SAMPLE OPTS"* ]] || usage | sed -n '/SAMPLE OPTS:/,/--samples-refresh/p'
+  [[ $out != *"SAMPLE OPTS"* ]] || usage | sed -n '/SAMPLE OPTS:/,/--samples-anonymize/p'
+  [[ $out != *"SETUP OPTS"* ]] || usage | sed -n '/SETUP OPTS:/,/more read-only folders/p'
   return 0
 }
 # The commands closest to a typo (edit distance up to 2, or the typo is their prefix).
@@ -165,6 +176,7 @@ fi
 PROJECT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 
 # --- config: defaults < ~/.config/devbox/default.conf < <project>/.devbox.conf ----------------
+GLOBAL_CONF="$HOME/.config/devbox/default.conf"
 CONDA_ROOT="${CONDA_ROOT:-$(conda info --base 2>/dev/null || echo "$HOME/miniconda3")}"
 CONDA_ENV="${CONDA_DEFAULT_ENV:-base}"   # env name under $CONDA_ROOT/envs, or an absolute path (prefix env)
 CONDA_MODE=ro            # ro: Claude can't break the env; rw: env dir writable (pip install)
@@ -217,7 +229,7 @@ ROLE=ml                  # agent setup an empty project folder starts with on it
 ROLE_TEMPLATES=( "ml=git@github.com:smile2impress/ml2danlapko-agent-template.git" )   # ROLE=git URL, cloned
                          # on the host; its claude/ goes to .claude/, templates/settings.json to .claude/settings.json
 # shellcheck disable=SC1090
-for f in "$HOME/.config/devbox/default.conf" "$PROJECT/.devbox.conf"; do [ -f "$f" ] && . "$f"; done
+for f in "$GLOBAL_CONF" "$PROJECT/.devbox.conf"; do [ -f "$f" ] && . "$f"; done
 case "$FIREWALL" in 0|1|proxy) ;; *) die "FIREWALL must be 0, 1 or proxy" ;; esac
 # Never ask by default: the container is the safety net. With open egress, Claude would send data
 # anywhere unasked, so FIREWALL=0 keeps asking before commands unless CLAUDE_ARGS says otherwise.
@@ -407,8 +419,22 @@ sample() {
 # `val OPT "${2:-}" WHAT`: dies with a usage hint when OPT got no value.
 val() { [ -n "$2" ] || die "$1 needs ${3:-a value} (devbox $cmd --help)"; }
 
-# Parses up/restart/samples options into globals.
-RESUME="" REST=()
+# Setup options are words, checked here: `pick_word OPT VALUE word=setting...` → the setting.
+pick_word() {
+  local o="$1" v="$2" w words=""; shift 2
+  for w; do words+="${words:+|}${w%%=*}"; [ "${w%%=*}" != "$v" ] || { printf '%s' "${w#*=}"; return 0; }; done
+  die "$o takes $words"
+}
+# GPUS for --gpus (up and job): all, none, a count, device=1, device=0,1 (a list quoted for docker's CSV).
+gpus_value() {
+  [[ $2 =~ ^(all|none|[0-9]+|\"?device=[A-Za-z0-9,:-]+\"?)$ ]] || die "$1 takes all, none, a count or device=0,1"
+  if [[ $2 == device=*,* ]]; then printf '"%s"' "$2"; else printf '%s' "$2"; fi
+}
+dir_value() { [ -d "${2/#\~/$HOME}" ] || die "$1: no folder ${2}"; readlink -f "${2/#\~/$HOME}"; }
+
+# Parses up/restart/init/samples options into globals. ANS[key] and the A_* lists hold setup answers.
+RESUME="" REST=() ROLE_GIVEN="" ADVANCED=0 A_DATA=() A_RW=() A_PORTS=()
+declare -A ANS=()
 parse_opts() {
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -420,7 +446,33 @@ parse_opts() {
       --samples-seed)    val "$1" "${2:-}" "a seed"; SAMPLES_SEED="$2"; shift ;;
       --samples-copy)    SAMPLES_COPY=1 ;;
       --samples-refresh) SAMPLES_REFRESH=1 ;;
-      --role)            val "$1" "${2:-}" "a role: $(role_names | paste -sd' ' -) none"; ROLE="$2"; shift ;;
+      --role)            val "$1" "${2:-}" "a role: $(role_names | paste -sd' ' -) none"; ROLE="$2"; ROLE_GIVEN=1; shift ;;
+      --samples-anonymize) val "$1" "${2:-}" "a command"; ANS[anon]="$2"; shift ;;
+      --gpus)            val "$1" "${2:-}"; ANS[gpus]="$(gpus_value "$1" "$2")" || exit 1; shift ;;
+      --network)         val "$1" "${2:-}"; ANS[network]="$(pick_word "$1" "$2" ip=1 proxy=proxy open=0)" || exit 1; shift ;;
+      --ask)             val "$1" "${2:-}"
+                         ANS[ask]="$(pick_word "$1" "$2" always= commands='--permission-mode acceptEdits' \
+                           never=--dangerously-skip-permissions)" || exit 1; shift ;;
+      --approvals)       val "$1" "${2:-}"; ANS[approvals]="$(pick_word "$1" "$2" approve=allow refuse=deny wait=ask)" || exit 1; shift ;;
+      --claude-home)     val "$1" "${2:-}"; ANS[claude_home]="$(pick_word "$1" "$2" shared=devbox container=container host=host)" || exit 1; shift ;;
+      --shell)           val "$1" "${2:-}"; ANS[shell]="$(pick_word "$1" "$2" bash=bash zsh=zsh fish=fish)" || exit 1; shift ;;
+      --dotfiles)        val "$1" "${2:-}" "all, none or a list"; ANS[dotfiles]="$2"; shift ;;
+      --login)           val "$1" "${2:-}"; ANS[login]="$(pick_word "$1" "$2" token=token later=later)" || exit 1; shift ;;
+      --telegram)        val "$1" "${2:-}"; ANS[telegram]="$(pick_word "$1" "$2" yes=yes no=no)" || exit 1; shift ;;
+      --conda-env)       val "$1" "${2:-}" "an env name, a path or new"; ANS[conda_env]="$2"; shift ;;
+      --env-setup)       val "$1" "${2:-}" "a command"; ANS[env_setup]="$2"; shift ;;
+      --conda-mode)      val "$1" "${2:-}"; ANS[conda_mode]="$(pick_word "$1" "$2" ro=ro rw=rw)" || exit 1; shift ;;
+      --siblings)        val "$1" "${2:-}" "all, none or repo names"; ANS[siblings]="$2"; shift ;;
+      --data)            val "$1" "${2:-}" "a folder"; A_DATA+=("$(dir_value "$1" "$2")") || exit 1; shift ;;
+      --rw)              val "$1" "${2:-}" "a folder"; A_RW+=("$(dir_value "$1" "$2")") || exit 1; shift ;;
+      --port)            val "$1" "${2:-}" "a port number"; [[ $2 == +([0-9]) ]] || die "--port takes a number, e.g. 6006"
+                         A_PORTS+=("127.0.0.1:$2:$2"); shift ;;
+      --env-file)        val "$1" "${2:-}" "a file"; [ -f "${2/#\~/$HOME}" ] || die "--env-file: no file $2"
+                         ANS[env_file]="$(readlink -f "${2/#\~/$HOME}")"; shift ;;
+      --allow-domains)   val "$1" "${2:-}" "host names"; ANS[domains]="$2"; shift ;;
+      --ide)             val "$1" "${2:-}" "project, all, none or extension IDs"; ANS[ide]="${2//,/ }"; shift ;;
+      -y|--yes)          YES=1 ;;
+      --advanced)        ADVANCED=1 ;;
       -s|-n)             die "$1 goes before the command: devbox $1 NAME $cmd" ;;
       -*)                die "unknown option $1 (devbox $cmd --help)" ;;
       *)                 REST+=("$1") ;;
@@ -428,7 +480,10 @@ parse_opts() {
     shift
   done
   [[ -z $SAMPLES_N || $SAMPLES_N == +([0-9]) ]] || die "--samples-n needs a number"
+  # the same DIR from .devbox.conf and the command line is one sample set
+  [ ${#SAMPLES[@]} -eq 0 ] || mapfile -t SAMPLES < <(printf '%s\n' "${SAMPLES[@]}" | awk '!seen[$0]++')
 }
+answers_given() { [ ${#ANS[@]} -gt 0 ] || [ ${#A_DATA[@]} -gt 0 ] || [ ${#A_RW[@]} -gt 0 ] || [ ${#A_PORTS[@]} -gt 0 ]; }
 
 fill_samples() { local s; for s in "${SAMPLES[@]}"; do sample "$s"; done; }
 
@@ -468,6 +523,78 @@ role_apply() {
     echo "devbox: role $ROLE: $url has no claude/ folder; nothing added" >&2
   fi
   rm -rf "$tmp"
+}
+
+# --- setup answers given as flags after the first run ------------------------------------------
+# Each is saved in the file its menu question writes: the machine file for machine questions, unless
+# this project's .devbox.conf sets the key already (that one wins, so it is changed there).
+MACHINE_KEYS=" GPUS FIREWALL CLAUDE_ARGS APPROVALS CLAUDE_HOME LOGIN_SHELL DOTFILES "
+conf_exclude() {  # .devbox.conf and .devbox/ stay out of git
+  [ -d "$PROJECT/.git" ] || return 0
+  local x="$PROJECT/.git/info/exclude" p; mkdir -p "$(dirname "$x")"
+  for p in /.devbox.conf /.devbox/; do grep -qxF "$p" "$x" 2>/dev/null || echo "$p" >> "$x"; done
+}
+conf_put() {  # conf_put KEY LINE: LINE replaces KEY's line
+  local f="$PROJECT/.devbox.conf"
+  [[ $MACHINE_KEYS != *" $1 "* ]] || grep -qs "^$1=" "$f" || f="$GLOBAL_CONF"
+  mkdir -p "$(dirname "$f")"
+  { grep -v "^$1=" "$f" 2>/dev/null || true; printf '%s\n' "$2"; } > "$f.new" && mv "$f.new" "$f"
+  [ "$f" = "$GLOBAL_CONF" ] || conf_exclude
+  echo "devbox: saved $2 in ${f/#"$HOME"/\~}"
+  CHANGED=1
+}
+conf_add() {  # conf_add ARRAY item...: the items it lacks are appended
+  local -n arr="$1"; local i n=0
+  for i in "${@:2}"; do [[ " ${arr[*]} " == *" $i "* ]] || { arr+=("$i"); n=1; }; done
+  [ $n = 0 ] || conf_put "$1" "$(w_array "$1" "${arr[@]}")"
+}
+# → 0 when a file changed. Scopes in DEVBOX_ASKED were just written by the menus: skipped.
+save_answers() {
+  local CHANGED=0 v d sib=() dots=()
+  if [[ " ${DEVBOX_ASKED:-} " != *" machine "* ]]; then
+    [ -z "${ANS[gpus]+x}" ] || [ "${ANS[gpus]}" = "$GPUS" ] || conf_put GPUS "GPUS='${ANS[gpus]}'"
+    [ -z "${ANS[network]+x}" ] || [ "${ANS[network]}" = "$FIREWALL" ] || conf_put FIREWALL "FIREWALL=${ANS[network]}"
+    [ -z "${ANS[ask]+x}" ] || [ "${ANS[ask]}" = "$CLAUDE_ARGS" ] || conf_put CLAUDE_ARGS "$(printf 'CLAUDE_ARGS=%q' "${ANS[ask]}")"
+    [ -z "${ANS[approvals]+x}" ] || [ "${ANS[approvals]}" = "$APPROVALS" ] || conf_put APPROVALS "APPROVALS=${ANS[approvals]}"
+    [ -z "${ANS[claude_home]+x}" ] || [ "${ANS[claude_home]}" = "$CLAUDE_HOME" ] || conf_put CLAUDE_HOME "CLAUDE_HOME=${ANS[claude_home]}"
+    [ -z "${ANS[shell]+x}" ] || [ "${ANS[shell]}" = "$LOGIN_SHELL" ] || conf_put LOGIN_SHELL "LOGIN_SHELL=${ANS[shell]}"
+    if [ -n "${ANS[dotfiles]+x}" ]; then
+      mapfile -t dots < <(w_dotfiles "${ANS[dotfiles]}" 2>/dev/null)
+      [ "${dots[*]}" = "${DOTFILES[*]}" ] || conf_put DOTFILES "$(w_array DOTFILES "${dots[@]}")"
+    fi
+    [ "${ANS[login]:-}" != token ] || echo "devbox: --login only answers the first-run menu; a new Claude login: devbox login" >&2
+    [ "${ANS[telegram]:-}" != yes ] || echo "devbox: --telegram only answers the first-run menu; set it up with: devbox tg setup" >&2
+  fi
+  [[ " ${DEVBOX_ASKED:-} " != *" project "* ]] || { [ $CHANGED = 1 ]; return; }
+  if [ "${ANS[conda_env]:-}" = new ] || { [ -n "${ANS[env_setup]+x}" ] && [ -z "${ANS[conda_env]+x}" ]; }; then
+    v="$HOME/.devbox/envs/$(basename "$PROJECT")/env"
+    [ "$v" = "$CONDA_ENV" ] || conf_put CONDA_ENV "$(printf 'CONDA_ENV=%q' "$v")"
+    v="${ANS[env_setup]:-${ENV_SETUP:-$(w_setup_guess)}}"
+    [ "$v" = "$ENV_SETUP" ] || conf_put ENV_SETUP "$(printf 'ENV_SETUP=%q' "$v")"
+  elif [ -n "${ANS[conda_env]+x}" ]; then   # an existing env: nothing to build
+    [ "${ANS[conda_env]}" = "$CONDA_ENV" ] || conf_put CONDA_ENV "$(printf 'CONDA_ENV=%q' "${ANS[conda_env]}")"
+    [ -z "$ENV_SETUP" ] || conf_put ENV_SETUP "ENV_SETUP=''"
+  fi
+  [ -z "${ANS[conda_mode]+x}" ] || [ "${ANS[conda_mode]}" = "$CONDA_MODE" ] || conf_put CONDA_MODE "CONDA_MODE=${ANS[conda_mode]}"
+  [ -z "${ANS[siblings]+x}" ] || mapfile -t sib < <(w_siblings "${ANS[siblings]}")
+  conf_add RO_MOUNTS "${sib[@]}" "${A_DATA[@]}"
+  conf_add RW_MOUNTS "${A_RW[@]}"
+  conf_add PORTS "${A_PORTS[@]}"
+  [ -z "${ANS[env_file]+x}" ] || [ "${ANS[env_file]}" = "$ENV_FILE" ] || conf_put ENV_FILE "$(printf 'ENV_FILE=%q' "${ANS[env_file]}")"
+  if [ -n "${ANS[domains]+x}" ]; then
+    v="$ALLOW_DOMAINS"; for d in ${ANS[domains]}; do [[ " $v " == *" $d "* ]] || v="${v:+$v }$d"; done
+    [ "$v" = "$ALLOW_DOMAINS" ] || conf_put ALLOW_DOMAINS "$(printf 'ALLOW_DOMAINS=%q' "$v")"
+  fi
+  [ -z "${ANS[anon]+x}" ] || [ "${ANS[anon]}" = "$SAMPLES_ANONYMIZE" ] || conf_put SAMPLES_ANONYMIZE "$(printf 'SAMPLES_ANONYMIZE=%q' "${ANS[anon]}")"
+  if [ -n "${ANS[ide]+x}" ]; then
+    case "${ANS[ide]}" in
+      none) v="" ;;
+      all|project) die "--ide ${ANS[ide]} picks from your editor in the menu (devbox init --advanced); later: devbox ide import code|cursor, or --ide ID,ID" ;;
+      *) v="$IDE_EXTENSIONS"; for d in ${ANS[ide]}; do [[ " $v " == *" $d "* ]] || v="${v:+$v }$d"; done ;;
+    esac
+    [ "$v" = "$IDE_EXTENSIONS" ] || conf_put IDE_EXTENSIONS "$(printf 'IDE_EXTENSIONS=%q' "$v")"
+  fi
+  [ $CHANGED = 1 ]
 }
 
 # shellcheck source=ide.sh
@@ -843,7 +970,7 @@ env_ready() {
 # conda read-only, output only to the project and RW_MOUNTS. Listed by `devbox jobs` and `devbox ls`.
 # --gpus G overrides GPUS for this job only: all, none, a count, device=1, device=0,1.
 job() {
-  local gpus="" re='^(all|none|[0-9]+|"?device=[A-Za-z0-9,:-]+"?)$'
+  local gpus=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --gpus)   val --gpus "${2:-}" "all, none, a count or device=0,1"; gpus="$2"; shift 2 ;;
@@ -856,8 +983,7 @@ job() {
   done
   [ $# -gt 0 ] || die "job [--gpus G] -- CMD..."
   if [ -n "$gpus" ]; then
-    [[ $gpus =~ $re ]] || die "job: --gpus takes all, none, a count or device=0,1"
-    [[ $gpus == device=*,* ]] && gpus="\"$gpus\""   # docker reads --gpus as CSV: quote a device list
+    gpus="$(gpus_value "job: --gpus" "$gpus")" || exit 1
     GPUS="$gpus"
   fi
   need_image
@@ -1176,7 +1302,7 @@ doctor() {
 }
 
 up() {
-  parse_opts "$@"; [ ${#REST[@]} -eq 0 ] || die "up: unexpected ${REST[*]}"
+  [ ${#REST[@]} -eq 0 ] || die "$cmd: unexpected ${REST[*]}"
   exists || role_apply
   fill_samples
   local resume="$RESUME"
@@ -1230,15 +1356,30 @@ case "$cmd" in
 esac
 case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net|ide|approvals|doctor|version|_job-notify) ;; *) mine ;; esac
 
-# First run on a terminal: menus instead of flags, then start over with the new settings.
-if [ "$cmd" = up ] && [ -t 0 ] && [ -t 1 ] && { [ ! -f "$HOME/.config/devbox/default.conf" ] || [ ! -f "$PROJECT/.devbox.conf" ]; }; then
+# Options: up/restart/init take the setup answers too; samples only its own.
+case "$cmd" in
+  up|restart|init) parse_opts "$@"; [ "$cmd" != init ] || [ ${#REST[@]} -eq 0 ] || die "init: unexpected ${REST[*]}" ;;
+  samples) parse_opts "$@"; ! answers_given || die "setup options go with up, restart or init" ;;
+esac
+
+# First run on a terminal: menus (flags answer some, -y all), then start over with the new settings.
+# DEVBOX_ASKED tells the second pass which files the menus just wrote, so their flags aren't saved twice.
+if [ "$cmd" = up ] && [ -t 0 ] && [ -t 1 ] && { [ ! -f "$GLOBAL_CONF" ] || [ ! -f "$PROJECT/.devbox.conf" ]; }; then
   . "$DEVBOX_DIR/wizard.sh"
-  case " $* " in *" --role "*) ROLE_GIVEN=1 ;; esac   # the menu doesn't ask what the command line says
-  [ -f "$GLOBAL_CONF" ] || wizard_global
-  [ -f "$PROJECT/.devbox.conf" ] || wizard_project || true
-  exec "$SELF" ${SESSION:+-s "$SESSION"} up "$@"
-elif [ "$cmd" = up ] && [ ! -f "$HOME/.config/devbox/default.conf" ] && [ ! -f "$PROJECT/.devbox.conf" ]; then
+  asked=""
+  [ -f "$GLOBAL_CONF" ] || { wizard_global; asked+=" machine"; }
+  [ -f "$PROJECT/.devbox.conf" ] || { wizard_project || true; asked+=" project"; }
+  DEVBOX_ASKED="$asked" exec "$SELF" ${SESSION:+-s "$SESSION"} up "$@"
+elif [ "$cmd" = up ] && [ ! -f "$GLOBAL_CONF" ] && [ ! -f "$PROJECT/.devbox.conf" ] && ! answers_given; then
   echo "devbox: no settings yet (no terminal for the menus): built-in defaults, GPUS=$GPUS FIREWALL=$FIREWALL; devbox init sets them" >&2
+fi
+# Setup flags on up/restart change the saved settings; then start over so everything reads them.
+if { [ "$cmd" = up ] || [ "$cmd" = restart ]; } && answers_given; then
+  . "$DEVBOX_DIR/wizard.sh"
+  if save_answers; then
+    [ "$cmd" != up ] || ! exists || echo "devbox: $NAME exists already, so it runs as before: devbox ${SESSION:+-s $SESSION }restart applies the new settings" >&2
+    DEVBOX_ASKED="machine project" exec "$SELF" ${SESSION:+-s "$SESSION"} "$cmd" "$@"
+  fi
 fi
 case "$cmd" in
   build)   build "$@" ;;
@@ -1314,7 +1455,7 @@ case "$cmd" in
            [ -z "$plan" ] || confirm "devbox: remove these (and unused old image tags, stale dirs)?" || exit 1
            if [ "$cache" = 1 ]; then prune --cache; else prune; fi ;;
   stop)    docker stop "$NAME" >/dev/null && echo "devbox: stopped $NAME (devbox up to start)" ;;
-  up)      up "$@" ;;
+  up)      up ;;
   attach)  need; exec docker exec -it "$NAME" tmux attach -t claude ;;
   approvals) approvals_audit ;;
   doctor)  doctor ;;
@@ -1330,7 +1471,7 @@ case "$cmd" in
     docker exec "$NAME" tmux new-window -d -n "job-$ts" -c "$PROJECT" \
       bash -c "bash -lc $(printf '%q' "$(printf '%q ' "$@") 2>&1 | tee $(printf '%q' "$log")"); exec bash -l"
     echo "devbox: job-$ts started, log: $log" ;;
-  restart) docker rm -f "$NAME" >/dev/null 2>&1 || true; up --continue "$@" ;;
+  restart) docker rm -f "$NAME" >/dev/null 2>&1 || true; RESUME="${RESUME:---continue}"; up ;;
   job)     case "${1:-}" in
              logs) shift; job_logs "$@" ;;
              stop) shift; job_stop "$@" ;;
@@ -1341,7 +1482,7 @@ case "$cmd" in
   setup)   if [ "${1:-}" != --force ] && [ -n "$ENV_SETUP" ] && env_current && [ -d "$(env_prefix)" ]; then
              echo "devbox: env up to date: $(env_prefix) (setup --force rebuilds it)"
            else env_setup; fi ;;
-  samples) parse_opts "$@"; for d in "${REST[@]}"; do SAMPLES+=("$d"); done
+  samples) for d in "${REST[@]}"; do SAMPLES+=("$d"); done
            [ ${#SAMPLES[@]} -gt 0 ] || die "samples DIR[:N] (or SAMPLES=() in .devbox.conf)"; fill_samples ;;
   down)    docker rm -f "$NAME" >/dev/null && echo "devbox: removed $NAME"; rm -f "$PROXY_DIR/clients/$NAME" ;;
   logs)    exec docker logs -f "$NAME" ;;

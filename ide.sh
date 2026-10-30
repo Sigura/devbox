@@ -95,8 +95,9 @@ ide_metadata() {
 
 # Menu: which of your VS Code / Cursor extensions this project's containers get. Marked (*) are the
 # ones for the project's languages plus general tools; Enter takes those. → IDs, space-separated.
+# `w_ide project` takes the marked ones and `w_ide all` all of them without asking.
 w_ide() {
-  local cli ids=() id langs marked=() items=() i a picks=() recs
+  local mode="${1:-ask}" cli ids=() id langs marked=() items=() i a picks=() recs
   for cli in ${DEVBOX_IDE_CLIS-code cursor}; do
     command -v "$cli" >/dev/null || continue
     mapfile -t -O "${#ids[@]}" ids < <("$cli" --list-extensions 2>/dev/null | tr 'A-Z' 'a-z')
@@ -112,6 +113,10 @@ w_ide() {
   done
   items=("${marked[@]}" "${items[@]}")
   [ ${#items[@]} -gt 0 ] || return 0
+  case "$mode" in
+    project) printf '%s' "${marked[*]}"; return 0 ;;
+    all)     printf '%s' "${items[*]}"; return 0 ;;
+  esac
   w_say "Extensions for VS Code / Cursor in the container (installed once per machine)"
   [ -z "$recs" ] || w_note "always: the project's .vscode/extensions.json ($recs)"
   w_note "from your editor, without remote tools, Docker and themes; * = for this project's languages ($(echo $langs))"

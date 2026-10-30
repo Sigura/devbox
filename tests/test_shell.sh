@@ -4,7 +4,7 @@
 . "$(dirname "$0")/lib.sh"
 echo "test_shell"
 
-mkdir -p "$T/bin" "$T/proj"; (cd "$T/proj" && git init -q)
+mkdir -p "$T/bin" "$T/proj"; (cd "$T/proj" && git init -q && touch README.md)   # not empty: no role template
 export STUB_LOG="$T/docker.log" STUB_RUNNING=""
 cat > "$T/bin/docker" <<'STUB'
 #!/usr/bin/env bash

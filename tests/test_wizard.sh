@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # devbox init driven by piped answers: machine menus (GPU, allowlist, permissions) and project
-# menus (conda, sibling repos, data, folders, samples, port), then the written config files.
+# menus (conda, sibling repos, folders, samples, port), then the written config files; the
+# defaults of the questions only --advanced asks; flags with -y (nothing asked).
 # shellcheck disable=SC1090  # sources the generated .devbox.conf
 . "$(dirname "$0")/lib.sh"
 echo "test_wizard"
@@ -18,7 +19,7 @@ exit 0
 STUB
 printf '#!/usr/bin/env bash\nprintf "GPU 0: RTX A6000 (UUID: a)\\nGPU 1: RTX A6000 (UUID: b)\\n"\n' > "$T/bin/nvidia-smi"
 printf '#!/usr/bin/env bash\n[ "$1 $2" = "env list" ] && printf "# conda environments:\\n#\\nbase  /c\\nml  /c/envs/ml\\nperfectsmile  /c/envs/perfectsmile\\n"\n[ "$1" = info ] && echo /c\nexit 0\n' > "$T/bin/conda"
-chmod +x "$T/bin/"*; export PATH="$T/bin:$PATH" DEVBOX_DATA_ROOTS="$T/data"
+chmod +x "$T/bin/"*; export PATH="$T/bin:$PATH" SHELL=/bin/bash
 unset CONDA_DEFAULT_ENV
 export DEVBOX_IDE_CLIS=""   # editors installed on the test machine add no menu
 cd "$T/ws/proj" || exit 1
@@ -42,9 +43,8 @@ answers=(
   2          # empty folder: role none (no agent template)
   3          # conda: perfectsmile
   ""         # read-only
-  2          # sibling: beta
-  1          # data: ds1
-  "$T/extra" ""            # another ro folder, done
+  2          # sibling: beta (data: --data)
+  "$T/extra" ""            # another ro folder (--advanced), done
   "$T/out new" y ""        # writable folder (created), done
   y "$T/data/ds1" abc 5 '*.txp' 7   # samples (abc: asked again)
   1 'cp -r "$1" "$2"'            # anonymised copies, with this command
@@ -53,10 +53,10 @@ answers=(
   "a.example.com  b.example.com"   # other domains (nothing in the repo to suggest)
   ""         # write: yes
 )
-out="$(printf '%s\n' "${answers[@]}" | "$DEVBOX" init 2>&1)" || fail "init exit: $out"
+out="$(printf '%s\n' "${answers[@]}" | "$DEVBOX" init --advanced --data "$T/data/ds1" 2>&1)" || fail "init exit: $out"
 
 g="$HOME/.config/devbox/default.conf"
-has "gpu picked" "$(cat "$g")" 'GPUS="device=1"'
+has "gpu picked" "$(cat "$g")" "GPUS='device=1'"
 has "allowlist on" "$(cat "$g")" "FIREWALL=1"
 has "never ask" "$(cat "$g")" "CLAUDE_ARGS=--dangerously-skip-permissions"
 has "approvals" "$(cat "$g")" "APPROVALS=allow"
@@ -91,7 +91,7 @@ has "role menu: ml template and none" "$out" "1) ml"
 
 # Second init: machine settings kept unless asked; project re-done with defaults.
 before="$(cat "$g")"
-printf '%s\n' n "" "" "" "" "" "" "" n "" "" "" "" | "$DEVBOX" init >/dev/null 2>&1 || fail "second init"
+printf '%s\n' n "" "" "" "" "" "" "" "" "" | "$DEVBOX" init >/dev/null 2>&1 || fail "second init"
 eq "machine settings kept" "$(cat "$g")" "$before"
 ( f0=$FAILS; . "$c"; eq "re-init: default conda env" "$CONDA_ENV" base
   eq "re-init: role menu defaults to the set role" "$ROLE" none; exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
@@ -106,7 +106,7 @@ answers=(
   ""         # conda: Enter = the new project env (no active env, deps listed)
   ""         # build command: the suggested one
   ""         # read-only
-  "" "" "" ""   # siblings, data, another ro, writable: none
+  "" ""      # siblings, writable: none
   y "$T/data/ds1" "" "" "" 2   # samples: Enter = all entries, any name, no seed, links
   ""         # port
   ""         # secrets
@@ -128,6 +128,68 @@ has "bucket suggested" "$out" "S3 buckets ml2datasets"
   eq "domains" "$ALLOW_DOMAINS" "generativelanguage.googleapis.com s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com"
   exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
 has "devbox reads ENV_SETUP" "$("$DEVBOX" config)" 'ENV_SETUP='
+
+# First run without --advanced: network, permissions, Claude home, shell and dotfiles not asked.
+export HOME="$T/home2"; mkdir -p "$HOME"; touch "$HOME/.bashrc" "$HOME/.tmux.conf"
+p="$T/ws/gamma"; mkdir -p "$p"; cd "$p" || exit 1; git init -q
+answers=(
+  ""         # GPU: all
+  n 2 n      # build image, login later, telegram
+  ""         # role: ml
+  "" ""      # conda: base, siblings: none
+  "" n "" "" ""   # writable, samples, port, secrets, domains
+  ""         # write: yes
+)
+out="$(printf '%s\n' "${answers[@]}" | SHELL=/usr/bin/zsh "$DEVBOX" init 2>&1)" || fail "init defaults: $out"
+g="$HOME/.config/devbox/default.conf"
+for q in "Containers' network" "When should Claude ask" "Even then" "history, sessions" "Your shell" "Your config to bring" "Another read-only"; do
+  eq "not asked: $q" "$(grep -c "$q" <<<"$out" || true)" 0
+done
+has "defaults said" "$out" "network: allowlist by IP; Claude asks: never, what still asks is approved"
+has "default: allowlist" "$(cat "$g")" "FIREWALL=1"
+has "default: never ask" "$(cat "$g")" "CLAUDE_ARGS=--dangerously-skip-permissions"
+has "default: approve" "$(cat "$g")" "APPROVALS=allow"
+has "default: Claude home apart" "$(cat "$g")" "CLAUDE_HOME=devbox"
+has "default: your shell" "$(cat "$g")" "LOGIN_SHELL=zsh"
+has "default: all your config" "$(cat "$g")" "DOTFILES=( .bashrc .tmux.conf )"
+has "data: told about --data" "$out" "devbox up --data DIR"
+( f0=$FAILS; . "$p/.devbox.conf"; eq "role ml by default" "${ROLE:-}" ml; exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
+
+# init --advanced on a set-up machine: the current settings are the defaults (Enter keeps them).
+printf 'CLAUDE_HOME=container\nLOGIN_SHELL=fish\nFIREWALL=proxy\n' >> "$g"
+out="$(printf '%s\n' "" "" "" "" "" "" n 2 n | "$DEVBOX" init --advanced 2>&1)" || true
+has "re-init keeps Claude home" "$(cat "$g")" "CLAUDE_HOME=container"
+has "re-init keeps shell" "$(cat "$g")" "LOGIN_SHELL=fish"
+has "re-init keeps network" "$(cat "$g")" "FIREWALL=proxy"
+
+# Flags + -y: nothing asked, every answer from the command line.
+export HOME="$T/home3"; mkdir -p "$HOME"; touch "$HOME/.bashrc"
+p="$T/ws/delta"; mkdir -p "$p"; cd "$p" || exit 1; git init -q
+out="$("$DEVBOX" init -y --gpus device=0,1 --network proxy --ask commands --claude-home container --shell fish \
+  --dotfiles none --login later --telegram no --conda-env ml --conda-mode rw --siblings alpha,nope \
+  --data "$T/data/ds2" --rw "$T/extra" --port 8888 --env-file "$HOME/.bashrc" --allow-domains "x.example.com" \
+  --ide none --role none </dev/null 2>&1)" || fail "init -y: $out"
+eq "-y: no menu shown" "$(grep -cE 'choice \[|numbers \(|\[Y/n\]|\[y/N\]' <<<"$out" || true)" 0
+g="$HOME/.config/devbox/default.conf"
+( f0=$FAILS; . "$g"
+  eq "flag: gpus list quoted for docker" "$GPUS" '"device=0,1"'
+  eq "flag: network" "$FIREWALL" proxy
+  eq "flag: ask" "$CLAUDE_ARGS" "--permission-mode acceptEdits"
+  eq "flag: Claude home" "$CLAUDE_HOME" container
+  eq "flag: shell" "$LOGIN_SHELL" fish
+  eq "flag: dotfiles none" "${DOTFILES[*]}" ""
+  exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
+( f0=$FAILS; . "$p/.devbox.conf"
+  eq "flag: conda env" "$CONDA_ENV" ml
+  eq "flag: conda mode" "$CONDA_MODE" rw
+  eq "flag: siblings + data" "${RO_MOUNTS[*]}" "$T/ws/alpha $T/data/ds2"
+  eq "flag: rw" "${RW_MOUNTS[*]}" "$T/extra"
+  eq "flag: port" "${PORTS[*]}" "127.0.0.1:8888:8888"
+  eq "flag: env file" "$ENV_FILE" "$HOME/.bashrc"
+  eq "flag: domains" "$ALLOW_DOMAINS" x.example.com
+  exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
+has "unknown sibling skipped" "$out" "no repo nope next to the project"
+has "login later" "$out" "later: devbox login"
 
 # uv projects get a uv build command: from the Makefile's `uv venv` (ml2modules), or uv.lock.
 mkdir -p "$T/uvmk" "$T/uvlock"; touch "$T/uvlock/uv.lock"

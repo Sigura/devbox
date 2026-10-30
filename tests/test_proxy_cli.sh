@@ -4,7 +4,7 @@
 . "$(dirname "$0")/lib.sh"
 echo "test_proxy_cli"
 
-mkdir -p "$T/bin" "$T/proj" "$T/conda"; (cd "$T/proj" && git init -q)
+mkdir -p "$T/bin" "$T/proj" "$T/conda"; (cd "$T/proj" && git init -q && touch README.md)   # not empty: no role template
 export STUB_LOG="$T/docker.log" STUB_STATE="$T/state" STUB_PROJ="$T/proj"; mkdir -p "$STUB_STATE"
 cat > "$T/bin/docker" <<'STUB'
 #!/usr/bin/env bash
