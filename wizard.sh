@@ -303,12 +303,15 @@ wizard_global() {
 
   if ! docker image inspect "$IMAGE" >/dev/null 2>&1 && { ! w_asks || w_yn "Build the devbox image now (a few minutes)?" Y; }; then build; fi
   if [ "$home" != host ] && [ ! -f "$CLAUDE_LOGIN_ENV" ]; then
-    local login=token
+    # The setup-token token can't load an organization's policy, so it keeps Telegram channels off
+    # (and overrides a later /login): with Telegram set up, /login in the container is the default.
+    local login=token def=1
+    [ ! -f "$TG_STATE/.env" ] || { login=later def=2; }
     if w_flag login; then login="${ANS[login]}"
     elif w_asks; then
-      case "$(w_pick "How should containers log in to Claude?" 1 \
-          "a long-lived token, made once with claude setup-token (recommended)" \
-          "log in inside the container on first attach")" in
+      case "$(w_pick "How should containers log in to Claude?" "$def" \
+          "a long-lived token, made once with claude setup-token (no Telegram: it keeps channels off)" \
+          "/login inside the container on first attach, once per machine (needed for Telegram)")" in
         a*) login=token ;; *) login=later ;;
       esac
     fi

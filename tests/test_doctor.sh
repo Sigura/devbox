@@ -60,6 +60,11 @@ eq "GPUS=none: no GPU check" "$(grep -c GPUs <<<"$out" || true)" 0
 mkdir -p "$HOME/.config/devbox"; echo 'CLAUDE_CODE_OAUTH_TOKEN=x' > "$HOME/.config/devbox/claude.env"
 out="$("$DEVBOX" doctor 2>&1)" && ok "all good: exit 0" || fail "all good: exit 0: $out"
 has "login token" "$out" "ok   Claude login: token from devbox login"
+# The token wins over a /login made in the container; doctor in ~ says it isn't a project.
+mkdir -p "$HOME/.claude-devbox/shared"; echo '{}' > "$HOME/.claude-devbox/shared/.credentials.json"
+has "token over /login" "$("$DEVBOX" doctor 2>&1 || true)" "which overrides the /login made in the container"
+rm "$HOME/.claude-devbox/shared/.credentials.json"
+has "doctor in ~" "$(cd "$HOME" && "$DEVBOX" doctor 2>&1 || true)" "not in a project folder ($HOME)"
 has "all good" "$out" "Nothing blocks devbox up."
 has "containers: none" "$out" "info containers: none yet"
 
@@ -166,7 +171,7 @@ has "ssh: docker context port" "$out" ":2222, docker context use "
 has "ssh: terminal attach" "$out" "info terminal from another machine: ssh -t $(id -un)@"
 has "ssh: attach with devbox's path" "$out" " -p 2222 'cd $T/proj && "
 has "tg: channels check" "$out" "claude --channels plugin:telegram@claude-plugins-official"
-has "tg: token may lack channels" "$out" "Works there: the devbox login token may not carry channels"
+has "tg + token: login fails" "$out" "FAIL Claude login: the devbox login token keeps Telegram off"
 has "gpus: CUDA numbering" "$out" "info GPUS=\"device=1\": host GPU 1 = cuda:0 in the containers"
 has "gpu load" "$out" "info GPU 1: NVIDIA RTX A6000, 20000 / 49140 MiB used, 87% busy; devbox: proj"
 eq "gpu 0: no devbox user" "$(grep -c 'GPU 0:.*devbox:' <<<"$out" || true)" 0

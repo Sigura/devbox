@@ -98,6 +98,82 @@ each problem. A wrong answer: `devbox restart --FLAG VALUE` changes it
 ([how](#setup-flags-and-changing-answers-later)), and `devbox init` runs the menus again. Both files
 are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every setting.
 
+## From a laptop, step by step
+The usual setup: the containers run on a GPU workstation, and you work from a laptop. Nothing runs
+on the laptop but VS Code and the Docker client, and nothing listens on a new port: everything goes
+over your normal SSH login to the workstation. Below, `ws` is the workstation's name in the laptop's
+`~/.ssh/config` and `~/project` the project's folder on the workstation.
+
+**Once per laptop**
+1. `ssh ws` works without a password prompt (an SSH key), and Docker's client is installed
+   (Docker Desktop, or just `docker-ce-cli`; no daemon needed).
+2. A Docker context, so the laptop's Docker drives the workstation's:
+   ```bash
+   docker context create ws --docker "host=ssh://ws" && docker context use ws
+   ```
+   `docker ps` now lists the workstation's containers; `docker context use default` switches back
+   to the laptop's own Docker. `client version … is too new` here means the workstation's Docker is
+   too old: see [Docker versions](#docker-versions-workstation-and-laptop).
+3. VS Code with the **Dev Containers** extension, and in your user settings (so your git
+   credentials stay out of the containers):
+   ```jsonc
+   "dev.containers.copyGitConfig": false,
+   "dev.containers.gitCredentialHelperConfigLocation": "none"
+   ```
+
+**Once per workstation** (`ssh ws`)
+1. devbox itself ([Quick start](#quick-start)): the clone and the `~/.local/bin/devbox` link.
+2. `devbox doctor`: each FAIL names its fix. It also warns when Docker there is too old for your
+   laptop's client.
+3. The first `devbox up` asks the machine questions. **Claude login: with Telegram, choose "log in
+   inside the container"**, not the token: the `devbox login` token can't load an organization's
+   policy, so Telegram stays off, and it overrides a later `/login` on every start.
+
+**First start of a project** (on the workstation)
+```bash
+cd ~/project                                  # always in the project folder, never in ~
+devbox up --data /mnt/ml2datasets/diseases/   # first time: the project's questions
+devbox attach                                 # Claude in tmux
+```
+A new, empty project starts with a role's agent template ([Roles](#roles-agent-templates-for-new-projects)):
+```bash
+mkdir ~/newproject && cd ~/newproject && git init
+devbox up --role ml     # the default: the ML template (hooks, skills, rules in .claude/)
+devbox up --role web    # a role without a template in ROLE_TEMPLATES adds nothing: no ML files
+```
+In Claude, `/login` once per machine (it prints a link: open it on the laptop, paste the code back).
+`/status` then shows your claude.ai login and, with Telegram, the channel as active; if it isn't,
+`/mcp` → reconnect `telegram`. `C-b d` leaves Claude running; closing the SSH session does too.
+
+**VS Code** (on the laptop), either way:
+- *Dev Containers: Attach to Running Container…* → the project's container (named after its folder),
+  then *File → Open Folder* → `~/project`'s full path (later *Open Recent*). One window, no SSH
+  window.
+- Or a *Remote-SSH* window to `ws`, and in its terminal `cd ~/project && devbox code`: it opens a
+  second window attached to the container (VS Code may ask you to pick the container first).
+
+Pick the project's container: the list also has **`devbox-tg`** (the Telegram daemon, one per
+machine) and **`devbox-proxy`** (with `FIREWALL=proxy`), devbox's own services. In the attached
+window the terminal is inside the container; `tmux attach -t claude` there is Claude's session.
+
+**Every day after that**: `ssh ws`, `cd ~/project && devbox up` (it only starts what's stopped), then
+VS Code's *Attach* (or *Open Recent*), or Telegram. `devbox ls` shows what runs.
+
+**What went wrong on the first real setup, and the fix**
+
+| You see | Why, and what to do |
+|---|---|
+| `client version 1.52 is too new. Maximum supported API version is 1.41` | Docker on the workstation is older than the laptop's client: upgrade it there ([Docker versions](#docker-versions-workstation-and-laptop)) |
+| Claude asks for `/login` on every start; `/status` shows `CLAUDE_CODE_OAUTH_TOKEN` | The `devbox login` token wins over `/login`: `rm ~/.config/devbox/claude.env`, `devbox restart`, `/login` once more |
+| `Channels are not currently available`, or `Organization policy: Couldn't load … (401)` | The same token. If it remains after `/login`: your claude.ai organization's Owner enables *Claude Code → Channels* |
+| `devbox: /home/you is not a project folder` | A new terminal starts in `~`: `cd ~/project` first |
+| `no such file or directory: ~/powerlevel10k/…` in the container's shell | Run `devbox restart` with a current devbox: what your rc file sources from `~` is mounted read-only ([dotfiles](#your-shell-and-dotfiles-login_shell-dotfiles)) |
+| `devbox code` does nothing | Run it in the Remote-SSH window's own terminal, or use *Attach* on the laptop |
+| `no sessions` from `devbox attach`, or `EACCES` for transcripts | An old devbox ran `docker exec` as root: update devbox |
+| `devbox tg logs`: `getUpdates 409` for a minute after a restart | The old daemon's request was still open at Telegram; it clears by itself. Lasting 409s: another program reads the same bot ([telegram/README.md](telegram/README.md)) |
+| `devbox tg setup`: `3 conflict(s); resolve …/merged.ts` | Fixed in a current devbox: update it and run `devbox tg setup` again |
+| `devbox tg setup` stops at "waiting up to 5 min" | You said yes to pairing another account: message the bot from it, or `Ctrl-C` |
+
 ## Commands
 | Per project (run in the project, or `devbox -n <container> …` from anywhere) | |
 |---|---|
@@ -105,7 +181,7 @@ are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every set
 | `devbox` | in a project: `devbox up`; in devbox's own clone: the first steps, nothing started |
 | `devbox init [setup flags]` | the first-run questions again; the current settings are the defaults (`--advanced` asks every one) |
 | `devbox approvals` | what still makes Claude ask in the container, how `APPROVALS` answers it, the last answers |
-| `devbox attach` / `sh` / `code` | tmux / login shell (`LOGIN_SHELL`) with conda / VS Code attached; a stopped container is started first |
+| `devbox attach` / `sh` / `code` | tmux / login shell (`LOGIN_SHELL`) with conda / VS Code attached; a stopped container is started first. Run them in the project folder (devbox refuses `~`); from a laptop see [step by step](#from-a-laptop-step-by-step) |
 | `devbox run -- CMD…` | long job in a new tmux window, log in `.devbox/logs/` |
 | `devbox job [--gpus G] -- CMD…` | full run in its own container (same env/mounts/GPU, no Claude), log in `.devbox/logs/`; `--gpus` for this job only |
 | `devbox jobs` | this project's jobs: state or exit code, start, run time, GPUs, log |
@@ -115,7 +191,7 @@ are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every set
 | `devbox mount SRC [rw]` / `umount NAME` | live-mount a folder at `/mnt/devbox/<name>` (sudo) |
 | `devbox ide list` / `import FILE\|code\|cursor` / `sync` | editor extensions for the container: show / add from a shared list or your editor's / install now |
 | `devbox restart [--rebuild] [setup flags]` / `stop` / `down` | recreate with `--continue`, so changed settings apply / stop / remove (history stays in `~/.claude`) |
-| `devbox doctor` | what a first run needs, one line each: Docker access, image vs this checkout, Claude login, Telegram (`tg check`), firewall/proxy, conda env, mounts, GPUs. Each FAIL names its fix; exit 1 if any. `info` lines: the sshd port for VS Code Remote-SSH, the `docker context create` line for VS Code on a laptop, Docker's API version (and a warning when it's too old for current clients, or when `docker-ce` comes from another Ubuntu release's repository), the `ssh -t … devbox attach` line for a terminal on another machine, what to check when Telegram channels are refused, CPUs/load/memory, free disk where Docker keeps images and volumes, each GPU's memory and load and which devbox containers have it, which host GPU is `cuda:N` in the containers (and, while running, what the container sees), the container's and jobs' CPU and memory, forwarded ports (or one taken on the host), the project's Telegram topic and job notices, every devbox container running or stopped (this project's in bold) |
+| `devbox doctor` | what a first run needs, one line each: Docker access, image vs this checkout, Claude login (fails on the `devbox login` token with Telegram, notes it when it overrides a `/login`), Telegram (`tg check`), firewall/proxy, conda env, mounts, GPUs. Each FAIL names its fix; exit 1 if any. `info` lines: the sshd port for VS Code Remote-SSH, the `docker context create` line for VS Code on a laptop, Docker's API version (and a warning when it's too old for current clients, or when `docker-ce` comes from another Ubuntu release's repository), the `ssh -t … devbox attach` line for a terminal on another machine, what to check when Telegram channels are refused, CPUs/load/memory, free disk where Docker keeps images and volumes, each GPU's memory and load and which devbox containers have it, which host GPU is `cuda:N` in the containers (and, while running, what the container sees), the container's and jobs' CPU and memory, forwarded ports (or one taken on the host), the project's Telegram topic and job notices, every devbox container running or stopped (this project's in bold) |
 | `devbox help` / `help CMD` / `CMD --help` | every command, with its options / just the lines about CMD |
 | `devbox --version` | this checkout's commit, and whether the image was built from it |
 
@@ -129,7 +205,7 @@ are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every set
 
 | Telegram ([setup](telegram/README.md)) | |
 |---|---|
-| `devbox login` | long-lived Claude login for containers (`claude setup-token`) |
+| `devbox login` | long-lived Claude login for containers (`claude setup-token`). Not with Telegram: it keeps channels off and overrides `/login`; there, `/login` in `devbox attach` once per machine (`doctor` fails on the mix) |
 | `devbox tg setup` | first run (also offered by `devbox init`): plugin, patch, token, topics, pairing, hooks; safe to re-run |
 | `devbox tg check` | token, topics on, paired chats, patch, daemon; what to do when one fails ([troubleshooting](telegram/README.md#troubleshooting)) |
 | settings | `TG_BOT=NAME` (`.devbox.conf`): a bot of its own for this project, then `devbox tg setup` in it; `TG_DAEMON=off`: no daemon container; `JOB_NOTIFY=off`: no message when a job ends |
@@ -250,7 +326,7 @@ extensions survive restarts and are shared by every container on the machine.
 **From another machine** (your laptop, with the containers on a workstation): there is no SSH into a
 container and no port to open. You SSH to the host, on its usual port, and reach the container from there.
 
-Step by step, the first time (`ws` is the workstation's name in your laptop's `~/.ssh/config`):
+The whole first-time setup is in [From a laptop, step by step](#from-a-laptop-step-by-step); in short:
 1. **Laptop, once:** a Docker context, so the laptop's Docker CLI drives the workstation's Docker
    over SSH (details below):
    ```bash
@@ -513,7 +589,7 @@ same flags, one line each.
 | Your shell in containers | `--shell bash\|zsh\|fish` | no: your `$SHELL` | `LOGIN_SHELL`, machine |
 | Your config to bring along | `--dotfiles all\|none\|'.bashrc .tmux.conf'` | no: `all` found in `~` (and the dotfiles repo they link into) | `DOTFILES`, machine |
 | Build the image now | — (`-y`: yes; `up` builds it anyway) | yes | — |
-| Claude login for containers | `--login token\|later` | yes | `devbox login` |
+| Claude login for containers (`later` = `/login` on first attach; needed for Telegram, and the default once Telegram is set up) | `--login token\|later` | yes | `devbox login` |
 | Set up Telegram | `--telegram yes\|no` | yes | `devbox tg setup` |
 | Agent template of an empty folder; `ml` also means an env without asking | `--role ml\|none\|…` | yes, in an empty folder (default `ml`) | `ROLE`, project |
 | Python env | `--conda-env new\|none\|PATH` (new: built in a container from the project's files with devbox's own conda; none: the image's Python; PATH: an env or venv folder, not one of your own conda's), `--env-setup CMD` (the build command; implies new) | role `ml`: no, `new`; other roles: yes | `CONDA_ENV`, `ENV_SETUP`, project |

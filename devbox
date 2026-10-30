@@ -7,10 +7,14 @@
 #
 #   devbox                                          in a project: devbox up; in devbox's own clone: the first steps
 #   devbox init [SETUP OPTS]                        menus for machine + project settings (first `up` runs it)
-#   devbox login                                    long-lived Claude login for containers (claude setup-token)
+#   devbox login                                    long-lived Claude login for containers (claude setup-token);
+#                                                   not with Telegram: it keeps channels off and overrides
+#                                                   /login (there: /login in the attached Claude, once per machine)
 #   devbox doctor                                   what a first run needs: docker, image vs this checkout, Claude login,
 #                                                   Telegram, network, conda env, mounts, GPUs; each FAIL says the fix.
-#                                                   Also (info): sshd port for VS Code Remote-SSH, CPU/memory/disk,
+#                                                   Also (info): sshd port for VS Code Remote-SSH, the docker
+#                                                   context line for a laptop, Docker's API version (warns when
+#                                                   too old for a laptop's client), dotfiles sourced from ~, CPU/memory/disk,
 #                                                   each GPU's load and user, which host GPU is cuda:N in the
 #                                                   containers, the container's CPU/memory, ports, Telegram topic,
 #                                                   every devbox container running/stopped (this project's in bold)
@@ -42,7 +46,8 @@
 #                                               container / the host's (CLAUDE_HOME)
 #       --shell bash|zsh|fish                   your shell in the containers; default your $SHELL
 #       --dotfiles all|none|'.bashrc .vimrc'    your config, read-only; default all found in ~
-#       --login token|later                     Claude login: a long-lived token now / on first attach
+#       --login token|later                     Claude login: a long-lived token now / /login on first attach
+#                                               (later: needed for Telegram; the token keeps channels off)
 #       --telegram yes|no                       set up Telegram now
 #      project (.devbox.conf):
 #       --role ml|none|NAME                     agent template of an empty folder (default ml); ml also
@@ -61,7 +66,9 @@
 #       --ide project|all|none|ID,ID            editor extensions; default those for the project's languages
 #   devbox [-s NAME] attach                         attach to tmux (detach: C-b d); starts a stopped container
 #   devbox [-s NAME] sh                             login shell (LOGIN_SHELL) with conda env
-#   devbox [-s NAME] code                           open VS Code attached to the container (Dev Containers)
+#   devbox [-s NAME] code                           open VS Code attached to the container (Dev Containers);
+#                                                   over SSH: in a Remote-SSH window's terminal only. From a
+#                                                   laptop, simpler: docker context + Attach (below)
 #   devbox [-s NAME] run -- CMD...                  long job in a new tmux window, log in .devbox/logs
 #   devbox [-s NAME] job [--gpus G] -- CMD...       full run in its own container: same env/mounts/GPU, no Claude;
 #                                                   --gpus overrides GPUS for this job (device=1, device=0,1, none)
@@ -109,6 +116,16 @@
 #         devbox net denied            hosts the proxy refused for this project's containers
 #         devbox net log [-f]          every request: ALLOW/DENY, container, host
 #         devbox net up|down|status    the proxy container (`up` starts it on demand)
+# From a laptop (README: From a laptop, step by step); ws = the workstation in ~/.ssh/config:
+#         laptop, once      docker context create ws --docker "host=ssh://ws" && docker context use ws
+#         workstation       cd ~/project && devbox up --data DIR   (always in the project folder, never ~)
+#                           a new, empty project: devbox up --role ml (the default ML template), or
+#                           --role web etc.: a role without a template in ROLE_TEMPLATES adds nothing
+#                           devbox attach, then /login once per machine (with Telegram: not devbox login)
+#         laptop VS Code    Dev Containers: Attach to Running Container… → the project's container
+#                           (devbox-tg and devbox-proxy in that list are devbox's services), then Open Folder
+#         laptop terminal   ssh -t ws 'cd ~/project && ~/.local/bin/devbox attach'   (C-b d detaches)
+#         workstation's Docker too old for the laptop ("client version … is too new"): upgrade it there
 set -euo pipefail
 shopt -s extglob
 
@@ -1657,6 +1674,7 @@ doctor() {
   echo "devbox doctor${NAME:+ for $b$NAME$r} ($PROJECT):"
   if [ -f "$HOME/.config/devbox/default.conf" ]; then d_ok "machine settings: ~/.config/devbox/default.conf"
   else d_note "no ~/.config/devbox/default.conf yet: the first devbox up asks (or devbox init)"; fi
+  case "$PROJECT" in "$HOME"|/) d_note "not in a project folder ($PROJECT): cd ~/<project> and devbox doctor again for the project's checks" ;; esac
   if [ -n "$NAME" ]; then
     if [ -f "$PROJECT/.devbox.conf" ]; then d_ok "project settings: .devbox.conf"
     else d_note "no .devbox.conf yet: the first devbox up here asks (or devbox init)"; fi
@@ -1709,7 +1727,14 @@ doctor() {
   elif [ "$CLAUDE_HOME" = host ]; then
     if [ -s "$HOME/.claude/.credentials.json" ]; then d_ok "Claude login: ~/.claude (CLAUDE_HOME=host)"
     else d_fail "Claude login: none in ~/.claude (CLAUDE_HOME=host): run claude on the host and /login"; fi
-  elif grep -qs '^CLAUDE_CODE_OAUTH_TOKEN=.' "$CLAUDE_LOGIN_ENV"; then d_ok "Claude login: token from devbox login ($CLAUDE_LOGIN_ENV)"
+  elif grep -qs '^CLAUDE_CODE_OAUTH_TOKEN=.' "$CLAUDE_LOGIN_ENV"; then
+    # The setup-token token can't load an organization's policy (401), so Claude keeps channels
+    # off; and as an env var it wins over a /login made in the container, on every start.
+    if [ -f "$TG_STATE/.env" ] && [ "$TG_DAEMON" != off ]; then
+      d_fail "Claude login: the devbox login token keeps Telegram off (Channels are not currently available) and overrides /login: rm $CLAUDE_LOGIN_ENV, devbox restart, then /login in devbox attach"
+    elif [ -s "$(claude_home)/.credentials.json" ]; then
+      d_note "Claude login: token from devbox login, which overrides the /login made in the container ($(claude_home)): rm $CLAUDE_LOGIN_ENV and devbox restart to use that login"
+    else d_ok "Claude login: token from devbox login ($CLAUDE_LOGIN_ENV)"; fi
   elif [ -s "$(claude_home)/.credentials.json" ]; then d_ok "Claude login: logged in inside a container ($(claude_home))"
   else d_fail "Claude login: none for containers (CLAUDE_HOME=$CLAUDE_HOME): devbox login"; fi
 
@@ -1718,9 +1743,6 @@ doctor() {
     # Telegram rides on claude --channels, which Claude Code can refuse for the account.
     d_info "Telegram: if Claude says \"Channels are not currently available\", try on the host: claude --channels plugin:telegram@claude-plugins-official."
     d_info "  Refused there too: a claude.ai Team/Enterprise Owner enables Organization settings → Claude Code → Channels."
-    if [ "$CLAUDE_HOME" != host ] && grep -qs '^CLAUDE_CODE_OAUTH_TOKEN=.' "$CLAUDE_LOGIN_ENV"; then
-      d_info "  Works there: the devbox login token may not carry channels; /login in the container, then rm $CLAUDE_LOGIN_ENV and devbox restart"
-    fi
   elif [ "$TG_DAEMON" = off ]; then d_note "Telegram: off (TG_DAEMON=off)"
   else
     d_note "Telegram: not set up (optional). In @BotFather: /newbot, copy the token, turn on topics (Bot Settings → Threaded Mode);"
