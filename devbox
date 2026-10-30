@@ -775,7 +775,7 @@ tg_up() {
   need_image
   local a=(run -d --init --name "$TG_NAME" --hostname "$TG_NAME" --restart unless-stopped
     --label devbox.tg=1 --label devbox.tg.state="$TG_STATE"
-    --security-opt no-new-privileges --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add CHOWN
+    --security-opt no-new-privileges --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add CHOWN --cap-add KILL
     --memory 512m --pids-limit 256
     -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)"
     -e TELEGRAM_STATE_DIR="$TG_STATE"
@@ -807,7 +807,7 @@ tg_setup() {
   need_image
   docker rm -f "$TG_NAME" >/dev/null 2>&1 || true
   local a=(run --rm -i --init --name "$TG_NAME-setup" --hostname "$(hostname)"
-    --security-opt no-new-privileges --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add CHOWN
+    --security-opt no-new-privileges --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add CHOWN --cap-add KILL
     -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)"
     -e CLAUDE_CONFIG_DIR="$HOME/.claude" -e TELEGRAM_STATE_DIR="$TG_STATE" -e TERM=xterm-256color
     -v "$HOME/.claude:$HOME/.claude")
@@ -866,7 +866,7 @@ proxy_up() {
   need_image
   docker run -d --init --name "$PROXY_NAME" --hostname "$PROXY_NAME" --restart unless-stopped \
     --network "$PROXY_NET" --label devbox.proxy=1 \
-    --security-opt no-new-privileges --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add CHOWN \
+    --security-opt no-new-privileges --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add CHOWN --cap-add KILL \
     --memory 256m --pids-limit 256 \
     -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)" \
     -e DEVBOX_PROXY_DIR="$PROXY_DIR" -v "$PROXY_DIR:$PROXY_DIR" \
@@ -970,7 +970,7 @@ claude_login() {
   need_image
   echo "devbox: claude setup-token opens a login link; copy the token it prints at the end." >&2
   docker run --rm -it --init --security-opt no-new-privileges --cap-drop ALL \
-    --cap-add SETUID --cap-add SETGID --cap-add CHOWN \
+    --cap-add SETUID --cap-add SETGID --cap-add CHOWN --cap-add KILL \
     -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)" \
     "$IMAGE" claude setup-token || true
   local tok; read -r -s -p "  Paste the token (Enter to skip): " tok; echo >&2
@@ -1003,7 +1003,7 @@ box_args() {
   a+=(--init --label devbox.project="$PROJECT"
     --security-opt no-new-privileges --cap-drop ALL --pids-limit 8192 --shm-size "$SHM_SIZE"
     -w "$PROJECT" -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)"
-    --cap-add SETUID --cap-add SETGID --cap-add CHOWN -e TERM=xterm-256color -e TZ="$(cat /etc/timezone 2>/dev/null || echo UTC)"
+    --cap-add SETUID --cap-add SETGID --cap-add CHOWN --cap-add KILL -e TERM=xterm-256color -e TZ="$(cat /etc/timezone 2>/dev/null || echo UTC)"
     -e DEVBOX_PROJECT="$PROJECT" -e DEVBOX_CONDA_ROOT="$CONDA_ROOT" -e CONDA_PKGS_DIRS="$HOME/.cache/conda/pkgs"
     -v "$PROJECT:$PROJECT"
     -v "devbox-cache-$(id -un):$HOME/.cache")

@@ -158,7 +158,7 @@ Keep VS Code *workspace trust* on for the host window. A Claude-edited `.vscode/
 
 ## 4. Security model, and what you may have missed
 
-What the container **cannot** do: read your home (except the mounts), `~/.ssh`, `~/.aws`, other repos, or the docker socket. It can't write datasets, and it can't reach arbitrary hosts (`FIREWALL=1`). It runs with all capabilities dropped and `no-new-privileges`.
+What the container **cannot** do: read your home (except the mounts), `~/.ssh`, `~/.aws`, other repos, or the docker socket. It can't write datasets, and it can't reach arbitrary hosts (`FIREWALL=1`). It runs with all capabilities dropped and `no-new-privileges`. Only the root start-up keeps a few (`SETUID`/`SETGID`/`CHOWN` to become you, `KILL` so tini can pass `docker stop`'s SIGTERM to your processes); your processes have none.
 
 Escape vectors that remain, and the mitigation for each:
 

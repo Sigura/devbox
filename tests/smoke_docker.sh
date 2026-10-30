@@ -131,7 +131,10 @@ else
   if ux curl -sS -m 15 -o /dev/null https://example.com; then ok "open egress"; else fail "open egress"; fi
 fi
 
-"$DEVBOX" stop >/dev/null && "$DEVBOX" up </dev/null >/dev/null
+# docker stop's SIGTERM reaches your processes: tini (root) needs KILL to signal another uid.
+"$DEVBOX" stop >/dev/null
+eq "stop: tini forwards the signal" "$(docker logs "$NAME" 2>&1 | grep -c 'forwarding signal' || true)" 0
+"$DEVBOX" up </dev/null >/dev/null
 for _ in $(seq 30); do ux tmux has-session -t claude 2>/dev/null && break; sleep 2; done
 ux tmux has-session -t claude 2>/dev/null && ok "stop + up restarts" || fail "stop + up restarts"
 

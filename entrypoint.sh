@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# PID 1 (under docker --init), starts as root with only SETUID/SETGID/CHOWN (+NET_ADMIN/NET_RAW
-# for the firewall): creates the host user (DEVBOX_UID/GID/USER, HOME), applies the optional
+# PID 1 (under docker --init), starts as root with only SETUID/SETGID/CHOWN/KILL (KILL: tini,
+# root, forwards docker stop's SIGTERM to your processes; +NET_ADMIN/NET_RAW for the firewall): creates the host user (DEVBOX_UID/GID/USER, HOME), applies the optional
 # egress firewall, then drops to that user for good and runs session.sh, or the given command
 # (the Telegram daemon container).
 set -euo pipefail
