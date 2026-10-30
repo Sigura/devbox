@@ -54,15 +54,18 @@ RUN arch="$(uname -m)"; case "$arch" in x86_64) go=amd64 ;; aarch64) go=arm64 ;;
 ARG NVIM_VERSION=latest
 ARG EZA_VERSION=latest
 ARG ATUIN_VERSION=latest
+# "URL SHA256" of each asset, when devbox build looked them up on the host (with $GITHUB_TOKEN, which
+# so never enters the build); empty: looked up here, anonymously. No build secret, so no BuildKit needed.
+ARG NVIM_ASSET=""
+ARG EZA_ASSET=""
+ARG ATUIN_ASSET=""
 COPY gh-release.sh /usr/local/share/devbox/
-# github_token (optional build secret; devbox build passes $GITHUB_TOKEN): the release lookups go
-# through the GitHub API, whose unauthenticated limit shared CI runners run out of.
-RUN --mount=type=secret,id=github_token arch="$(uname -m)" gr=/usr/local/share/devbox/gh-release.sh; nvarch="$arch"; [ "$arch" != aarch64 ] || nvarch=arm64; \
-    $gr neovim/neovim "$NVIM_VERSION" "^nvim-linux-$nvarch\\.tar\\.gz\$" /tmp/nvim.tgz \
+RUN arch="$(uname -m)" gr=/usr/local/share/devbox/gh-release.sh; nvarch="$arch"; [ "$arch" != aarch64 ] || nvarch=arm64; \
+    $gr neovim/neovim "$NVIM_VERSION" "^nvim-linux-$nvarch\\.tar\\.gz\$" /tmp/nvim.tgz $NVIM_ASSET \
     && mkdir -p /opt/nvim && tar -xzf /tmp/nvim.tgz -C /opt/nvim --strip-components=1 \
     && ln -s /opt/nvim/bin/nvim /usr/local/bin/nvim && nvim --version \
-    && $gr eza-community/eza "$EZA_VERSION" "^eza_$arch-unknown-linux-gnu\\.tar\\.gz\$" /tmp/eza.tgz \
-    && $gr atuinsh/atuin "$ATUIN_VERSION" "^atuin-$arch-unknown-linux-gnu\\.tar\\.gz\$" /tmp/atuin.tgz \
+    && $gr eza-community/eza "$EZA_VERSION" "^eza_$arch-unknown-linux-gnu\\.tar\\.gz\$" /tmp/eza.tgz $EZA_ASSET \
+    && $gr atuinsh/atuin "$ATUIN_VERSION" "^atuin-$arch-unknown-linux-gnu\\.tar\\.gz\$" /tmp/atuin.tgz $ATUIN_ASSET \
     && for t in eza atuin; do mkdir "/tmp/$t" && tar -xzf "/tmp/$t.tgz" -C "/tmp/$t" \
          && install -m 755 "$(find "/tmp/$t" -type f -name "$t" | head -1)" "/usr/local/bin/$t" && "$t" --version || exit 1; done \
     && rm -rf /tmp/nvim.tgz /tmp/eza /tmp/eza.tgz /tmp/atuin /tmp/atuin.tgz

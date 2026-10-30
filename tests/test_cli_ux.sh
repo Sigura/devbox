@@ -91,6 +91,19 @@ eq "prune --dry-run removes nothing" "$(grep -cE '^docker (rm|rmi|volume|image p
 has "prune -y removes" "$(cat "$STUB_LOG")" "docker rm sleepy"
 has "prune: bad option" "$("$DEVBOX" prune --cash 2>&1 || true)" "prune [--cache] [--dry-run] [-y]"
 
+# build: plain docker build (no BuildKit, no build secret); with GITHUB_TOKEN the release lookups run
+# on the host and only "URL SHA256" goes in; without, the build looks them up itself.
+: > "$STUB_LOG"; "$DEVBOX" build >/dev/null 2>&1
+eq "build: no secret, no lookups" "$(grep -cE -- '--secret|_ASSET=' "$STUB_LOG" || true)" 0
+printf '#!/bin/sh\necho "https://dl/$2 abc123"\n' > "$T/gr"; chmod +x "$T/gr"
+cp -r "$ROOT" "$T/devbox-copy" 2>/dev/null; cp "$T/gr" "$T/devbox-copy/gh-release.sh"
+: > "$STUB_LOG"; GITHUB_TOKEN=tok "$T/devbox-copy/devbox" build --build-arg NVIM_VERSION=v0.11.4 >/dev/null 2>&1
+b="$(grep '^docker build' "$STUB_LOG")"
+has "token: neovim resolved on the host" "$b" "NVIM_ASSET=https://dl/neovim/neovim abc123"
+has "token: atuin resolved on the host" "$b" "ATUIN_ASSET=https://dl/atuinsh/atuin abc123"
+eq "token: never in the build" "$(grep -c tok "$STUB_LOG" || true)" 0
+eq "no BuildKit-only syntax in the Dockerfile" "$(grep -c -- '--mount' "$ROOT/Dockerfile")" 0
+
 # First `up` with no terminal and no settings: says it uses the defaults.
 out="$("$DEVBOX" up 2>&1 </dev/null || true)"
 has "no settings: note" "$out" "no settings yet (no terminal for the menus)"

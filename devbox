@@ -351,24 +351,35 @@ mine() {
 image_files() { echo Dockerfile; awk '/^COPY/ {for (i = 2; i < NF; i++) if ($i !~ /^--/) print $i}' "$DEVBOX_DIR/Dockerfile"; }
 image_inputs() { (cd "$DEVBOX_DIR" && image_files | xargs sha256sum) | sha256sum | cut -c1-16; }
 
+# Plain `docker build`: no BuildKit needed. With $GITHUB_TOKEN (and jq) the release lookups of
+# gh-release.sh run here, authenticated, and only their public "URL SHA256" goes into the build; without,
+# the build looks them up anonymously (fine at home, short of the limit on shared CI runners).
 build() {
   local tag; tag="$IMAGE_REPO:$(date +%Y%m%d-%H%M)"
-  # A GitHub token, if you have one in the env, makes the release lookups authenticated (a build
-  # secret: it never ends up in the image or its history).
-  [ -z "${GITHUB_TOKEN:-}" ] || set -- --secret id=github_token,env=GITHUB_TOKEN "$@"
-  docker build --build-arg BASE="$BASE" \
-    ${CLAUDE_VERSION:+--build-arg CLAUDE_VERSION="$CLAUDE_VERSION"} \
-    --label devbox.image=1 --label devbox.inputs="$(image_inputs)" -t "$tag" -t "$IMAGE" "$@" "$DEVBOX_DIR"
+  local a=(build --build-arg BASE="$BASE" ${CLAUDE_VERSION:+--build-arg CLAUDE_VERSION="$CLAUDE_VERSION"}
+    --label devbox.image=1 --label devbox.inputs="$(image_inputs)" -t "$tag" -t "$IMAGE")
+  if [ -n "${GITHUB_TOKEN:-}" ] && command -v jq >/dev/null && command -v curl >/dev/null; then
+    local arch nvarch x nv=latest ez=latest at=latest gr="$DEVBOX_DIR/gh-release.sh" nva eza ata
+    arch="$(uname -m)"; nvarch="$arch"; [ "$arch" != aarch64 ] || nvarch=arm64
+    for x in "$@"; do case "$x" in NVIM_VERSION=*) nv="${x#*=}" ;; EZA_VERSION=*) ez="${x#*=}" ;; ATUIN_VERSION=*) at="${x#*=}" ;; esac; done
+    nva="$("$gr" --resolve neovim/neovim "$nv" "^nvim-linux-$nvarch\\.tar\\.gz\$")" \
+      && eza="$("$gr" --resolve eza-community/eza "$ez" "^eza_$arch-unknown-linux-gnu\\.tar\\.gz\$")" \
+      && ata="$("$gr" --resolve atuinsh/atuin "$at" "^atuin-$arch-unknown-linux-gnu\\.tar\\.gz\$")" \
+      || die "build: can't look up the neovim/eza/atuin releases on api.github.com"
+    a+=(--build-arg "NVIM_ASSET=$nva" --build-arg "EZA_ASSET=$eza" --build-arg "ATUIN_ASSET=$ata")
+  fi
+  docker "${a[@]}" "$@" "$DEVBOX_DIR"
   echo "devbox: built $tag (= $IMAGE)"
 }
 
-# The image, built first (with a word on why it takes a while) when it isn't there yet.
 # The image, built first when it is missing or (ours only, not a custom IMAGE) older than this checkout.
 need_image() {
+  local have
   if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
     echo "devbox: no image $IMAGE yet; building it first (a few minutes)" >&2
   elif [ "$IMAGE" = "$IMAGE_REPO:latest" ] \
-       && [ "$(docker image inspect -f '{{index .Config.Labels "devbox.inputs"}}' "$IMAGE")" != "$(image_inputs)" ]; then
+       && have="$(docker image inspect -f '{{index .Config.Labels "devbox.inputs"}}' "$IMAGE")" \
+       && [ -n "$have" ] && [ "$have" != "<no value>" ] && [ "$have" != "$(image_inputs)" ]; then   # unlabelled: can't tell
     echo "devbox: $IMAGE was built from older files than $DEVBOX_DIR has; building it again first (a few minutes)" >&2
   else return 0; fi
   build >&2
