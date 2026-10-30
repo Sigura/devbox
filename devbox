@@ -89,6 +89,9 @@
 #         devbox images                image tags, size, used by
 #         devbox prune [--cache] [--dry-run] [-y]   remove stopped containers, unused old tags, stale
 #                                      mount dirs; lists them and asks first on a terminal
+#         devbox clean [--dry-run] [-y]   stop and remove ALL devbox containers (projects, jobs, Telegram
+#                                      daemon, proxy) and images; volumes and ~/.claude stay. Lists
+#                                      them and asks first on a terminal
 # Telegram (topic mode, telegram/): one bot, one daemon container, a topic per project
 #         devbox tg setup              first run: plugin, patch, token, topics, pairing, hooks (interactive);
 #                                      safe to re-run. Before it, in @BotFather: /newbot (a name, then a
@@ -118,7 +121,7 @@ label() { docker inspect -f "{{index .Config.Labels \"$2\"}}" "$1"; }
 all_boxes() { docker ps -a --filter label=devbox=1 --format '{{.Names}}' | sort; }
 all_jobs() { docker ps -a --filter label=devbox.job=1 --format '{{.Names}}' | sort; }
 COMMANDS="up attach sh code run job jobs setup samples restart stop down logs mount umount config approvals doctor \
-init login ide ls stats build upgrade images prune tg net help"
+init login ide ls stats build upgrade images prune clean tg net help"
 
 # `devbox CMD --help`: the header lines about CMD (its line and the indented ones under it).
 cmd_help() {
@@ -226,7 +229,7 @@ case " $COMMANDS version _job-notify " in
      die "unknown command '$cmd'${s:+; did you mean: $s?} (devbox help lists them)" ;;
 esac
 case "$cmd" in
-  prune|upgrade|stop|down|restart)
+  prune|clean|upgrade|stop|down|restart)
     rest=(); for x in "$@"; do case "$x" in -y|--yes) YES=1 ;; *) rest+=("$x") ;; esac; done
     set -- ${rest[@]+"${rest[@]}"} ;;
 esac
@@ -242,6 +245,7 @@ if [ "${1:-}" = --all ]; then
       for c in $boxes; do
         "$SELF" -n "$c" "$cmd" "$@" || rc=1
       done; exit $rc ;;
+    clean) shift ;;   # clean is always every container
     *) die "--all works with stop, down, restart" ;;
   esac
 fi
@@ -322,7 +326,7 @@ IMAGE="${IMAGE:-$IMAGE_REPO:latest}"
 # Container name = project folder name (+ -session); CONTAINER_NAME in .devbox.conf overrides it.
 NAME="${CONTAINER_NAME:-$(basename "$PROJECT")}${SESSION:+-$SESSION}"
 NAME="$(printf '%s' "$NAME" | tr -c 'a-zA-Z0-9_.-' '-' | sed 's/^[^a-zA-Z0-9]*//')"
-case "$cmd" in build|upgrade|ls|stats|images|prune|tg|login|net|doctor|version) ;;   # fleet commands work from any dir
+case "$cmd" in build|upgrade|ls|stats|images|prune|clean|tg|login|net|doctor|version) ;;   # fleet commands work from any dir
   *) [ -n "$NAME" ] || die "can't make a container name from $PROJECT; set CONTAINER_NAME" ;; esac
 LIVE_DIR="$HOME/.devbox/mounts/$NAME"
 
@@ -437,6 +441,33 @@ prune() {
   if [ "${1:-}" = --cache ]; then
     docker volume rm "devbox-cache-$(id -un)" "devbox-vscode-$(id -un)" "devbox-cursor-$(id -un)" >/dev/null && echo "devbox: removed cache volumes"
   fi
+}
+
+# clean: every devbox container (projects, jobs, env builds, Telegram daemon, proxy), running or not,
+# every devbox image, and the proxy network. Volumes (conda, envs, caches) and ~/.claude stay.
+DEVBOX_KINDS="devbox devbox.job devbox.setup devbox.tg devbox.proxy"
+clean_containers() {
+  local k; for k in $DEVBOX_KINDS; do docker ps -a --filter "label=$k=1" --format '{{.Names}}'; done | sort -u
+}
+clean_images() {
+  { docker images "$IMAGE_REPO" --format '{{.Tag}}' | grep -vx '<none>' | sed "s|^|$IMAGE_REPO:|" || true
+    docker images -q --filter label=devbox.image=1 --filter dangling=true; } | sort -u
+}
+clean() {
+  local c i rc=0
+  for c in $(clean_containers); do
+    if docker rm -f "$c" >/dev/null; then echo "devbox: removed $c"; else rc=1; fi
+  done
+  for i in $(clean_images); do
+    if docker rmi "$i" >/dev/null; then echo "devbox: removed image $i"; else rc=1; fi
+  done
+  if docker network inspect "$PROXY_NET" >/dev/null 2>&1; then
+    docker network rm "$PROXY_NET" >/dev/null && echo "devbox: removed network $PROXY_NET" || rc=1
+  fi
+  rm -rf "$HOME"/.devbox/plugins/*/ "$PROXY_DIR"/clients/*
+  for d in "$HOME"/.devbox/mounts/*/; do rmdir "$d" 2>/dev/null || true; done
+  echo "devbox: volumes kept (conda, envs, caches): docker volume ls --filter label=devbox.volume=1; devbox build makes a new image"
+  return $rc
 }
 
 # Fills $SAMPLES_DEST/<DIR name>/ with the top-level entries of DIR (N random ones when N is set) and writes SAMPLES.txt
@@ -1706,7 +1737,7 @@ up() {
 # Commands that talk to Docker say so up front when it can't be reached, instead of its raw error
 # followed by a wrong hint ("not running").
 case "$cmd" in
-  build|upgrade|ls|stats|images|prune|login|up|attach|sh|code|run|job|jobs|setup|restart|stop|down|logs) need_docker ;;
+  build|upgrade|ls|stats|images|prune|clean|login|up|attach|sh|code|run|job|jobs|setup|restart|stop|down|logs) need_docker ;;
   tg)  case "${1:-check}" in setup|up|down|restart|status|logs) need_docker ;; esac ;;
   net) case "${1:-status}" in up|down|status) need_docker ;; esac ;;
   ide) [ "${1:-list}" != sync ] || need_docker ;;
@@ -1811,6 +1842,15 @@ case "$cmd" in
   ls)      ls_boxes ;;
   stats)   stats ;;
   images)  images ;;
+  clean)   dry=0
+           for x in "$@"; do case "$x" in --dry-run) dry=1 ;; *) die "clean [--dry-run] [-y]" ;; esac; done
+           boxes="$(clean_containers)" imgs="$(clean_images)"
+           [ -n "$boxes$imgs" ] || { echo "devbox: no devbox containers or images"; exit 0; }
+           for c in $boxes; do echo "  container $c ($(docker inspect -f '{{.State.Status}}' "$c"))"; done
+           for i in $imgs; do echo "  image $i"; done
+           [ "$dry" = 0 ] || exit 0
+           confirm "devbox: stop and remove $(wc -w <<<"$boxes") containers and $(wc -w <<<"$imgs") images?" || exit 1
+           clean ;;
   prune)   dry=0 cache=0
            for x in "$@"; do case "$x" in --dry-run) dry=1 ;; --cache) cache=1 ;; *) die "prune [--cache] [--dry-run] [-y]" ;; esac; done
            plan="$(prune_plan "$cache")"

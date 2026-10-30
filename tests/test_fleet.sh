@@ -67,4 +67,18 @@ has "prune old tag" "$out" "devbox-claude:20261001-0800"
 eq "prune keeps 2 newest" "$(grep -c '^docker rmi' "$STUB_LOG")" 1
 [ ! -d "$HOME/.devbox/mounts/ghost" ] && ok "prune stale mount dir" || fail "prune stale mount dir"
 [ -d "$HOME/.devbox/mounts/alpha" ] && ok "prune keeps live mount dir" || fail "prune keeps live mount dir"
+
+# clean: lists everything, removes nothing on --dry-run; then every container (running too) and every tag.
+: > "$STUB_LOG"; out="$("$DEVBOX" clean --dry-run)"
+has "clean plan: running" "$out" "container alpha (running)"
+has "clean plan: image" "$out" "image devbox-claude:latest"
+eq "clean --dry-run removes nothing" "$(grep -cE '^docker (rm|rmi|network rm)' "$STUB_LOG" || true)" 0
+: > "$STUB_LOG"; out="$("$DEVBOX" clean -y)"
+eq "clean removes each container once" "$(grep -c '^docker rm -f' "$STUB_LOG")" 2
+has "clean removes running" "$(cat "$STUB_LOG")" "docker rm -f alpha"
+eq "clean removes every tag" "$(grep -c '^docker rmi devbox-claude:' "$STUB_LOG")" 4
+has "clean removes network" "$(cat "$STUB_LOG")" "docker network rm devbox-net"
+eq "clean keeps volumes" "$(grep -c '^docker volume rm' "$STUB_LOG" || true)" 0
+has "clean --all is clean" "$("$DEVBOX" clean --all --dry-run)" "container alpha"
+has "clean: bad option" "$("$DEVBOX" clean --force 2>&1 || true)" "clean [--dry-run] [-y]"
 done_

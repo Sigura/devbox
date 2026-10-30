@@ -44,7 +44,7 @@ Same image, other containers:
 
 Files (in this folder):
 - `Dockerfile`: **one image for all projects and users** (`devbox-claude:latest`). Ubuntu matching the host, node + Claude Code pinned, Bun (Telegram plugin), uv (pinned `UV_VERSION`, from its GitHub release with the release's sha256), tmux, git-lfs, ffmpeg, EGL. `entrypoint.sh` creates your user (uid/gid/home) at container start.
-- `devbox`: host CLI. Per project: `up / attach / sh / code / run / job / jobs / setup / restart / stop / down / mount / samples / ide`. Fleet: `ls / stats / images / build / upgrade / prune`, `stop|down|restart --all`, `tg …`, `net …`. `devbox help` lists them.
+- `devbox`: host CLI. Per project: `up / attach / sh / code / run / job / jobs / setup / restart / stop / down / mount / samples / ide`. Fleet: `ls / stats / images / build / upgrade / prune / clean`, `stop|down|restart --all`, `tg …`, `net …`. `devbox help` lists them.
 - `wizard.sh` (first-run menus), `ide.sh` (editor extensions), sourced by `devbox`.
 - `entrypoint.sh`, `session.sh`, `profile.sh`, `firewall.sh`, `tg-claude.sh` (yours, unchanged), `ide-sync.sh` (`devbox-ide-sync` in the image).
 - `allowlist.txt`: hosts every container may reach, for both firewall modes. `proxy/devbox-proxy.mjs`: the egress proxy.
@@ -118,6 +118,7 @@ Docker can't add mounts to a running container. Two options:
 | `devbox doctor` | What a first run needs, with the fix for each failure. The image carries a `devbox.inputs` label (hash of the Dockerfile and what it COPYs), so doctor knows whether it matches this checkout without comparing clocks; older images without the label are compared with the last commit to those files. |
 | `devbox images` | Tags, size, age, and which containers use each. |
 | `devbox prune [--cache]` | Removes stopped devbox containers and dated tags beyond the newest `KEEP_IMAGES=2` (tags still in use are kept), plus stale live-mount dirs. `--cache` also drops the pip/torch/VS Code cache volumes. |
+| `devbox clean` | Stops and removes every devbox container (labels `devbox`, `devbox.job`, `devbox.setup`, `devbox.tg`, `devbox.proxy`) and every `devbox-claude` tag, plus the proxy network. Volumes and `~/.claude` stay, so a `devbox build` + `up` starts over with the same envs and history. |
 
 `stop` vs `down`: `stop` keeps the container, so `up` restarts it in a second with the same mounts. `down` removes it. Nothing is lost either way, because history lives in `~/.claude` and code in the project.
 
