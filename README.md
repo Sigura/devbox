@@ -136,7 +136,8 @@ that prompt, so Claude would sit there until you attach. devbox answers instead:
 - `deny` rules and hooks that block (exit 2) still apply: those are refusals, not prompts.
   AskUserQuestion still reaches you on Telegram.
 - `devbox approvals` lists what makes Claude ask in the settings the container loads (your
-  `~/.claude/settings.json`, the project's `.claude/settings*.json`): ask rules, hooks that can
+  `~/.claude/settings.json`, the project's `.claude/settings*.json`) and in the plugins they enable
+  (their `hooks/hooks.json` and `plugin.json` hooks): ask rules, hooks that can
   answer "ask", `disableBypassPermissionsMode` (the flag is then refused), `disableAllHooks` (turns the
   answering off), plus the last answers.
 - **Never asking is the default**: without `CLAUDE_ARGS` in your config, Claude runs with

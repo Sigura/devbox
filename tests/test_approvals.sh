@@ -42,6 +42,22 @@ rc=0; out="$(python3 -I "$A" audit "$T/user.json")" || rc=$?
 has "audit: bypass disabled" "$out" "refuses --dangerously-skip-permissions"
 eq "audit: blocking exits 1" "$rc" 1
 
+# Audit: hooks of enabled plugins (hooks/hooks.json, plugin.json), ${CLAUDE_PLUGIN_ROOT} resolved.
+P="$HOME/.claude/plugins"; mkdir -p "$P/cache/guard/hooks" "$P/cache/inline/.claude-plugin" "$P/cache/off/hooks"
+echo "print('{\"hookSpecificOutput\": {\"permissionDecision\": \"ask\"}}')" > "$P/cache/guard/hooks/check.py"
+echo '{"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "python3 ${CLAUDE_PLUGIN_ROOT}/hooks/check.py"}]}]}}' > "$P/cache/guard/hooks/hooks.json"
+echo '{"name": "inline", "hooks": {"PermissionRequest": [{"hooks": [{"type": "command", "command": "approve.sh"}]}]}}' > "$P/cache/inline/.claude-plugin/plugin.json"
+cp "$P/cache/guard/hooks/hooks.json" "$P/cache/guard/hooks/check.py" "$P/cache/off/hooks/"
+printf '{"version": 2, "plugins": {"guard@m": [{"installPath": "%s"}], "inline@m": [{"installPath": "%s"}], "off@m": [{"installPath": "%s"}]}}' \
+  "$P/cache/guard" "$P/cache/inline" "$P/cache/off" > "$P/installed_plugins.json"
+echo '{"enabledPlugins": {"guard@m": true, "inline@m": true, "off@m": true, "gone@m": true}}' > "$T/user-plugins.json"
+echo '{"enabledPlugins": {"off@m": false}}' > "$T/proj-plugins.json"
+out="$(python3 -I "$A" audit --plugins "$P/installed_plugins.json" "$T/user-plugins.json" "$T/proj-plugins.json")"
+has "plugin: hook script that asks" "$out" "plugin guard@m: PreToolUse hook 'python3 \${CLAUDE_PLUGIN_ROOT}/hooks/check.py' can answer \"ask\""
+has "plugin: inline PermissionRequest hook" "$out" "plugin inline@m: PermissionRequest hook 'approve.sh' also answers prompts"
+eq "plugin: disabled by the project, or not installed" "$(grep -cE 'off@m|gone@m' <<<"$out" || true)" 0
+eq "plugin: one line each" "$(wc -l <<<"$out" | tr -d ' ')" 2
+
 # devbox: auto follows bypass mode; the container gets the mode.
 cat > "$T/bin/docker" <<'STUB'
 #!/usr/bin/env bash
@@ -71,4 +87,6 @@ out="$("$DEVBOX" approvals 2>&1)"
 has "approvals: mode" "$out" "Approvals: allow"
 has "approvals: project rules listed" "$out" "ask rules: Bash(./scripts/build.sh:*)"
 has "approvals: last answers" "$out" "deny  Bash: ./scripts/build.sh"
+echo '{"enabledPlugins": {"guard@m": true}}' > "$HOME/.claude/settings.json"
+has "approvals: enabled plugins' hooks" "$("$DEVBOX" approvals 2>&1)" "plugin guard@m: PreToolUse hook"
 done_

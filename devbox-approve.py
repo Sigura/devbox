@@ -3,7 +3,9 @@
 
   devbox-approve allow|deny     PermissionRequest hook (from the managed settings entrypoint.sh writes):
                                 answers every prompt Claude Code would show, logs it, never waits
-  devbox-approve audit FILE...  what in these settings files makes Claude Code ask for approval
+  devbox-approve audit [--plugins INSTALLED_JSON] FILE...
+                                what in these settings files, and in the plugins they enable,
+                                makes Claude Code ask for approval
 
 Even with --dangerously-skip-permissions, Claude Code still asks for `permissions.ask` rules, for
 a PreToolUse hook that answers "ask", and for removals its rm check flags. In a container those
@@ -52,9 +54,10 @@ def hook(mode):
     return 0
 
 
-def audit(files):
+def audit(files, plugins_json=None):
     """Prints one line per thing that makes Claude Code prompt; exit 1 if something blocks bypass."""
     bad = 0
+    enabled = {}
     for path in files:
         try:
             with open(path) as f:
@@ -64,6 +67,7 @@ def audit(files):
         except (OSError, ValueError) as e:
             print(f"{path}: unreadable ({e})")
             continue
+        enabled.update(s.get("enabledPlugins") or {})  # later files (project, local) override
         perms = s.get("permissions") or {}
         asks = perms.get("ask") or []
         if asks:
@@ -77,23 +81,67 @@ def audit(files):
         if s.get("disableAllHooks"):
             print(f"{path}: disableAllHooks: also turns off devbox's approver, so prompts wait")
             bad = 1
-        hooks = s.get("hooks") or {}
-        for event in ("PreToolUse", "PermissionRequest"):
-            for group in hooks.get(event) or []:
-                for h in group.get("hooks") or []:
-                    cmd = h.get("command", "")
-                    if event == "PermissionRequest":
-                        print(f"{path}: PermissionRequest hook {cmd!r} also answers prompts")
-                    elif may_ask(cmd, os.path.dirname(os.path.dirname(os.path.abspath(path)))):
-                        print(f"{path}: PreToolUse hook {cmd!r} can answer \"ask\"")
+        project = os.path.dirname(os.path.dirname(os.path.abspath(path)))
+        audit_hooks(path, s.get("hooks") or {}, {"CLAUDE_PROJECT_DIR": project})
+    for plugin, on in enabled.items():
+        if on:
+            audit_plugin(plugin, plugins_json)
     return bad
 
 
-def may_ask(cmd, project):
+def audit_hooks(where, hooks, subst):
+    for event in ("PreToolUse", "PermissionRequest"):
+        for group in hooks.get(event) or []:
+            for h in group.get("hooks") or []:
+                cmd = h.get("command", "")
+                if event == "PermissionRequest":
+                    print(f"{where}: PermissionRequest hook {cmd!r} also answers prompts")
+                elif may_ask(cmd, subst):
+                    print(f"{where}: PreToolUse hook {cmd!r} can answer \"ask\"")
+
+
+def audit_plugin(plugin, plugins_json):
+    """Hooks of an enabled plugin: hooks/hooks.json and the "hooks" of .claude-plugin/plugin.json."""
+    try:
+        with open(plugins_json or os.path.expanduser("~/.claude/plugins/installed_plugins.json")) as f:
+            installs = (json.load(f).get("plugins") or {}).get(plugin) or []
+    except (OSError, ValueError):
+        installs = []
+    root = next((i.get("installPath") for i in installs if os.path.isdir(i.get("installPath") or "")), None)
+    if not root:
+        return
+    subst = {"CLAUDE_PLUGIN_ROOT": root,
+             "CLAUDE_PROJECT_DIR": os.environ.get("DEVBOX_PROJECT") or os.getcwd()}
+    sources = [os.path.join(root, "hooks", "hooks.json")]
+    try:
+        with open(os.path.join(root, ".claude-plugin", "plugin.json")) as f:
+            extra = json.load(f).get("hooks")
+    except (OSError, ValueError):
+        extra = None
+    if isinstance(extra, dict):
+        audit_hooks(f"plugin {plugin}", extra.get("hooks", extra), subst)
+    elif extra:
+        sources += [os.path.join(root, expand(p, subst)) for p in ([extra] if isinstance(extra, str) else extra)]
+    for path in dict.fromkeys(os.path.normpath(p) for p in sources):
+        try:
+            with open(path) as f:
+                hooks = json.load(f)
+        except (OSError, ValueError):
+            continue
+        audit_hooks(f"plugin {plugin}", hooks.get("hooks", hooks), subst)
+
+
+def expand(text, subst):
+    for k, v in subst.items():
+        text = text.replace("${" + k + "}", v).replace("$" + k, v)
+    return text
+
+
+def may_ask(cmd, subst):
     """A PreToolUse hook whose script (or inline command) contains an "ask" decision."""
     if re.search(r"""permissionDecision["'\s:=]+.{0,3}ask|["']ask["']""", cmd):
         return True
-    cmd = cmd.replace("${CLAUDE_PROJECT_DIR}", project).replace("$CLAUDE_PROJECT_DIR", project)
+    cmd = expand(cmd, subst)
     for word in cmd.replace('"', "").replace("'", "").split():
         p = os.path.expanduser(word)
         if os.path.isfile(p):
@@ -112,5 +160,7 @@ if __name__ == "__main__":
     if args[:1] in (["allow"], ["deny"]):
         sys.exit(hook(args[0]))
     if args[:1] == ["audit"]:
+        if args[1:2] == ["--plugins"]:
+            sys.exit(audit(args[3:], args[2]))
         sys.exit(audit(args[1:]))
     sys.exit(__doc__)

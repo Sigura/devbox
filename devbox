@@ -593,13 +593,16 @@ approvals_audit() {
   esac
   bypass || echo "  not bypass mode: every command${CLAUDE_ARGS:+ outside the allow rules} is a prompt, and writes to .git/.claude too"
   echo "What makes Claude Code ask, in the settings the container loads:"
-  if command -v python3 >/dev/null; then out="$(python3 -I "$DEVBOX_DIR/devbox-approve.py" audit "${files[@]}")" || rc=1
+  local plugins="$HOME/.claude/plugins"
+  if command -v python3 >/dev/null; then
+    out="$(DEVBOX_PROJECT="$PROJECT" python3 -I "$DEVBOX_DIR/devbox-approve.py" audit --plugins "$plugins/installed_plugins.json" "${files[@]}")" || rc=1
   else
-    local m=() f; for f in "${files[@]}"; do [ -e "$f" ] && m+=(-v "$f:$f:ro"); done
-    out="$(docker run --rm --entrypoint python3 -v "$PROJECT:$PROJECT:ro" "${m[@]}" "$IMAGE" -I /usr/local/bin/devbox-approve audit "${files[@]}")" || rc=1
+    local m=() f; for f in "${files[@]}" "$plugins"; do [ -e "$f" ] && m+=(-v "$f:$f:ro"); done
+    out="$(docker run --rm --entrypoint python3 -e DEVBOX_PROJECT="$PROJECT" -v "$PROJECT:$PROJECT:ro" "${m[@]}" "$IMAGE" \
+      -I /usr/local/bin/devbox-approve audit --plugins "$plugins/installed_plugins.json" "${files[@]}")" || rc=1
   fi
   [ -z "$out" ] || sed 's/^/  /' <<<"$out"
-  echo "  (plus Claude Code's own: flagged rm, AskUserQuestion; enabled plugins' hooks are not checked)"
+  echo "  (plus Claude Code's own: flagged rm, AskUserQuestion)"
   if [ -f "$PROJECT/.devbox/logs/approvals.log" ]; then
     echo "Last answers (.devbox/logs/approvals.log):"; tail -n 10 "$PROJECT/.devbox/logs/approvals.log" | sed 's/^/  /'
   fi
