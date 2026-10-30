@@ -106,7 +106,15 @@ out="$("$DEVBOX" doctor 2>&1)" && fail "tg unpatched: exit 1" || ok "tg unpatche
 has "tg bot" "$out" "    ok   bot @testbot, topics on"
 has "tg paired" "$out" "    ok   1 paired chat(s)"
 has "tg patch" "$out" "    FAIL plugin not patched"
-rm -r "$HOME/.claude/channels/telegram"
+has "tg plugin on" "$out" "    ok   plugin turned on"
+# Turned off in the project's settings; switched off for the project in /mcp (any "disabled…" list).
+mkdir -p .claude "$HOME/.claude-devbox/shared"
+echo '{"enabledPlugins":{"telegram@claude-plugins-official":false}}' > .claude/settings.local.json
+printf '{"projects":{"%s":{"disabledMcpServers":["plugin:telegram:telegram"]}}}\n' "$T/proj" > "$HOME/.claude-devbox/shared/.claude.json"
+out="$("$DEVBOX" doctor 2>&1 || true)"
+has "tg plugin off: named" "$out" "FAIL plugin turned off in $T/proj/.claude/settings.local.json (enabledPlugins)"
+has "tg off in /mcp" "$out" "Telegram is switched off for this project in /mcp"
+rm -r .claude "$HOME/.claude-devbox/shared/.claude.json" "$HOME/.claude/channels/telegram"
 
 # Project settings: env, mounts, secrets file, GPUs.
 cat >> .devbox.conf <<EOF

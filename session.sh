@@ -21,18 +21,27 @@ rules="${DEVBOX_RULES:-/etc/devbox/CLAUDE.md}"
 
 # Claude Code's Bash tool needs bash or zsh: with fish, Claude gets bash (profile.sh, ~/.bashrc).
 claude_shell="$SHELL"; [ "${SHELL##*/}" != fish ] || claude_shell=/bin/bash
-# Claude's folder-trust question would stop a fresh container until you attach: the container is the
-# sandbox, so its project folder is trusted up front (only that path; written only when not yet set).
-trust_project() {
+# Edits this project's entry in Claude's config with a jq filter on .projects[$p], written only when
+# it changes (same mode; unreadable JSON is left alone).
+claude_cfg_edit() {
   local cfg="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" tmp
   [ -f "$cfg" ] || echo '{"hasCompletedOnboarding": true}' > "$cfg"
-  jq -e --arg p "$DEVBOX_PROJECT" '.projects[$p].hasTrustDialogAccepted == true' "$cfg" >/dev/null 2>&1 && return 0
   tmp="$cfg.devbox.$$"
-  if jq --arg p "$DEVBOX_PROJECT" '.projects[$p].hasTrustDialogAccepted = true' "$cfg" > "$tmp" 2>/dev/null; then
+  if jq --arg p "$DEVBOX_PROJECT" ".projects[\$p] |= ($1)" "$cfg" > "$tmp" 2>/dev/null \
+     && ! jq -e --slurpfile a "$cfg" '. == $a[0]' "$tmp" >/dev/null 2>&1; then
     chmod --reference="$cfg" "$tmp"; mv "$tmp" "$cfg"
-  else rm -f "$tmp"; fi   # unreadable JSON: leave it, Claude asks as before
+  else rm -f "$tmp"; fi
 }
-trust_project || true
+# Claude's folder-trust question would stop a fresh container until you attach: the container is the
+# sandbox, so its project folder is trusted up front (only that path).
+claude_cfg_edit '(. // {}) | .hasTrustDialogAccepted = true' || true
+# With Telegram, its MCP server switched off for this project in /mcp (it can be, after channels
+# failed once) keeps the topic closed for good: switch it back on. TG_DAEMON=off is the way to
+# run a project without Telegram. Matches any "disabled…" list, whatever Claude names it.
+if [ "${TG_DAEMON_EXTERNAL:-}" = 1 ]; then
+  claude_cfg_edit 'if . == null then . else with_entries(if (.key | test("disabled"; "i")) and (.value | type) == "array"
+    then .value |= map(select(tostring | test("telegram") | not)) else . end) end' || true
+fi
 
 # Window 0 runs under bash whatever the login shell (several args: tmux execs them directly).
 tmux new-session -d -s claude -n claude -c "$DEVBOX_PROJECT" bash -c \
