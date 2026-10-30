@@ -126,6 +126,7 @@
 #                           (devbox-tg and devbox-proxy in that list are devbox's services), then Open Folder
 #         laptop terminal   ssh -t ws 'cd ~/project && ~/.local/bin/devbox attach'   (C-b d detaches)
 #         workstation's Docker too old for the laptop ("client version … is too new"): upgrade it there
+#         something odd (logins, Telegram topics, 409s, Docker versions): README, FAQ
 set -euo pipefail
 shopt -s extglob
 
@@ -1821,7 +1822,7 @@ doctor() {
 
   [ $docker = 0 ] || d_project_usage
 
-  if [ $D_RC = 0 ]; then echo "Nothing blocks devbox up."; else echo "Fix the FAIL lines, then run devbox doctor again."; fi
+  if [ $D_RC = 0 ]; then echo "Nothing blocks devbox up."; else echo "Fix the FAIL lines, then run devbox doctor again (why each happens: README, FAQ)."; fi
   return $D_RC
 }
 

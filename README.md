@@ -159,7 +159,7 @@ window the terminal is inside the container; `tmux attach -t claude` there is Cl
 **Every day after that**: `ssh ws`, `cd ~/project && devbox up` (it only starts what's stopped), then
 VS Code's *Attach* (or *Open Recent*), or Telegram. `devbox ls` shows what runs.
 
-**What went wrong on the first real setup, and the fix**
+**What went wrong on the first real setup, and the fix** (why each happens: [FAQ](#faq))
 
 | You see | Why, and what to do |
 |---|---|
@@ -694,6 +694,121 @@ Not yet tried on a real machine: tell us what breaks.
   can't tell which container holds GPU memory.
 - **Uptime**: containers live as long as the WSL VM. Windows sleep, a reboot or `wsl --shutdown`
   stops Claude and running jobs; `devbox up --continue` picks the conversation up again.
+
+## FAQ
+Answers from setting devbox up on a remote workstation, kept here because the fixes they led to
+make the symptoms rare. Each says why, so the next odd case is easier to place. The short version
+of the fixes is the table in [From a laptop, step by step](#from-a-laptop-step-by-step).
+
+**Access**
+
+*Can I SSH into the container?* No, and you don't need to: a container has no sshd and opens no
+port. SSH goes to the workstation, and from there to the container: VS Code's *Attach* through a
+Docker context (one step) or a Remote-SSH window, a terminal with `ssh -t ws 'cd ~/project &&
+~/.local/bin/devbox attach'`. sshd in each container would add a daemon, a port and host keys per
+container for the same result ([design doc 3.6](docs/design.md#36-vs-code)).
+
+*`ssh ws 'devbox …'` says `command not found`.* A command given to `ssh` runs in a non-interactive
+shell, which skips `~/.zshrc`, where `~/.local/bin` usually joins `PATH`. Give the full path
+(`~/.local/bin/devbox`) or put `export PATH="$HOME/.local/bin:$PATH"` in `~/.zshenv`.
+
+*Why does devbox refuse to run in `~`?* devbox takes the current folder as the project. In `~`,
+`devbox code` or `attach` would start a container named after you with your whole home mounted
+read-write. New terminals (VS Code, ssh) open in `~`, so this was easy to do by accident.
+
+*What are `devbox-tg` and `devbox-proxy` in VS Code's container list?* devbox's own services:
+the Telegram daemon (one per machine and bot) and the egress proxy (`FIREWALL=proxy`). They run
+on purpose, restart with Docker, and are never attached to; your project's container is named after
+its folder.
+
+*`devbox code` opens a picker, or nothing.* Over SSH, `code` is VS Code's remote CLI and works only
+in the Remote-SSH window's own terminal; elsewhere devbox stops and says so. VS Code may still ask
+which container to open: pick the project's. *Attach* on the laptop through a Docker context skips
+both.
+
+*Why `docker exec -u "$(id -u):$(id -g)"` and never a bare `docker exec`?* The image has no user;
+devbox creates yours at start. A bare `docker exec` is root, which (with the capabilities dropped)
+can't write your `~/.claude` (Claude: `EACCES` for transcripts, the trust answer not saved) and
+doesn't see your tmux session (`no sessions`). devbox's own commands pass `-u`.
+
+**Claude login**
+
+*Claude asks for `/login` on every start.* The `devbox login` token (`~/.config/devbox/claude.env`)
+is passed to every container as `CLAUDE_CODE_OAUTH_TOKEN`, which wins over a `/login`. Remove the
+file, `devbox restart`, and `/login` once; `/status` should no longer show `CLAUDE_CODE_OAUTH_TOKEN`.
+`devbox doctor` fails on the token when Telegram is set up.
+
+*Why does the token break Telegram?* Claude Code checks your organization's policy before it allows
+channels, and that request is rejected (401) for a `claude setup-token` token: `/status` shows
+`Organization policy: Couldn't load` and `Channels: Configured but not active`. A `/login` in the
+container loads the policy. Still refused after that: your claude.ai organization's Owner enables
+*Organization settings → Claude Code → Channels*.
+
+*My personal account on the host, the company's in containers: do they clash?* Not by default.
+`CLAUDE_HOME=devbox` (one login for all containers) and `container` (one per container) keep the
+containers' login apart from the host's `~/.claude`. Only `CLAUDE_HOME=host` shares it, and then a
+`/login` on either side replaces the other's.
+
+*Why isn't there a "trust this folder?" question?* The container marks its own project folder
+trusted at start: the container is the sandbox, and nobody is at the prompt when it starts.
+
+**Telegram**
+
+*No topic for my project.* A topic opens when the project's Claude connects to the daemon;
+`devbox tg logs` then shows `session pid … in <project>`. No such line: the plugin is off for the
+project (`devbox tg check` says where: a settings file's `enabledPlugins`, or switched off in `/mcp`,
+which the container undoes at start), channels are refused (login, above), or Claude still runs
+code from before a `devbox tg setup` (`devbox restart`).
+
+*`getUpdates 409: another poller holds the token`.* Telegram lets one program read a bot's messages.
+For a minute after the daemon restarts, it's the previous daemon's request still open at Telegram,
+and it clears by itself. Lasting 409s mean a second reader: a Claude with `--channels` outside
+devbox, another machine with the same bot, a `devbox-tg-*` for another `TG_BOT`. To be sure, stop
+the daemon (`docker stop devbox-tg`), wait 40 s, and call `getUpdates` yourself: a 409 then is
+someone else (the token shows up in `ps` for that second; don't do it on a shared machine).
+
+*`another daemon is running`, over and over.* A daemon killed in its container left `daemon.pid`,
+and the next one, in a fresh container with pids from 1, got the same pid and took itself for a
+live daemon. Fixed in the daemon; an old copy in `~/.claude/scripts` is replaced by `devbox tg setup`.
+
+*`devbox tg setup` waits and nothing happens.* It's waiting for a message from a new account to
+pair (you chose to pair another). Message the bot from that account, or `Ctrl-C`: that stops only
+the wait, and setup finishes and starts the daemon again. An account that is paired already ends
+the wait when it writes.
+
+*`devbox tg setup`: `3 conflict(s); resolve …/merged.ts`.* An older devbox merged its new patch with
+its own earlier patch of the same plugin version. A current devbox replaces the earlier patch: run
+`devbox tg setup` again.
+
+*The bot token was pasted somewhere.* @BotFather: `/mybots` → the bot → *API Token* → *Revoke*, then
+`devbox tg setup` and answer n to "Keep bot …?". Pairing and topics stay.
+
+**Docker on the workstation**
+
+*`client version 1.52 is too new. Maximum supported API version is 1.41`.* The laptop's Docker is
+newer than the workstation's can handle; upgrade the workstation's
+([Docker versions](#docker-versions-workstation-and-laptop)). A common cause: after an Ubuntu
+upgrade, Docker's apt repository still names the old release (`focal` on 24.04), so apt never
+offered a newer Docker. `devbox doctor` warns about both.
+
+*What happens to my containers when Docker is upgraded or restarted?* They stop; images, volumes,
+`~/.claude` and devbox's settings stay. `devbox up` in the project starts it again (Claude continues),
+and with it the Telegram daemon and the proxy.
+
+*Do I need BuildKit or buildx?* No. The image builds with plain `docker build` on any Docker; where
+buildx is installed (Docker 23+), Docker uses BuildKit by itself.
+
+*`Unexpected error when forwarding signal: 'Operation not permitted'` in a container's log.* An
+older devbox dropped `CAP_KILL`, so tini (root) couldn't pass `docker stop`'s signal to your
+processes, which were then killed outright. A current devbox keeps it for the start-up only;
+`devbox restart` (and `docker rm -f devbox-tg; devbox up` for the daemon) applies it.
+
+**Shell**
+
+*`no such file or directory: ~/powerlevel10k/…` in the container's shell.* Only `DOTFILES` and what
+their rc files `source` from `~` are mounted. A current devbox mounts the sourced folders and files
+itself, read-only, except credentials and files that seem to set a secret; `devbox doctor` lists them.
+A path built from a variable (`source $ZSH_CUSTOM/x`) still needs a `DOTFILES` entry.
 
 ## Development
 ```bash
