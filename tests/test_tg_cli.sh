@@ -87,7 +87,7 @@ setup="$(grep -- '--name devbox-tg-setup ' "$STUB_LOG" || true)"
 has "setup runs tg-setup.sh" "$setup" "tg-setup.sh"
 has "setup is a --rm container" "$setup" "run --rm -i"
 has "setup writes ~/.claude" "$setup" "-v $HOME/.claude:$HOME/.claude"
-has "old daemon stopped first" "$(head -3 "$STUB_LOG")" "rm -f devbox-tg"
+has "old daemon stopped first" "$(sed '/--name devbox-tg-setup /q' "$STUB_LOG")" "rm -f devbox-tg"
 has "daemon started after setup" "$(tail -1 "$STUB_LOG")" "--name devbox-tg "
 
 # Plugins dir read-only, but the telegram plugin gets a private writable copy per container

@@ -98,7 +98,7 @@ are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every set
 | `devbox` | in a project: `devbox up`; in devbox's own clone: the first steps, nothing started |
 | `devbox init [setup flags]` | the first-run questions again; the current settings are the defaults (`--advanced` asks every one) |
 | `devbox approvals` | what still makes Claude ask in the container, how `APPROVALS` answers it, the last answers |
-| `devbox attach` / `sh` / `code` | tmux / login shell (`LOGIN_SHELL`) with conda / VS Code attached |
+| `devbox attach` / `sh` / `code` | tmux / login shell (`LOGIN_SHELL`) with conda / VS Code attached; a stopped container is started first |
 | `devbox run -- CMD…` | long job in a new tmux window, log in `.devbox/logs/` |
 | `devbox job [--gpus G] -- CMD…` | full run in its own container (same env/mounts/GPU, no Claude), log in `.devbox/logs/`; `--gpus` for this job only |
 | `devbox jobs` | this project's jobs: state or exit code, start, run time, GPUs, log |
@@ -108,7 +108,7 @@ are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every set
 | `devbox mount SRC [rw]` / `umount NAME` | live-mount a folder at `/mnt/devbox/<name>` (sudo) |
 | `devbox ide list` / `import FILE\|code\|cursor` / `sync` | editor extensions for the container: show / add from a shared list or your editor's / install now |
 | `devbox restart [--rebuild] [setup flags]` / `stop` / `down` | recreate with `--continue`, so changed settings apply / stop / remove (history stays in `~/.claude`) |
-| `devbox doctor` | what a first run needs, one line each: Docker access, image vs this checkout, Claude login, Telegram (`tg check`), firewall/proxy, conda env, mounts, GPUs. Each FAIL names its fix; exit 1 if any. `info` lines: the sshd port for VS Code Remote-SSH, CPUs/load/memory, free disk where Docker keeps images and volumes, each GPU's memory and load and which devbox containers have it, which host GPU is `cuda:N` in the containers (and, while running, what the container sees), the container's and jobs' CPU and memory, forwarded ports (or one taken on the host), the project's Telegram topic and job notices |
+| `devbox doctor` | what a first run needs, one line each: Docker access, image vs this checkout, Claude login, Telegram (`tg check`), firewall/proxy, conda env, mounts, GPUs. Each FAIL names its fix; exit 1 if any. `info` lines: the sshd port for VS Code Remote-SSH, CPUs/load/memory, free disk where Docker keeps images and volumes, each GPU's memory and load and which devbox containers have it, which host GPU is `cuda:N` in the containers (and, while running, what the container sees), the container's and jobs' CPU and memory, forwarded ports (or one taken on the host), the project's Telegram topic and job notices, every devbox container running or stopped (this project's in bold) |
 | `devbox help` / `help CMD` / `CMD --help` | every command, with its options / just the lines about CMD |
 | `devbox --version` | this checkout's commit, and whether the image was built from it |
 

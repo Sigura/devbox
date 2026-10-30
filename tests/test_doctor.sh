@@ -27,6 +27,7 @@ case "$1 ${2:-}" in
       *'{{.Image}}'*)   echo sha:old ;;
       *Config.Env*)     printf '%s\n' HOME=/x $STUB_ENV ;;
       *State.Running*)  echo "${STUB_RUN:-false}" ;;
+      *State.Status*)   [ "${STUB_RUN:-}" = true ] && echo running || echo "exited(0)" ;;
       *DeviceRequests*) echo "0:1 " ;;
     esac ;;
   "ps "*)    [ -z "${STUB_RUN:-}" ] || case "$*" in *devbox=1*) echo proj ;; esac ;;
@@ -59,11 +60,12 @@ mkdir -p "$HOME/.config/devbox"; echo 'CLAUDE_CODE_OAUTH_TOKEN=x' > "$HOME/.conf
 out="$("$DEVBOX" doctor 2>&1)" && ok "all good: exit 0" || fail "all good: exit 0: $out"
 has "login token" "$out" "ok   Claude login: token from devbox login"
 has "all good" "$out" "Nothing blocks devbox up."
+has "containers: none" "$out" "info containers: none yet"
 
 # Another checkout's image: upgrade. An unlabelled one is judged by the last commit to its files.
 out="$(STUB_INPUTS=0000000000000000 "$DEVBOX" doctor 2>&1 || true)"
 has "image differs" "$out" "built from other Dockerfile/scripts"
-has "image differs: fix" "$out" "devbox upgrade"
+has "image differs: fix" "$out" "devbox up builds it again"
 out="$(STUB_INPUTS="" STUB_CREATED=2000-01-01T00:00:00Z "$DEVBOX" doctor 2>&1 || true)"
 has "unlabelled old image" "$out" "older than the last change to its files"
 out="$(STUB_INPUTS="" STUB_CREATED=2999-01-01T00:00:00Z "$DEVBOX" doctor 2>&1 || true)"
@@ -145,6 +147,8 @@ printf 'GPUS=%s\nPORTS=( 127.0.0.1:6006:6006 )\n' "'\"device=1\"'" >> .devbox.co
 mkdir -p "$HOME/.claude/channels/telegram"; echo 'TELEGRAM_BOT_TOKEN=1:x' > "$HOME/.claude/channels/telegram/.env"
 printf '{"42": {"%s": 7}}\n' "$T/proj" > "$HOME/.claude/channels/telegram/topics.json"
 out="$(PATH="$T/d2:$PATH" DEVBOX_SSHD_CONFIG="$T/sshd/sshd_config" STUB_BOX=1 STUB_OWNER="$T/proj" STUB_RUN=true "$DEVBOX" doctor 2>&1 || true)"
+has "containers: counts" "$out" "info containers: 1 running, 0 stopped (this project in bold)"
+has "containers: this project's" "$out" "running     proj"
 has "ssh: port for Remote-SSH" "$out" "ok   SSH for VS Code: sshd listens on port 2222: from another machine, Remote-SSH to $(id -un)@"
 has "ssh: -p" "$out" " -p 2222, then devbox code"
 has "gpus: CUDA numbering" "$out" "info GPUS=\"device=1\": host GPU 1 = cuda:0 in the containers"

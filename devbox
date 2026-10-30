@@ -12,7 +12,8 @@
 #                                                   Telegram, network, conda env, mounts, GPUs; each FAIL says the fix.
 #                                                   Also (info): sshd port for VS Code Remote-SSH, CPU/memory/disk,
 #                                                   each GPU's load and user, which host GPU is cuda:N in the
-#                                                   containers, the container's CPU/memory, ports, Telegram topic
+#                                                   containers, the container's CPU/memory, ports, Telegram topic,
+#                                                   every devbox container running/stopped (this project's in bold)
 #   devbox [-s NAME] up [--continue|--resume ID] [--rebuild] [--role ROLE] [SAMPLE OPTS] [SETUP OPTS]
 #                                                   create/start the container, claude runs in tmux; an empty
 #                                                   folder first gets ROLE's agent template in .claude/
@@ -58,7 +59,7 @@
 #       --env-file FILE                         secrets as KEY=value, passed to the containers
 #       --allow-domains 'HOST HOST'             extra hosts for the network allowlist
 #       --ide project|all|none|ID,ID            editor extensions; default those for the project's languages
-#   devbox [-s NAME] attach                         attach to tmux (detach: C-b d)
+#   devbox [-s NAME] attach                         attach to tmux (detach: C-b d); starts a stopped container
 #   devbox [-s NAME] sh                             login shell (LOGIN_SHELL) with conda env
 #   devbox [-s NAME] code                           open VS Code attached to the container (Dev Containers)
 #   devbox [-s NAME] run -- CMD...                  long job in a new tmux window, log in .devbox/logs
@@ -332,7 +333,11 @@ LIVE_DIR="$HOME/.devbox/mounts/$NAME"
 
 exists()  { docker inspect "$NAME" >/dev/null 2>&1; }
 running() { [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = true ]; }
-need()    { running || die "$NAME is not running (devbox ${SESSION:+-s $SESSION }up)"; }
+need() {   # attach, sh, run…: a stopped or missing container is started first
+  running && return 0
+  echo "devbox: $NAME is not running; starting it" >&2
+  "$SELF" ${SESSION:+-s "$SESSION"} up >&2 || exit 1
+}
 # Without a prefix the name can clash (a "postgres" folder, two clones of ml2cv): never touch a
 # container that isn't this project's devbox.
 mine() {
@@ -358,9 +363,14 @@ build() {
 }
 
 # The image, built first (with a word on why it takes a while) when it isn't there yet.
+# The image, built first when it is missing or (ours only, not a custom IMAGE) older than this checkout.
 need_image() {
-  docker image inspect "$IMAGE" >/dev/null 2>&1 && return 0
-  echo "devbox: no image $IMAGE yet; building it first (a few minutes)" >&2
+  if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+    echo "devbox: no image $IMAGE yet; building it first (a few minutes)" >&2
+  elif [ "$IMAGE" = "$IMAGE_REPO:latest" ] \
+       && [ "$(docker image inspect -f '{{index .Config.Labels "devbox.inputs"}}' "$IMAGE")" != "$(image_inputs)" ]; then
+    echo "devbox: $IMAGE was built from older files than $DEVBOX_DIR has; building it again first (a few minutes)" >&2
+  else return 0; fi
   build >&2
 }
 
@@ -1535,15 +1545,35 @@ image_by_date() {
   local built made files=(); mapfile -t files < <(image_files)
   built="$(date -d "$(docker image inspect -f '{{.Created}}' "$IMAGE")" +%s)"
   made="$(git -C "$DEVBOX_DIR" log -1 --format=%ct -- "${files[@]}" 2>/dev/null || true)"
-  if [ -z "$made" ]; then d_note "image $IMAGE: can't tell whether it matches $DEVBOX_DIR (not a git clone): devbox upgrade to be sure"
+  if [ -z "$made" ]; then d_note "image $IMAGE: can't tell whether it matches $DEVBOX_DIR (not a git clone): devbox up builds it again"
   elif [ "$made" -gt "$built" ]; then
-    d_fail "image $IMAGE is older than the last change to its files ($(git -C "$DEVBOX_DIR" log -1 --format='%cs %h %s' -- "${files[@]}")): devbox upgrade"
+    d_note "image $IMAGE is older than the last change to its files ($(git -C "$DEVBOX_DIR" log -1 --format='%cs %h %s' -- "${files[@]}")): devbox up builds it again"
   else d_ok "image $IMAGE built after the last change to its files"; fi
+}
+
+# Every devbox container, running or stopped; this project's in bold on a terminal.
+d_containers() {
+  local c st proj b="" r="" up=0 down=0 lines=""
+  [ -t 1 ] && { b=$'\e[1m'; r=$'\e[0m'; }
+  for c in $(clean_containers); do
+    st="$(docker inspect -f '{{.State.Status}}{{if eq .State.Status "exited"}}({{.State.ExitCode}}){{end}}' "$c" 2>/dev/null || true)"
+    proj="$(label "$c" devbox.project 2>/dev/null || true)"
+    if [ "$st" = running ]; then up=$((up + 1)); else down=$((down + 1)); fi
+    if [ -n "$proj" ] && [ "$proj" = "$PROJECT" ]; then
+      lines+="$(printf '         %s%-11s %-32s %s%s' "$b" "$st" "$c" "${proj/#$HOME/\~}" "$r")"$'\n'
+    else
+      lines+="$(printf '         %-11s %-32s %s' "$st" "$c" "${proj/#$HOME/\~}")"$'\n'
+    fi
+  done
+  if [ $((up + down)) = 0 ]; then d_info "containers: none yet"; return 0; fi
+  d_info "containers: $up running, $down stopped${NAME:+ (this project in ${b}bold${r})}"
+  printf '%s' "$lines"
 }
 
 doctor() {
   local docker=1 have want owner envp m d n
-  echo "devbox doctor${NAME:+ for $NAME} ($PROJECT):"
+  local b="" r=""; [ -t 1 ] && { b=$'\e[1m'; r=$'\e[0m'; }
+  echo "devbox doctor${NAME:+ for $b$NAME$r} ($PROJECT):"
   if [ -f "$HOME/.config/devbox/default.conf" ]; then d_ok "machine settings: ~/.config/devbox/default.conf"
   else d_note "no ~/.config/devbox/default.conf yet: the first devbox up asks (or devbox init)"; fi
   if [ -n "$NAME" ]; then
@@ -1556,12 +1586,12 @@ doctor() {
   else docker=0; d_fail "$DOCKER_ERR"; fi
 
   if [ $docker = 1 ]; then
-    if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then d_note "image $IMAGE not built yet: devbox build (devbox up builds it too)"
+    if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then d_note "image $IMAGE not built yet: devbox up builds it"
     else
       have="$(docker image inspect -f '{{index .Config.Labels "devbox.inputs"}}' "$IMAGE")"; want="$(image_inputs)"
       if [ "$have" = "$want" ]; then d_ok "image $IMAGE matches $DEVBOX_DIR"
       elif [ -z "$have" ] || [ "$have" = "<no value>" ]; then image_by_date
-      else d_fail "image $IMAGE was built from other Dockerfile/scripts than $DEVBOX_DIR has now: devbox upgrade"; fi
+      else d_note "image $IMAGE was built from other Dockerfile/scripts than $DEVBOX_DIR has now: devbox up builds it again (devbox upgrade also restarts the running containers on it)"; fi
     fi
     if [ -n "$NAME" ] && exists; then
       owner="$(label "$NAME" devbox.project)"
@@ -1575,6 +1605,8 @@ doctor() {
       fi
     fi
   fi
+
+  [ $docker = 0 ] || d_containers
 
   # WSL2 (README: Windows and WSL2): Docker Engine in the distro, or Docker Desktop with fewer features.
   local desktop=0
@@ -1690,6 +1722,20 @@ up() {
   elif exists && conda_stale; then
     echo "devbox: $NAME was made with another conda or env: restarting it with devbox's conda and env ${CONDA_ENV:-(none)} (Claude continues)" >&2
     docker rm -f "$NAME" >/dev/null; resume="${RESUME:---continue}"
+  fi
+  # A stopped container is started anyway: when its image, env or firewall is behind, it is made
+  # again instead (Claude continues). A running one isn't interrupted, only told about it.
+  if exists && ! running; then
+    need_image
+    local why="" fw
+    fw="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$NAME" | sed -n 's/^DEVBOX_FIREWALL=//p')"
+    if [ "$(docker inspect -f '{{.Image}}' "$NAME")" != "$(docker image inspect -f '{{.Id}}' "$IMAGE")" ]; then why="an older image"
+    elif ! env_current; then why="an env older than $(env_files)"
+    elif [ "${fw:-0}" != "$FIREWALL" ]; then why="FIREWALL=${fw:-0} (now $FIREWALL)"; fi
+    if [ -n "$why" ]; then
+      echo "devbox: $NAME was made with $why: making it again (Claude continues)" >&2
+      docker rm -f "$NAME" >/dev/null; resume="${RESUME:---continue}"
+    fi
   fi
   if exists; then
     running || docker start "$NAME" >/dev/null
@@ -1860,7 +1906,9 @@ case "$cmd" in
            if [ "$cache" = 1 ]; then prune --cache; else prune; fi ;;
   stop)    docker stop "$NAME" >/dev/null && echo "devbox: stopped $NAME (devbox up to start)" ;;
   up)      up ;;
-  attach)  need; exec docker exec -it "$NAME" tmux attach -t claude ;;
+  attach)  need   # a container just started gets its tmux session in a moment
+           for _ in $(seq 30); do docker exec "$NAME" tmux has-session -t claude 2>/dev/null && break; sleep 1; done
+           exec docker exec -it "$NAME" tmux attach -t claude ;;
   approvals) approvals_audit ;;
   doctor)  doctor ;;
   sh)      need; exec docker exec -it -w "$PROJECT" "$NAME" sh -c 's="${DEVBOX_SHELL:-bash}"; command -v "$s" >/dev/null || s=bash; exec "$s" -l "$@"' sh "$@" ;;

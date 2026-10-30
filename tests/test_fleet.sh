@@ -81,4 +81,16 @@ has "clean removes network" "$(cat "$STUB_LOG")" "docker network rm devbox-net"
 eq "clean keeps volumes" "$(grep -c '^docker volume rm' "$STUB_LOG" || true)" 0
 has "clean --all is clean" "$("$DEVBOX" clean --all --dry-run)" "container alpha"
 has "clean: bad option" "$("$DEVBOX" clean --force 2>&1 || true)" "clean [--dry-run] [-y]"
+
+# up fixes what it can itself: an image older than the checkout is built again; a stopped container on
+# an older image is made again (Claude continues); attach starts a stopped container first.
+: > "$STUB_LOG"; out="$(cd "$T/beta" && "$DEVBOX" -s exp up 2>&1 </dev/null || true)"
+has "up: old image rebuilt" "$out" "building it again first"
+grep -q '^docker build' "$STUB_LOG" && ok "up: docker build ran" || fail "up: docker build ran"
+has "up: stopped box on old image remade" "$out" "beta-exp was made with an older image: making it again"
+grep -q '^docker rm -f beta-exp' "$STUB_LOG" && ok "up: old box removed" || fail "up: old box removed"
+: > "$STUB_LOG"; out="$(cd "$T/beta" && "$DEVBOX" -s exp attach 2>&1 </dev/null || true)"
+has "attach: starts a stopped box" "$out" "beta-exp is not running; starting it"
+: > "$STUB_LOG"; out="$("$DEVBOX" -n alpha up 2>&1 </dev/null || true)"
+eq "up: a running box is not remade" "$(grep -c '^docker rm' "$STUB_LOG" || true)" 0
 done_
