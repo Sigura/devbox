@@ -107,12 +107,14 @@ w_domains() {
 }
 
 # Shell and editor config you have, from the usual setups (bash, zsh with oh-my-zsh / powerlevel10k /
-# antidote / zim, starship, fzf, tmux with tpm, vim) → the picked ones, relative to ~, one per line.
+# antidote / zim, fish, starship, fzf, tmux with tpm, vim, neovim, eza, atuin) → the picked ones,
+# relative to ~, one per line.
 # A picked symlink into a dotfiles repo (stow, a bare checkout) also offers that repo's folder,
 # since rc files there source their neighbours.
 DOTFILE_CANDIDATES=".bashrc .bash_aliases .inputrc .dircolors .zshrc .zshenv .p10k.zsh .oh-my-zsh
   .zsh_plugins.txt .zimrc .zim .config/starship.toml .fzf.bash .fzf.zsh .fzf .tmux.conf .config/tmux
-  .tmux .vimrc .vim .editorconfig .config/bat .config/direnv"
+  .tmux .vimrc .vim .editorconfig .config/bat .config/direnv .config/fish .config/nvim .config/eza
+  .config/atuin"
 w_dotfiles() {
   local have=() picks=() f t top tops=()
   for f in $DOTFILE_CANDIDATES; do [ -e "$HOME/$f" ] && have+=("$f"); done
@@ -190,7 +192,7 @@ wizard_global() {
   esac
 
   local shell dots=()
-  shell="$(w_pick "Your shell in the containers:" "$([ "${SHELL##*/}" = zsh ] && echo 2 || echo 1)" bash zsh)"
+  shell="$(w_pick "Your shell in the containers:" "$(case "${SHELL##*/}" in zsh) echo 2 ;; fish) echo 3 ;; *) echo 1 ;; esac)" bash zsh fish)"
   mapfile -t dots < <(w_dotfiles)
 
   mkdir -p "$(dirname "$GLOBAL_CONF")"

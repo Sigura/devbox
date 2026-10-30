@@ -19,7 +19,10 @@ rules="${DEVBOX_RULES:-/etc/devbox/CLAUDE.md}"
 # VS Code / Cursor extensions for whichever IDE attaches (ide-sync.sh)
 [ -z "${DEVBOX_IDE_EXTENSIONS:-}" ] || { devbox-ide-sync --watch >/dev/null 2>&1 & }
 
-tmux new-session -d -s claude -n claude -c "$DEVBOX_PROJECT" \
-  "tg-claude.sh $(printf '%q ' "${args[@]}"); echo 'claude stopped; this is a shell'; exec $(printf '%q' "$SHELL") -l"
+# Claude Code's Bash tool needs bash or zsh: with fish, Claude gets bash (profile.sh, ~/.bashrc).
+claude_shell="$SHELL"; [ "${SHELL##*/}" != fish ] || claude_shell=/bin/bash
+# Window 0 runs under bash whatever the login shell (several args: tmux execs them directly).
+tmux new-session -d -s claude -n claude -c "$DEVBOX_PROJECT" bash -c \
+  "SHELL=$(printf '%q' "$claude_shell") tg-claude.sh $(printf '%q ' "${args[@]}"); echo 'claude stopped; this is a shell'; exec $(printf '%q' "$SHELL") -l"
 
 while tmux has-session -t claude 2>/dev/null; do sleep 10; done

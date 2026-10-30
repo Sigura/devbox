@@ -37,7 +37,7 @@ ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com
 
 # Your shell and its config (usually in ~/.config/devbox/default.conf; devbox init offers what it finds).
 # Read-only at the same path; relative to ~; missing ones are skipped. Your rc file runs for Claude's Bash tool too.
-# LOGIN_SHELL=zsh                # bash (default) | zsh
+# LOGIN_SHELL=zsh                # bash (default) | zsh | fish (Claude's Bash tool then runs bash)
 # DOTFILES=( .zshrc .p10k.zsh .oh-my-zsh .inputrc .tmux.conf .vimrc .config/starship.toml )
 
 # VS Code / Cursor extensions for the container (devbox init picks them from your editor; devbox ide import FILE)

@@ -57,8 +57,11 @@ mkdir -p "$HOME/.ssh"; touch "$HOME/.ssh/id_ed25519"; ln -s "$HOME/.ssh/id_ed255
 printf 'GPUS=none\nFIREWALL=0\nDOTFILES=( .vimrc )\n' > .devbox.conf
 has "refused: symlink to a key" "$("$DEVBOX" up 2>&1 || true)" "stays out of the container"
 
-printf 'LOGIN_SHELL=fish\n' > .devbox.conf
-has "unknown shell refused" "$("$DEVBOX" config 2>&1 || true)" "LOGIN_SHELL must be bash or zsh"
+printf 'LOGIN_SHELL=nu\n' > .devbox.conf
+has "unknown shell refused" "$("$DEVBOX" config 2>&1 || true)" "LOGIN_SHELL must be bash, zsh or fish"
+printf 'GPUS=none\nFIREWALL=0\nLOGIN_SHELL=fish\n' > .devbox.conf
+: > "$STUB_LOG"; "$DEVBOX" up >/dev/null 2>&1 || fail "up with fish"
+has "fish passed to the container" "$(grep -- '^docker run -d --name proj ' "$STUB_LOG" || true)" "-e DEVBOX_SHELL=fish "
 
 # Defaults: bash, nothing of yours mounted.
 printf 'GPUS=none\nFIREWALL=0\n' > .devbox.conf
@@ -66,6 +69,12 @@ printf 'GPUS=none\nFIREWALL=0\n' > .devbox.conf
 run="$(grep -- '^docker run -d --name proj ' "$STUB_LOG" || true)"
 has "default shell bash" "$run" "-e DEVBOX_SHELL=bash "
 eq "default: no dotfiles" "$(grep -cE -- "-v $HOME/\.(zshrc|inputrc|oh-my-zsh)" <<<"$run" || true)" 0
+
+# devbox run: bash runs the job whatever the login shell (tmux execs the args, no pane shell).
+export STUB_RUNNING="$T/proj"; : > "$STUB_LOG"
+"$DEVBOX" run -- python train.py --msg "a b" >/dev/null 2>&1 || fail "run"
+has "run: bash, not the pane shell" "$(cat "$STUB_LOG")" "tmux new-window -d -n job-"
+has "run: command for bash -c" "$(cat "$STUB_LOG")" " -c $T/proj bash -c bash -lc "
 
 # devbox sh: the container's login shell, extra args passed on.
 export STUB_RUNNING="$T/proj"; : > "$STUB_LOG"

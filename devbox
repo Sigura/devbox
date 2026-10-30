@@ -126,7 +126,8 @@ JOB_NOTIFY=auto          # auto: a finished `devbox job` posts exit code, run ti
 APPROVALS=auto           # prompts Claude Code still shows (ask rules, hooks answering "ask", flagged rm):
                          # allow: approved (flagged rm too); deny: refused; ask: wait for you;
                          # auto: allow with --dangerously-skip-permissions, else ask. Logged in .devbox/logs/approvals.log
-LOGIN_SHELL=bash         # bash | zsh: your shell in Claude's container (tmux, devbox sh, VS Code, Claude's Bash tool)
+LOGIN_SHELL=bash         # bash | zsh | fish: your shell in Claude's container (tmux, devbox sh, VS Code; Claude's Bash
+                         # tool runs bash with fish)
 DOTFILES=()              # your shell/editor config, read-only at the same path: paths relative to ~ (or absolute),
                          # e.g. (.bashrc .inputrc .tmux.conf .oh-my-zsh); missing ones are skipped
 # shellcheck disable=SC1090
@@ -137,7 +138,7 @@ case "$FIREWALL" in 0|1|proxy) ;; *) die "FIREWALL must be 0, 1 or proxy" ;; esa
 if [ -z "${CLAUDE_ARGS+x}" ]; then
   if [ "$FIREWALL" = 0 ]; then CLAUDE_ARGS="--permission-mode acceptEdits"; else CLAUDE_ARGS="--dangerously-skip-permissions"; fi
 fi
-case "$LOGIN_SHELL" in bash|zsh) ;; *) die "LOGIN_SHELL must be bash or zsh" ;; esac
+case "$LOGIN_SHELL" in bash|zsh|fish) ;; *) die "LOGIN_SHELL must be bash, zsh or fish" ;; esac
 case "$APPROVALS" in auto|allow|deny|ask) ;; *) die "APPROVALS must be auto, allow, deny or ask" ;; esac
 [ -n "$BASE" ] || BASE="$(. /etc/os-release; echo "${ID}:${VERSION_ID}")"
 IMAGE="${IMAGE:-$IMAGE_REPO:latest}"
@@ -987,8 +988,9 @@ case "$cmd" in
   run)
     need; [ "${1:-}" = -- ] && shift; [ $# -gt 0 ] || die "run -- CMD..."
     ts="$(date +%Y%m%d-%H%M%S)"; log="$PROJECT/.devbox/logs/job-$ts.log"; mkdir -p "$(dirname "$log")"
+    # bash runs it directly (several args: tmux doesn't go through LOGIN_SHELL, which may be fish)
     docker exec "$NAME" tmux new-window -d -n "job-$ts" -c "$PROJECT" \
-      "bash -lc $(printf '%q' "$(printf '%q ' "$@") 2>&1 | tee $(printf '%q' "$log")"); exec bash -l"
+      bash -c "bash -lc $(printf '%q' "$(printf '%q ' "$@") 2>&1 | tee $(printf '%q' "$log")"); exec bash -l"
     echo "devbox: job-$ts started, log: $log" ;;
   restart) docker rm -f "$NAME" >/dev/null 2>&1 || true; up --continue "$@" ;;
   job)     case "${1:-}" in

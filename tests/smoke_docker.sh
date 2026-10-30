@@ -75,7 +75,10 @@ eq "login shell zsh" "$(ux getent passwd "$(id -u)" | cut -d: -f7)" /usr/bin/zsh
 eq "zsh login shell starts in project" "$(ux zsh -lc pwd)" "$proj"
 eq "interactive zsh: no first-run menu" "$(ux timeout 20 zsh -ic 'echo ok' </dev/null 2>/dev/null)" ok
 eq "dotfile mounted read-only" "$(ux sh -c "cat '$T/smoke.rc' >/dev/null && touch '$T/smoke.rc' 2>/dev/null && echo rw || echo ro")" ro
-for t in starship fzf zoxide direnv bat rg fd; do
+# LOGIN_SHELL=fish reads the same setup from /etc/fish/conf.d (profile.fish).
+eq "fish starts in project" "$(ux fish -lc pwd)" "$proj"
+eq "fish gets devbox's env" "$(ux fish -lc 'echo $UV_LINK_MODE $CONDA_AUTO_ACTIVATE_BASE')" "copy false"
+for t in starship fzf zoxide direnv bat rg fd fish nvim eza atuin; do
   if ux sh -c "command -v $t" >/dev/null; then ok "$t in the image"; else fail "$t in the image"; fi
 done
 if ux fzf --zsh >/dev/null; then ok "fzf has --zsh"; else fail "fzf has --zsh"; fi

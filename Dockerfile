@@ -20,7 +20,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl gnupg git git-lfs openssh-client tmux less vim jq zip unzip \
         procps iproute2 iptables ipset dnsutils util-linux \
         build-essential ffmpeg libgl1 libegl1 libglib2.0-0 python3 \
-        zsh zsh-autosuggestions zsh-syntax-highlighting bash-completion \
+        zsh zsh-autosuggestions zsh-syntax-highlighting bash-completion fish \
         zoxide direnv bat ripgrep fd-find \
     && ln -s /usr/bin/batcat /usr/local/bin/bat && ln -s /usr/bin/fdfind /usr/local/bin/fd \
     && rm -rf /var/lib/apt/lists/*
@@ -48,6 +48,23 @@ RUN arch="$(uname -m)"; case "$arch" in x86_64) go=amd64 ;; aarch64) go=arm64 ;;
     && (cd /tmp && curl -fsSL "$base/fzf_${FZF_VERSION}_checksums.txt" | grep " $f\$" | sha256sum -c -) \
     && tar -xzf "/tmp/$f" -C /usr/local/bin fzf && rm "/tmp/$f" && fzf --version
 
+# neovim, eza and atuin, which rc files and editor configs (DOTFILES) often call; the distro's are
+# too old or missing. From their GitHub releases, checked against GitHub's sha256 digest of each
+# asset. latest when built; pin with e.g. --build-arg NVIM_VERSION=v0.11.4.
+ARG NVIM_VERSION=latest
+ARG EZA_VERSION=latest
+ARG ATUIN_VERSION=latest
+COPY gh-release.sh /usr/local/share/devbox/
+RUN arch="$(uname -m)" gr=/usr/local/share/devbox/gh-release.sh; nvarch="$arch"; [ "$arch" != aarch64 ] || nvarch=arm64; \
+    $gr neovim/neovim "$NVIM_VERSION" "^nvim-linux-$nvarch\\.tar\\.gz\$" /tmp/nvim.tgz \
+    && mkdir -p /opt/nvim && tar -xzf /tmp/nvim.tgz -C /opt/nvim --strip-components=1 \
+    && ln -s /opt/nvim/bin/nvim /usr/local/bin/nvim && nvim --version \
+    && $gr eza-community/eza "$EZA_VERSION" "^eza_$arch-unknown-linux-gnu\\.tar\\.gz\$" /tmp/eza.tgz \
+    && $gr atuinsh/atuin "$ATUIN_VERSION" "^atuin-$arch-unknown-linux-gnu\\.tar\\.gz\$" /tmp/atuin.tgz \
+    && for t in eza atuin; do mkdir "/tmp/$t" && tar -xzf "/tmp/$t.tgz" -C "/tmp/$t" \
+         && install -m 755 "$(find "/tmp/$t" -type f -name "$t" | head -1)" "/usr/local/bin/$t" && "$t" --version || exit 1; done \
+    && rm -rf /tmp/nvim.tgz /tmp/eza /tmp/eza.tgz /tmp/atuin /tmp/atuin.tgz
+
 # ubuntu:24.04 ships "ubuntu" with uid 1000, which would shadow the host user
 RUN if id -u ubuntu >/dev/null 2>&1; then userdel -r ubuntu || true; fi
 
@@ -60,8 +77,10 @@ COPY proxy/devbox-proxy.mjs /usr/local/share/devbox/
 COPY telegram/tg-setup.sh /usr/local/bin/
 COPY telegram/settings.telegram.json /usr/local/share/devbox/
 COPY profile.sh /etc/profile.d/devbox.sh
+COPY profile.fish /etc/fish/conf.d/devbox.fish
 # VS Code terminals are non-login shells: they read bash.bashrc, not profile.d. zsh (LOGIN_SHELL=zsh)
-# reads zprofile in login shells (Claude's Bash tool) and zshrc in interactive ones.
+# reads zprofile in login shells (Claude's Bash tool) and zshrc in interactive ones; fish (LOGIN_SHELL=fish)
+# reads profile.fish from conf.d.
 RUN echo '. /etc/profile.d/devbox.sh' >> /etc/bash.bashrc \
     && for f in /etc/zsh/zprofile /etc/zsh/zshrc; do echo '. /etc/profile.d/devbox.sh' >> "$f"; done
 
