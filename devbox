@@ -329,6 +329,9 @@ image_inputs() { (cd "$DEVBOX_DIR" && image_files | xargs sha256sum) | sha256sum
 
 build() {
   local tag; tag="$IMAGE_REPO:$(date +%Y%m%d-%H%M)"
+  # A GitHub token, if you have one in the env, makes the release lookups authenticated (a build
+  # secret: it never ends up in the image or its history).
+  [ -z "${GITHUB_TOKEN:-}" ] || set -- --secret id=github_token,env=GITHUB_TOKEN "$@"
   docker build --build-arg BASE="$BASE" \
     ${CLAUDE_VERSION:+--build-arg CLAUDE_VERSION="$CLAUDE_VERSION"} \
     --label devbox.image=1 --label devbox.inputs="$(image_inputs)" -t "$tag" -t "$IMAGE" "$@" "$DEVBOX_DIR"

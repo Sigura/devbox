@@ -36,4 +36,13 @@ has "no digest refused" "$out" "no sha256 digest"; eq "no digest fails" "$rc" 1
 release v1 "$(asset tool-x86_64.tgz "$(printf 0%.0s {1..64})")"
 rc=0; bash "$G" o/tool latest '^tool-x86_64\.tgz$' "$T/out.tgz" >/dev/null 2>&1 || rc=$?
 [ "$rc" != 0 ] && ok "wrong digest fails" || fail "wrong digest fails"
+
+# A token (env, or the build secret's file) goes to the API lookup; without one, no header.
+grep -q Authorization "$T/curl.log" && fail "no token: no header" || ok "no token: no header"
+: > "$T/curl.log"; release v1.2.3 "$(asset tool-x86_64.tgz "$sum")"
+GITHUB_TOKEN=tok1 bash "$G" o/tool latest '^tool-x86_64\.tgz$' "$T/out.tgz" >/dev/null 2>&1 || fail "with GITHUB_TOKEN"
+has "GITHUB_TOKEN: API lookup authenticated" "$(grep releases/latest "$T/curl.log")" "Authorization: Bearer tok1"
+echo tok2 > "$T/secret"; : > "$T/curl.log"
+GH_TOKEN_FILE="$T/secret" bash "$G" o/tool latest '^tool-x86_64\.tgz$' "$T/out.tgz" >/dev/null 2>&1 || fail "with the secret"
+has "build secret: API lookup authenticated" "$(grep releases/latest "$T/curl.log")" "Authorization: Bearer tok2"
 done_

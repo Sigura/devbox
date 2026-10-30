@@ -21,6 +21,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: ./devbox build
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # release lookups: the API's anonymous limit runs out on shared runners
       - run: bash tests/smoke_docker.sh
         env:
           FIREWALL: ${{ matrix.firewall }}

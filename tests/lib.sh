@@ -6,6 +6,7 @@ export DEVBOX="$ROOT/devbox"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 export REAL_HOME="$HOME"; export HOME="$T/home"; mkdir -p "$HOME"
 export GIT_ALLOW_PROTOCOL=file   # no network: a role template clone (git@github.com:…) fails at once
+unset GITHUB_TOKEN GH_TOKEN               # tests never send a real token anywhere
 FAILS=0
 
 ok()   { echo "  ok   $*"; }

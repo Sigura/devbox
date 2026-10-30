@@ -55,7 +55,9 @@ ARG NVIM_VERSION=latest
 ARG EZA_VERSION=latest
 ARG ATUIN_VERSION=latest
 COPY gh-release.sh /usr/local/share/devbox/
-RUN arch="$(uname -m)" gr=/usr/local/share/devbox/gh-release.sh; nvarch="$arch"; [ "$arch" != aarch64 ] || nvarch=arm64; \
+# github_token (optional build secret; devbox build passes $GITHUB_TOKEN): the release lookups go
+# through the GitHub API, whose unauthenticated limit shared CI runners run out of.
+RUN --mount=type=secret,id=github_token arch="$(uname -m)" gr=/usr/local/share/devbox/gh-release.sh; nvarch="$arch"; [ "$arch" != aarch64 ] || nvarch=arm64; \
     $gr neovim/neovim "$NVIM_VERSION" "^nvim-linux-$nvarch\\.tar\\.gz\$" /tmp/nvim.tgz \
     && mkdir -p /opt/nvim && tar -xzf /tmp/nvim.tgz -C /opt/nvim --strip-components=1 \
     && ln -s /opt/nvim/bin/nvim /usr/local/bin/nvim && nvim --version \
