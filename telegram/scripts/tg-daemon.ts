@@ -65,7 +65,10 @@ async function claimPidFile(): Promise<boolean> {
         if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
       }
       const holder = parseInt(readFileSync(PID_FILE, 'utf8'), 10)
-      if (isDaemon(holder) || await socketAlive()) return false
+      // Our own pid in the file is a stale one: a killed daemon in a container whose
+      // pids restart at 1, so the next one gets the same pid and would mistake itself
+      // for it (and exit, again and again, under --restart).
+      if ((holder !== process.pid && isDaemon(holder)) || await socketAlive()) return false
       rmSync(PID_FILE, { force: true })
     }
     return false

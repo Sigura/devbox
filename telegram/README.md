@@ -105,6 +105,9 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
   (`tg-daemon.ts`). It can't see a daemon in another container through `/proc`, so it would
   start a second poller and both would get 409s.
 - **External daemon:** `server.ts` doesn't start a daemon when `TG_DAEMON_EXTERNAL=1`.
+- **Stale pid file:** a daemon killed in its container leaves `daemon.pid`, and the next daemon in
+  a fresh container usually gets the same pid. It treats its own pid there as stale; before, it took
+  itself for a running daemon and exited, again and again under `--restart`.
 
 `tests/test_telegram.sh` covers the daemon change. It also showed that the original starts a
 second poller next to a live daemon in another container.

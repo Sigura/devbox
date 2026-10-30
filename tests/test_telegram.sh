@@ -23,6 +23,10 @@ has "live socket counts" "$(cat "$T/c.log")" "another daemon is running"
 kill -0 "$a" 2>/dev/null && ok "first daemon untouched" || fail "first daemon untouched"
 
 kill "$a"; wait "$a" 2>/dev/null || true
+# A killed daemon in a container left its pid, which the next one in a fresh container gets too.
+rm -f "$sock"; bash -c 'echo $$ > "$1"; exec bun "$2"' sh "$pidf" "$DAEMON" 2>"$T/s.log" & s=$!
+wait_for 'grep -q listening "$T/s.log"' && ok "own pid in a stale pid file: takes over" || fail "own pid in a stale pid file: $(cat "$T/s.log")"
+kill "$s" 2>/dev/null; wait "$s" 2>/dev/null || true
 echo 999999 > "$pidf"; : > "$sock" 2>/dev/null || true   # dead daemon: stale pid file
 bun "$DAEMON" 2>"$T/d.log" & d=$!
 wait_for 'grep -q listening "$T/d.log"' && ok "takes over from a dead daemon" || fail "takes over: $(cat "$T/d.log")"
