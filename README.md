@@ -249,6 +249,33 @@ extensions survive restarts and are shared by every container on the machine.
 
 **From another machine** (your laptop, with the containers on a workstation): there is no SSH into a
 container and no port to open. You SSH to the host, on its usual port, and reach the container from there.
+
+Step by step, the first time (`ws` is the workstation's name in your laptop's `~/.ssh/config`):
+1. **Laptop, once:** a Docker context, so the laptop's Docker CLI drives the workstation's Docker
+   over SSH (details below):
+   ```bash
+   docker context create ws --docker "host=ssh://ws" && docker context use ws
+   ```
+2. **Workstation** (`ssh ws`): in the project folder, `devbox up` with its options, e.g.
+   `cd ~/project && devbox up --data /mnt/datasets/x`. The first run asks the setup questions.
+   Always run devbox **in the project folder**: a new terminal starts in `~`, and devbox refuses `~`
+   as a project.
+3. **Claude login, once per machine:** `devbox attach` (from step 2's terminal, or
+   `ssh -t ws 'cd ~/project && ~/.local/bin/devbox attach'`), then `/login` in Claude. With Telegram,
+   if the channel didn't connect, `/mcp` and reconnect `telegram` (or `devbox restart`).
+   `C-b d` leaves Claude running.
+4. **VS Code on the laptop:** *Dev Containers: Attach to Running Container…* → the project's
+   container (named after the folder), then *File → Open Folder* → the project's path on the
+   workstation (later *Open Recent*). Its terminal is in the container: `tmux attach -t claude` there
+   is Claude's session.
+   - Instead of a local window, a *Remote-SSH* window to `ws` works too: `cd ~/project && devbox code`
+     in its terminal opens the container in a new window.
+   - The list also shows **`devbox-tg`** (the Telegram daemon: one per machine, polls the bot for
+     every project, restarts with Docker) and **`devbox-proxy`** (with `FIREWALL=proxy`). They are
+     devbox's own services, kept running on purpose; don't attach to them. `devbox ls` lists the
+     project containers.
+
+More on each way in:
 - **VS Code (recommended): a Docker context over SSH.** Your laptop's Docker CLI talks to the
   workstation's Docker through your normal SSH login, so VS Code attaches in one step, with no
   Remote-SSH window. The laptop needs only the Docker CLI (Docker Desktop or `docker-ce-cli`, no

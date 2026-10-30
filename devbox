@@ -333,7 +333,13 @@ LIVE_DIR="$HOME/.devbox/mounts/$NAME"
 
 exists()  { docker inspect "$NAME" >/dev/null 2>&1; }
 running() { [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = true ]; }
+# Your home (or /) is never a project: from there, devbox code/attach would start a container
+# with all of ~ mounted read-write. A new VS Code or ssh terminal opens in ~, so this is easy to hit.
+in_project() {
+  case "$PROJECT" in "$HOME"|/) die "$PROJECT is not a project folder: cd to the project first (cd ~/<project>); devbox ls lists the containers and their folders" ;; esac
+}
 need() {   # attach, sh, run…: a stopped or missing container is started first
+  in_project
   running && return 0
   echo "devbox: $NAME is not running; starting it" >&2
   "$SELF" ${SESSION:+-s "$SESSION"} up >&2 || exit 1
@@ -1795,6 +1801,7 @@ conda_stale() {
 
 up() {
   [ ${#REST[@]} -eq 0 ] || die "$cmd: unexpected ${REST[*]}"
+  in_project
   conda_migrate
   exists || role_apply
   fill_samples

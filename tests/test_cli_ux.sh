@@ -104,6 +104,13 @@ has "token: atuin resolved on the host" "$b" "ATUIN_ASSET=https://dl/atuinsh/atu
 eq "token: never in the build" "$(grep -c tok "$STUB_LOG" || true)" 0
 eq "no BuildKit-only syntax in the Dockerfile" "$(grep -c -- '--mount' "$ROOT/Dockerfile")" 0
 
+# Your home is never a project: no container for all of ~ (a new terminal opens there).
+: > "$STUB_LOG"
+for c in up code attach sh; do
+  has "home refused: $c" "$(cd "$HOME" && "$DEVBOX" $c 2>&1 </dev/null || true)" "$HOME is not a project folder: cd to the project first"
+done
+eq "home refused: nothing started" "$(grep -c '^docker run' "$STUB_LOG" || true)" 0
+
 # First `up` with no terminal and no settings: says it uses the defaults.
 out="$("$DEVBOX" up 2>&1 </dev/null || true)"
 has "no settings: note" "$out" "no settings yet (no terminal for the menus)"
