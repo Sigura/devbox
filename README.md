@@ -172,7 +172,7 @@ VS Code's *Attach* (or *Open Recent*), or Telegram. `devbox ls` shows what runs.
 | `no sessions` from `devbox attach`, or `EACCES` for transcripts | An old devbox ran `docker exec` as root: update devbox |
 | `devbox tg logs`: `getUpdates 409` for a minute after a restart | The old daemon's request was still open at Telegram; it clears by itself. Lasting 409s: another program reads the same bot ([telegram/README.md](telegram/README.md)) |
 | `devbox tg setup`: `3 conflict(s); resolve …/merged.ts` | Fixed in a current devbox: update it and run `devbox tg setup` again |
-| `devbox tg setup` stops at "waiting up to 5 min" | You said yes to pairing another account: message the bot from it, or `Ctrl-C` |
+| `devbox tg setup` stops at "waiting up to 5 min" | You chose to pair another account (n to "Keep them as they are"): message the bot from it, or `Ctrl-C` to stop waiting (setup goes on) |
 
 ## Commands
 | Per project (run in the project, or `devbox -n <container> …` from anywhere) | |

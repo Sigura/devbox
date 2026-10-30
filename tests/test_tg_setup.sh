@@ -43,8 +43,8 @@ printf '{\n  "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "mine.
 export TG_SETTINGS_SNIPPET="$ROOT/telegram/settings.telegram.json" TG_PAIR_TIMEOUT=20
 STATE="$HOME/.claude/channels/telegram"
 
-# token: not a token, bad, then good · topics: Enter · pair Ada: y · another: n · allowlist: Enter (Y) · hooks: Enter (Y)
-out="$(printf 'nope\n1:bad\n1:good\n\ny\nn\n\n\n' | bash "$ROOT/telegram/tg-setup.sh" 2>&1)" || fail "setup exit: $out"
+# token: not a token, bad, then good · topics: Enter · pair Ada: y · done pairing: Enter (Y) · allowlist: Enter (Y) · hooks: Enter (Y)
+out="$(printf 'nope\n1:bad\n1:good\n\ny\n\n\n\n' | bash "$ROOT/telegram/tg-setup.sh" 2>&1)" || fail "setup exit: $out"
 has "plugin installed" "$(cat "$STUB_DIR/claude.log")" "plugin install telegram@claude-plugins-official"
 has "marketplace added" "$(cat "$STUB_DIR/claude.log")" "marketplace add anthropics/claude-plugins-official"
 has "non-token refused locally" "$out" "That isn't a bot token"
@@ -62,26 +62,27 @@ has "ask hook added" "$(jq -c .hooks.PreToolUse "$HOME/.claude/settings.json")" 
 eq "permissions merged" "$(jq -r '.permissions.allow | length' "$HOME/.claude/settings.json")" 4
 [ -f "$HOME/.claude/settings.json.bak" ] && ok "settings backup" || fail "settings backup"
 
-# Re-run: keep bot (Y), don't pair another (N) → nothing duplicated, no new install.
+# Re-run: keep bot (Y), keep the paired accounts (Y) → nothing duplicated, no new install.
 before="$(cat "$HOME/.claude/settings.json")"
 out="$(printf '\n\n' | bash "$ROOT/telegram/tg-setup.sh" 2>&1)" || fail "re-run exit: $out"
 eq "re-run: one install only" "$(grep -c 'plugin install' "$STUB_DIR/claude.log")" 1
 eq "re-run: settings unchanged" "$(cat "$HOME/.claude/settings.json")" "$before"
 has "re-run: hooks already there" "$out" "already there"
-# Pair another (y), but the account that writes is paired already: says so and stops waiting.
+eq "re-run: no waiting" "$(grep -c "waiting up to" <<<"$out" || true)" 0
+# Pair another (n to keeping them), but the account that writes is paired already: says so and stops waiting.
 rm -f "$STUB_DIR/sent"
-out="$(printf '\ny\n' | bash "$ROOT/telegram/tg-setup.sh" 2>&1)" || fail "re-pair exit: $out"
+out="$(printf '\nn\n' | bash "$ROOT/telegram/tg-setup.sh" 2>&1)" || fail "re-pair exit: $out"
 has "paired account: stops waiting" "$out" "Ada (@ada) is paired already; stopped waiting"
 has "waiting: Ctrl-C explained" "$out" "Ctrl-C stops waiting; setup goes on"
 eq "paired account: not added twice" "$(jq -c .allowFrom "$STATE/access.json")" '["555"]'
 has "paired account: setup finished" "$out" "already there"
 # Ctrl-C while waiting ends only the wait: setup finishes (hooks step, exit 0).
-out="$(printf '\ny\n' | STUB_SLOW=1 timeout --preserve-status -s INT 3 bash "$ROOT/telegram/tg-setup.sh" 2>&1)" && ok "Ctrl-C: setup exits 0" || fail "Ctrl-C: setup exits 0: $out"
+out="$(printf '\nn\n' | STUB_SLOW=1 timeout --preserve-status -s INT 3 bash "$ROOT/telegram/tg-setup.sh" 2>&1)" && ok "Ctrl-C: setup exits 0" || fail "Ctrl-C: setup exits 0: $out"
 has "Ctrl-C: says so" "$out" "stopped waiting"
 has "Ctrl-C: hooks step still runs" "$out" "already there"
 eq "Ctrl-C: no timeout message" "$(grep -c 'timed out' <<<"$out" || true)" 0
 # A second bot (TG_BOT=work): token pasted with quotes · copy the pairing: Enter (Y) · Start pressed:
-# Enter · pair another: Enter (N) · allowlist: Enter (Y). Hooks are there already.
+# Enter · keep the paired accounts: Enter (Y) · allowlist: Enter (Y). Hooks are there already.
 WORK="$HOME/.claude/channels/telegram-work"; : > "$STUB_DIR/api.log"
 out="$(printf '"1:good"\n\n\n\n\n' | TELEGRAM_STATE_DIR="$WORK" bash "$ROOT/telegram/tg-setup.sh" 2>&1)" || fail "second bot exit: $out"
 eq "second bot: quotes stripped" "$(cat "$WORK/.env")" "TELEGRAM_BOT_TOKEN=1:good"

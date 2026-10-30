@@ -56,7 +56,7 @@ fixes most things, and re-running it is safe: done steps are skipped.
 | `Another program is reading @bot's messages` (409) | One reader per token. Quit a host Claude session started with Telegram, stop a `devbox-tg-*` from another `TG_BOT` (`devbox tg status`, `devbox tg down`), or give the other workstation its own bot. |
 | No topic for a project | Topics appear when its Claude starts: `devbox up`, then `devbox attach` to see it's running. `devbox tg status` shows the daemon; `devbox tg logs` its log. |
 | `TG_BOT=name isn't set up yet` on `devbox up` | That project uses its own bot: `devbox tg setup` in the project. |
-| The bot doesn't answer you | Your account isn't paired (`devbox tg check` counts paired chats; `devbox tg setup` → "Pair another"), or that project's container isn't running (`devbox ls`). |
+| The bot doesn't answer you | Your account isn't paired (`devbox tg check` counts paired chats; `devbox tg setup` → n to "Keep them as they are"), or that project's container isn't running (`devbox ls`). |
 | A colleague wants Telegram on their workstation | Their own bot (one reader per token) and their own `devbox tg setup`. |
 | Token leaked | BotFather: `/mybots` → your bot → API Token → Revoke, then `devbox tg setup`: the old token fails, so it asks for the new one. |
 

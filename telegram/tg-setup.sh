@@ -99,7 +99,8 @@ if [ "$paired" -eq 0 ]; then
     done
   fi
 fi
-if [ "$paired" -eq 0 ] || yes_no "$paired account(s) paired. Pair another?" N; then
+# y (and Enter) keeps the paired accounts as they are; n pairs another one.
+if [ "$paired" -eq 0 ] || ! yes_no "$paired account(s) paired. Keep them as they are (n: pair another account)?" Y; then
   # We read updates ourselves, so nothing else may poll this bot right now.
   last="$(tg getUpdates '{"offset":-1,"timeout":0}')"
   if [ "$(jq -r .error_code <<<"$last")" = 409 ]; then
@@ -140,7 +141,7 @@ if [ "$paired" -eq 0 ] || yes_no "$paired account(s) paired. Pair another?" N; t
         tg sendMessage "$(jq -nc --arg c "$id" --arg h "$(hostname)" \
           '{chat_id:$c, text:("Paired with " + $h + ". Start a session (devbox up) and its project topic appears here.")}')" >/dev/null
         info "paired $who"
-        yes_no "Pair another account?" N || done_pairing=1
+        yes_no "Done pairing (n: pair another account)?" Y && done_pairing=1
       fi
     done 3< <(jq -c '.result[]?' <<<"$upd")
   done
