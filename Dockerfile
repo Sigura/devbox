@@ -1,7 +1,7 @@
 # Claude Code devbox: one image for all projects and users. The user (uid/gid/home of whoever
 # runs `devbox up`) is created by entrypoint.sh at start, so paths and ownership match the host.
-# Project dependencies live in the mounted conda env, not here.
-# BASE should match the host OS: the host conda env is mounted as-is and needs the same glibc.
+# Project dependencies live in the project's env (a docker volume, built with devbox's own conda
+# volume), not here. BASE matches the host OS, for a CONDA_ENV folder of yours mounted as is.
 ARG BASE=ubuntu:22.04
 FROM ${BASE}
 

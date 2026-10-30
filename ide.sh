@@ -86,7 +86,7 @@ ide_wanted() {
 ide_metadata() {
   local ids py="" ext
   ids="$(ide_wanted | sed 's/.*/"&"/' | paste -sd, -)"
-  if [ "$CONDA_ENV" != base ]; then py="$(env_prefix)/bin/python"; elif [ -x "$CONDA_ROOT/bin/python" ]; then py="$CONDA_ROOT/bin/python"; fi
+  [ -z "$(env_prefix)" ] || py="$(env_prefix)/bin/python"
   py="${py//\\/\\\\}"; py="${py//\"/\\\"}"
   ext="\"extensions\":[$ids]"
   [ -z "$py" ] || ext+=",\"settings\":{\"python.defaultInterpreterPath\":\"$py\"}"

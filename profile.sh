@@ -8,9 +8,10 @@ __devbox_profiled=1
 # keep working after a restart. Hard links can't reach the project from that volume, so copy.
 export UV_PYTHON_INSTALL_DIR="${UV_PYTHON_INSTALL_DIR:-$HOME/.cache/uv/python}" UV_LINK_MODE="${UV_LINK_MODE:-copy}"
 # A `conda init` block in your rc file must not switch back to base after the project env is
-# active (auto_activate_base, renamed auto_activate in newer conda); oh-my-zsh can't update a
+# active. Only the new name (auto_activate; devbox's conda is a recent Miniforge): conda 25.5+
+# refuses to run when both it and the old auto_activate_base are set. oh-my-zsh can't update a
 # read-only ~/.oh-my-zsh.
-export CONDA_AUTO_ACTIVATE_BASE=false CONDA_AUTO_ACTIVATE=false DISABLE_AUTO_UPDATE=true
+export CONDA_AUTO_ACTIVATE=false DISABLE_AUTO_UPDATE=true
 if [ -n "${DEVBOX_CONDA_ROOT:-}" ] && [ -f "$DEVBOX_CONDA_ROOT/etc/profile.d/conda.sh" ]; then
   . "$DEVBOX_CONDA_ROOT/etc/profile.d/conda.sh"
 fi

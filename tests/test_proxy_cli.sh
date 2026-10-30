@@ -26,7 +26,7 @@ exit 0
 STUB
 chmod +x "$T/bin/docker"; export PATH="$T/bin:$PATH"
 cd "$T/proj" || exit 1
-printf 'GPUS=none\nCONDA_ROOT=%s\nCONDA_ENV=base\nFIREWALL=proxy\nALLOW_DOMAINS="api.example.com .hf.co"\n' "$T/conda" > .devbox.conf
+printf 'GPUS=none\nFIREWALL=proxy\nALLOW_DOMAINS="api.example.com .hf.co"\n' > .devbox.conf
 
 "$DEVBOX" up >/dev/null 2>&1 || fail "up"
 log="$(cat "$STUB_LOG")"; prj="$(grep -- '--name proj ' <<<"$log" || true)"; px="$(grep -- '--name devbox-proxy ' <<<"$log" || true)"

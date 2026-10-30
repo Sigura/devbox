@@ -18,7 +18,6 @@ esac
 exit 0
 STUB
 printf '#!/usr/bin/env bash\nprintf "GPU 0: RTX A6000 (UUID: a)\\nGPU 1: RTX A6000 (UUID: b)\\n"\n' > "$T/bin/nvidia-smi"
-printf '#!/usr/bin/env bash\n[ "$1 $2" = "env list" ] && printf "# conda environments:\\n#\\nbase  /c\\nml  /c/envs/ml\\nperfectsmile  /c/envs/perfectsmile\\n"\n[ "$1" = info ] && echo /c\nexit 0\n' > "$T/bin/conda"
 chmod +x "$T/bin/"*; export PATH="$T/bin:$PATH" SHELL=/bin/bash
 unset CONDA_DEFAULT_ENV
 export DEVBOX_IDE_CLIS=""   # editors installed on the test machine add no menu
@@ -41,7 +40,7 @@ answers=(
   2          # login: inside the container later
   n          # telegram: no
   2          # empty folder: role none (no agent template)
-  3          # conda: perfectsmile
+  1 ""       # Python env: a new one, the suggested command
   ""         # read-only
   2          # sibling: beta (data: --data)
   "$T/extra" ""            # another ro folder (--advanced), done
@@ -70,7 +69,8 @@ eq "history not offered" "$(grep -c bash_history <<<"$out" || true)" 0
 c="$T/ws/proj/.devbox.conf"
 ( f0=$FAILS; . "$c"
   eq "role asked in an empty folder" "$ROLE" none
-  eq "conda env" "$CONDA_ENV" perfectsmile
+  eq "new env" "$CONDA_ENV" "$HOME/.devbox/envs/proj/env"
+  eq "new env: python + pip" "$ENV_SETUP" 'conda create -y -p "$DEVBOX_ENV" python pip'
   eq "conda read-only" "$CONDA_MODE" ro
   eq "ro mounts" "${RO_MOUNTS[*]}" "$T/ws/beta $T/data/ds1 $T/extra"
   eq "rw mount with space" "${RW_MOUNTS[0]}" "$T/out new"
@@ -80,7 +80,6 @@ c="$T/ws/proj/.devbox.conf"
   eq "anonymise command" "$SAMPLES_ANONYMIZE" 'cp -r "$1" "$2"'
   eq "port" "${PORTS[*]}" "127.0.0.1:6006:6006"
   eq "extra domains" "$ALLOW_DOMAINS" "a.example.com b.example.com"
-  [ -z "${ENV_SETUP:-}" ] && ok "existing env: no ENV_SETUP" || fail "existing env: no ENV_SETUP"
   [ -z "${ENV_FILE:-}" ] && ok "no env file" || fail "no env file"
   exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
 [ -d "$T/out new" ] && ok "writable folder created" || fail "writable folder created"
@@ -88,12 +87,14 @@ has "notes dir not offered" "$(grep -c "ws/notes" <<<"$out" || true)" 0
 has "config kept out of git" "$(cat "$T/ws/proj/.git/info/exclude")" "/.devbox.conf"
 has "devbox reads it" "$("$DEVBOX" config)" 'GPUS="device=1"'
 has "role menu: ml template and none" "$out" "1) ml"
+has "says devbox installs its own conda" "$out" "devbox installs its own conda (Miniforge) into a docker volume first"
+eq "no host conda envs offered" "$(grep -c 'Conda env to use' <<<"$out" || true)" 0
 
 # Second init: machine settings kept unless asked; project re-done with defaults.
 before="$(cat "$g")"
 printf '%s\n' n "" "" "" "" "" "" "" "" "" | "$DEVBOX" init >/dev/null 2>&1 || fail "second init"
 eq "machine settings kept" "$(cat "$g")" "$before"
-( f0=$FAILS; . "$c"; eq "re-init: default conda env" "$CONDA_ENV" base
+( f0=$FAILS; . "$c"; eq "re-init: no deps, default no env" "${CONDA_ENV:-}" ""
   eq "re-init: role menu defaults to the set role" "$ROLE" none; exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
 
 # A project like ml2perfect-smile: environment.yaml + requirements, S3 and Gemini in the code.
@@ -114,8 +115,8 @@ answers=(
   ""         # write: yes
 )
 out="$(printf '%s\n' n "${answers[@]}" | "$DEVBOX" init 2>&1)" || fail "init smile: $out"
-has "role ml: own env, not asked" "$out" "Role ml: a conda env for the project at $HOME/.devbox/envs/smile/env, built on the first devbox up from: environment.yaml requirements-dev.txt requirements.txt"
-eq "role ml: no conda menu" "$(grep -c 'Conda env to use' <<<"$out" || true)" 0
+has "role ml: own env, not asked" "$out" "Role ml: an env for the project at $HOME/.devbox/envs/smile/env, built on the first devbox up from: environment.yaml requirements-dev.txt requirements.txt"
+eq "role ml: no env menu" "$(grep -c 'Python env inside' <<<"$out" || true)" 0
 has "gemini suggested" "$out" "Gemini API: generativelanguage.googleapis.com"
 eq "folder with files: no role menu" "$(grep -c 'Agent setup' <<<"$out" || true)" 0
 has "bucket suggested" "$out" "S3 buckets ml2datasets"
@@ -135,7 +136,7 @@ answers=(
   ""         # GPU: all
   n 2 n      # build image, login later, telegram
   ""         # role: ml
-  "" ""      # conda: base, siblings: none
+  "" ""      # env read-only, siblings: none
   "" n "" "" ""   # writable, samples, port, secrets, domains
   ""         # write: yes
 )
@@ -165,7 +166,7 @@ has "re-init keeps network" "$(cat "$g")" "FIREWALL=proxy"
 export HOME="$T/home3"; mkdir -p "$HOME"; touch "$HOME/.bashrc"
 p="$T/ws/delta"; mkdir -p "$p"; cd "$p" || exit 1; git init -q
 out="$("$DEVBOX" init -y --gpus device=0,1 --network proxy --ask commands --claude-home container --shell fish \
-  --dotfiles none --login later --telegram no --conda-env ml --conda-mode rw --siblings alpha,nope \
+  --dotfiles none --login later --telegram no --conda-env "$T/venv" --conda-mode rw --siblings alpha,nope \
   --data "$T/data/ds2" --rw "$T/extra" --port 8888 --env-file "$HOME/.bashrc" --allow-domains "x.example.com" \
   --ide none --role none </dev/null 2>&1)" || fail "init -y: $out"
 eq "-y: no menu shown" "$(grep -cE 'choice \[|numbers \(|\[Y/n\]|\[y/N\]' <<<"$out" || true)" 0
@@ -179,7 +180,7 @@ g="$HOME/.config/devbox/default.conf"
   eq "flag: dotfiles none" "${DOTFILES[*]}" ""
   exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
 ( f0=$FAILS; . "$p/.devbox.conf"
-  eq "flag: conda env" "$CONDA_ENV" ml
+  eq "flag: conda env (a path)" "$CONDA_ENV" "$T/venv"
   eq "flag: conda mode" "$CONDA_MODE" rw
   eq "flag: siblings + data" "${RO_MOUNTS[*]}" "$T/ws/alpha $T/data/ds2"
   eq "flag: rw" "${RW_MOUNTS[*]}" "$T/extra"

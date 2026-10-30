@@ -1,15 +1,16 @@
 # ml2claude-devbox: Claude Code in a sandbox
 
 `devbox` runs Claude Code for a project inside its own Docker container. Claude can only see what
-you mount and can only reach allowlisted hosts, but it still works with your real tools: the host
-conda env, NVIDIA GPUs, read-only datasets and sibling repos. You drive it from Telegram, or attach
+you mount and can only reach allowlisted hosts, but it still works with your real tools: the
+project's own conda env or venv, NVIDIA GPUs, read-only datasets and sibling repos. You drive it from Telegram, or attach
 from VS Code.
 
-- **Same paths inside and out.** The project, `~/.claude`, conda and datasets are mounted at their
+- **Same paths inside and out.** The project, `~/.claude` and datasets are mounted at their
   host paths, and the container runs as your user. Conda envs, symlinks, file ownership and
   Claude's session history (`--continue` / `--resume`) work unchanged.
 - **Safe by default.**
-  - Conda and datasets are mounted read-only.
+  - Conda, the project env and datasets are mounted read-only. Your own conda is never mounted.
+  - Nothing is installed on the host: devbox's conda and project envs live in Docker volumes.
   - All capabilities are dropped, with `no-new-privileges`.
   - Outbound traffic is limited to a domain allowlist ([`allowlist.txt`](allowlist.txt) plus
     the project's `ALLOW_DOMAINS`). With `FIREWALL=proxy`, every request goes through a devbox
@@ -31,7 +32,7 @@ from VS Code.
     `devbox run -- …` runs it in a tmux window of Claude's container. See [Jobs](#jobs).
 - **Project env built in a container.** `ENV_SETUP` builds the project's conda env or venv from its
   own files (`environment.yaml`, `requirements.txt`, `pyproject.toml`) inside a sandboxed container,
-  and rebuilds it when they change. `uv` is in the image. See [Project env](#project-env-conda-or-uv).
+  into a Docker volume, with devbox's own conda, and rebuilds it when they change. `uv` is in the image. See [Project env](#project-env-conda-or-uv).
 - **GPU-ready.** `--gpus`, EGL/video capabilities for rendering, and a large `/dev/shm` for PyTorch.
 - **VS Code and Cursor.** `devbox code` attaches through Dev Containers, with no SSH into the
   container. Your extensions come along: pick them once from your editor's list (`devbox init` or
@@ -44,7 +45,8 @@ from VS Code.
 - A Linux workstation with Docker (your user in the `docker` group, or rootless Docker), or
   Windows with WSL2: see [Windows and WSL2](#windows-and-wsl2).
 - [nvidia-container-toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/) for GPUs.
-- conda (optional; the host env is mounted, not rebuilt).
+- No conda needed: devbox installs its own when a project needs one ([Project env](#project-env-conda-or-uv)).
+  Your conda, if you have one, isn't used or changed.
 - A Claude login in `~/.claude`. Claude Code itself doesn't need to be installed on the host: the
   image has it.
 
@@ -280,61 +282,86 @@ URL. Press `c` to copy it, open it in the profile you want, and paste the code t
 Claude's prompt. Both ways stay open until one finishes, so ignore or close the first tab.
 
 ## Project env (conda or uv)
-The image has no conda of its own: conda envs use, and are built with, the host's conda. devbox
-finds it on `PATH`, at `$CONDA_EXE` (set by `conda init`; in zsh and fish `conda` is a shell
-function that scripts don't see), or in the usual folders (`~/miniforge3`, `~/miniconda3`,
-`~/anaconda3`, `/opt/conda`, …). Elsewhere: `CONDA_ROOT=<folder>` in `~/.config/devbox/default.conf`.
+**Nothing is installed on the host.** devbox has its own conda and builds every project env in a
+container, into Docker volumes that the project's containers mount at fixed paths:
+- **devbox's conda:** [Miniforge](https://github.com/conda-forge/miniforge) in the volume
+  `devbox-conda-<you>`, one per machine, shared by every project, at `~/.devbox/conda` in
+  containers. Your own conda (`~/miniconda3`, `~/anaconda3`, `/opt/conda`, …) is never mounted, run
+  or written to, and keeps working on the host as it is.
+- **Installed on first use:** the first env build that needs conda installs it, in a one-off
+  container (same image and allowlist). The release is looked up on the host (with `$GITHUB_TOKEN`
+  if you have one; it never enters a container), and the installer is checked against the sha256
+  GitHub publishes. It takes a minute and ~700 MB, once. The log goes to `.devbox/logs/conda-*.log`.
+  A uv project (a venv) never triggers it.
+- **One env per project**, in a volume of its own (`devbox-env-<project>-<hash>`, labelled with the
+  project), at `~/.devbox/envs/<project>/env` in containers.
+- **Read-only** in every container but the one that builds it: conda and the env can't be broken
+  by Claude. `pip install` in Claude's container goes to the container's own `~/.local` and is gone
+  after a restart; lasting deps go in the project's files. `CONDA_MODE=rw` makes the env's volume
+  writable for Claude (still not on the host; a rebuild drops what was added by hand).
+- Package caches (conda, pip, uv) are on the `devbox-cache-<you>` volume, so rebuilds don't
+  download everything again.
+- Small state files on the host: `~/.devbox/state/` (which volume was built from which deps).
+- Volumes stay when containers go (`down`, `restart`, `upgrade`). To free the space:
+  `docker volume ls --filter label=devbox.volume=1`, then `docker volume rm …`. devbox installs or
+  builds again when one is missing.
 
-**Role `ml` (the default)** sets this up without asking:
-- The project gets its own env (`~/.devbox/envs/<project>/env`), built on the first `devbox up`
-  from `environment.yaml` (and `requirements*.txt`), or from `python` + `pip` when there is none.
-  `--conda-env NAME` reuses an existing env instead; `--advanced` shows the menu.
-- No conda on the machine: devbox installs Miniforge into `~/.devbox/conda` first, inside a one-off
-  container (same image and allowlist; the installer never runs on the host), from its GitHub
-  release checked against the published sha256. `CONDA_ROOT` then points there. Your shell rc
-  files are not touched; `~/.devbox/conda/bin/conda` works on the host too.
-- Other roles (`--role backend`, `none`) get the conda menu as before, and no install: devbox
-  says how to get conda, and `devbox doctor` fails, when a project has an `environment.yaml`.
+**Which projects get an env.** Role `ml` (the default) gives every project one without asking,
+built on the first `devbox up` from `environment.yaml` (and `requirements*.txt`), or from
+`python` + `pip` when there is none. Other roles (`--role backend`, `none`) get a menu: a new env
+(the default when the project lists its deps) or none (the image's Python; a `.venv` you make in
+the project works too, but lives in the project folder on the host). `--conda-env new|none|PATH`
+answers it; `--advanced` shows the menu for role `ml` too. `PATH` is an env folder of yours that
+already exists, mounted read-only; devbox builds nothing there.
 
-Two ways to give the container a Python env:
-- **Reuse a host env** (`CONDA_ENV=perfectsmile`): `$CONDA_ROOT` is mounted read-only at its path.
-  Nothing to build, but the env must already exist on this machine.
-- **Build one for the project** (`ENV_SETUP`): devbox builds `CONDA_ENV`, a path such as
-  `~/.devbox/envs/<project>/env`, in a one-off container. That container uses the same image,
-  mounts and network allowlist, with no Claude and no GPU, so the project's install scripts never
-  run on the host. The env sits at the same path inside and out, so it also works on the host.
-  For ml2perfect-smile, `devbox init` suggests:
-  ```bash
-  CONDA_ENV=~/.devbox/envs/ml2perfect-smile/env
-  ENV_SETUP='conda env create -p "$DEVBOX_ENV" -f environment.yaml && "$DEVBOX_ENV/bin/pip" install -r requirements-dev.txt'
-  ```
-  `devbox up` and `devbox job` run it when the env is missing, or when `ENV_SETUP` or one of
-  `ENV_SETUP_FILES` (`environment.y*ml requirements*.txt setup.py setup.cfg pyproject.toml`) has
-  changed since the last build (`ENV_SETUP_FILES` also covers `uv.lock`). When the container is
-  already running, `devbox up` leaves it as it is and warns that its env is older than the
-  project's files; `devbox up --rebuild` then builds the env again and remakes the container
-  (Claude continues). `--rebuild` also forces a build when nothing changed; `devbox setup --force`
-  builds without touching the container (none may be running on the env). The log goes to `.devbox/logs/setup-*.log`. The package cache lives on the
-  `devbox-cache-<user>` volume, so rebuilds don't download everything again. The env is rebuilt
-  from scratch, never patched: what Claude installed by hand (with `CONDA_MODE=rw`) is gone after
-  a rebuild. Put lasting changes in the project's files.
+**Moving from your own conda.** devbox used to mount the host's conda and build envs on the host.
+On the next `devbox up` (or `restart`, `setup`, `job`, `init`) it moves such settings over, says
+what it does, and deletes nothing on the host:
+- a `CONDA_ROOT=…` line in `~/.config/devbox/default.conf` or `.devbox.conf` is removed (your conda
+  stays where it is);
+- `CONDA_ENV=<name>` (an env of your conda), or a path inside your conda, becomes the project's own
+  env, `CONDA_ENV=~/.devbox/envs/<project>/env` with an `ENV_SETUP` built from the project's files
+  (the env you had stays as it is);
+- an env an earlier devbox built in `~/.devbox/envs/<project>`, or a conda it installed in
+  `~/.devbox/conda`, is built again in a volume; devbox says it is no longer used and how to free
+  its space (`rm -rf …`), and leaves it to you;
+- a running container made with your conda is remade with devbox's (Claude continues).
+`devbox doctor` lists what the next `up` will move. Reusing an env of your own conda by name
+(`--conda-env perfectsmile`) is refused with the way to the same result: `--conda-env new`.
+
+**How the env is built and kept up to date** (`ENV_SETUP`). devbox builds `CONDA_ENV` in a one-off
+container: the same image, mounts and network allowlist, with no Claude and no GPU, so the
+project's install scripts never run on the host. For ml2perfect-smile, `devbox init` suggests:
+```bash
+CONDA_ENV=~/.devbox/envs/ml2perfect-smile/env
+ENV_SETUP='conda env create -p "$DEVBOX_ENV" -f environment.yaml && "$DEVBOX_ENV/bin/pip" install -r requirements-dev.txt'
+```
+`devbox up` and `devbox job` run it when the env is missing, or when `ENV_SETUP` or one of
+`ENV_SETUP_FILES` (`environment.y*ml requirements*.txt setup.py setup.cfg pyproject.toml uv.lock`)
+has changed since the last build. When the container is already running, `devbox up` leaves it as
+it is and warns that its env is older than the project's files; `devbox up --rebuild` then builds
+the env again and remakes the container (Claude continues). `--rebuild` also forces a build when
+nothing changed; `devbox setup --force` builds without touching the container (none may be running
+on the env). The log goes to `.devbox/logs/setup-*.log`. The env is rebuilt from scratch, never
+patched. Put lasting changes in the project's files.
 
 **venv projects (uv).** The image has [uv](https://docs.astral.sh/uv/) (pinned, `UV_VERSION` in the
 Dockerfile), so a repo whose `make setup` runs `uv venv -p 3.10 .venv && uv pip install -e '.[dev]'`
 (ml2modules) works in two ways:
-- **By hand:** `devbox sh`, then `make setup`. The `.venv` lives in the project and survives restarts.
-- **With `ENV_SETUP`:** `CONDA_ENV` is then the venv's path, and the containers activate it like a
-  conda env. `devbox init` proposes the command from the project's Makefile or `uv.lock`:
+- **With `ENV_SETUP`** (nothing on the host): `CONDA_ENV` is then the venv's path, in its volume,
+  and the containers activate it like a conda env. `devbox init` proposes the command from the
+  project's Makefile or `uv.lock`:
   ```bash
   CONDA_ENV=~/.devbox/envs/ml2modules/env
   ENV_SETUP='uv venv -p 3.10 "$DEVBOX_ENV" && uv pip install -p "$DEVBOX_ENV/bin/python" -e ".[dev]"'
   ```
+- **By hand:** `devbox sh`, then `make setup`. The `.venv` lives in the project folder (on the
+  host) and survives restarts.
 
 uv downloads a Python the image doesn't have (3.10 on an Ubuntu 24.04 image) from
 `releases.astral.sh`, falling back to GitHub releases; both are on the allowlist. Downloaded Pythons
 and uv's package cache live on the cache volume (`~/.cache/uv`), so venvs keep working after
-`devbox restart`. Such a venv points at that Python, which exists only in containers: on the host,
-run `make setup` again.
+`devbox restart`.
 
 ## Jobs
 `devbox job -- CMD` starts `<name>-job-<date>-<time>`: the same image, env, mounts, GPUs, firewall
@@ -376,8 +403,9 @@ is `ml`, the ML template [ml2danlapko-agent-template](https://github.com/smile2i
 - `ROLE_TEMPLATES` maps roles to git URLs, e.g. in `~/.config/devbox/default.conf`:
   `ROLE_TEMPLATES+=( "backend=git@github.com:smile2impress/<backend-template>.git" )`.
 - A folder with files in it is never touched: an existing repo keeps its own setup.
-- Role `ml` also gives every project a conda env built on the first `up`, and installs conda if the
-  machine has none ([Project env](#project-env-conda-or-uv)). Other roles don't.
+- Role `ml` also gives every project an env built on the first `up` without asking
+  ([Project env](#project-env-conda-or-uv)). Other roles get a menu for it. Every conda env, whatever
+  the role, is built with devbox's own conda.
 - The template is cloned on the host with your git credentials (containers have none) and copied
   the way its `sync.sh` does: `claude/` → `.claude/`, `templates/settings.json` →
   `.claude/settings.json`, plus `.claude/template-version`. Per-repo files (`AGENTS.md`, `CLAUDE.md`,
@@ -404,8 +432,8 @@ same flags, one line each.
 | Build the image now | — (`-y`: yes; `up` builds it anyway) | yes | — |
 | Claude login for containers | `--login token\|later` | yes | `devbox login` |
 | Set up Telegram | `--telegram yes\|no` | yes | `devbox tg setup` |
-| Agent template of an empty folder; `ml` also means a conda env (and conda) | `--role ml\|none\|…` | yes, in an empty folder (default `ml`) | `ROLE`, project |
-| Conda env | `--conda-env NAME\|PATH\|new` (new: built in a container from the project's files), `--env-setup CMD` (the build command; implies new) | role `ml`: no, `new`; other roles: yes | `CONDA_ENV`, `ENV_SETUP`, project |
+| Agent template of an empty folder; `ml` also means an env without asking | `--role ml\|none\|…` | yes, in an empty folder (default `ml`) | `ROLE`, project |
+| Python env | `--conda-env new\|none\|PATH` (new: built in a container from the project's files with devbox's own conda; none: the image's Python; PATH: an env or venv folder, not one of your own conda's), `--env-setup CMD` (the build command; implies new) | role `ml`: no, `new`; other roles: yes | `CONDA_ENV`, `ENV_SETUP`, project |
 | Can Claude install into it | `--conda-mode ro\|rw` | yes | `CONDA_MODE`, project |
 | Sibling repos (read-only) | `--siblings all\|none\|ml2cv,ml2txparser` | yes | `RO_MOUNTS`, project |
 | Data folders (read-only) | `--data DIR` (repeatable) | no menu: flag only | `RO_MOUNTS`, project |

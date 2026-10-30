@@ -17,7 +17,7 @@ exit 0
 STUB
 chmod +x "$T/bin/docker"; export PATH="$T/bin:$PATH"
 cd "$T/proj" || exit 1
-printf 'GPUS=none\nCONDA_ROOT=%s\nCONDA_ENV=base\n' "$T/conda" > .devbox.conf; mkdir -p "$T/conda"
+echo GPUS=none > .devbox.conf
 
 # Without telegram/ installed: no daemon, no external flag.
 "$DEVBOX" up >/dev/null

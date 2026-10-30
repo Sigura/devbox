@@ -2,6 +2,8 @@
 # devbox: run Claude Code (+ Telegram channel) for the current project inside a Docker container.
 # One image for everything; one container per project, named after the project folder (+ -session).
 # Paths inside == paths on the host, so conda envs, symlinks and Claude's per-project history (~/.claude/projects/<path>) work unchanged.
+# Conda is devbox's own and envs are built in containers, both in docker volumes: nothing is installed on the
+# host, and the host's conda is never used.
 #
 #   devbox                                          in a project: devbox up; in devbox's own clone: the first steps
 #   devbox init [SETUP OPTS]                        menus for machine + project settings (first `up` runs it)
@@ -40,8 +42,10 @@
 #       --telegram yes|no                       set up Telegram now
 #      project (.devbox.conf):
 #       --role ml|none|NAME                     agent template of an empty folder (default ml); ml also
-#                                               builds the project a conda env (installing conda if missing)
-#       --conda-env NAME|PATH|new               env in the container; new: built from the project's files
+#                                               builds the project an env without asking
+#       --conda-env new|none|PATH               env in the container; new: built from the project's files
+#                                               with devbox's own conda, into a docker volume (nothing
+#                                               on the host; your own conda is never used)
 #       --env-setup CMD                         the command that builds a new env (implies new)
 #       --conda-mode ro|rw                      can Claude install packages into the env
 #       --siblings all|none|NAME,NAME           repos next to the project, mounted read-only
@@ -225,20 +229,11 @@ PROJECT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 
 # --- config: defaults < ~/.config/devbox/default.conf < <project>/.devbox.conf ----------------
 GLOBAL_CONF="$HOME/.config/devbox/default.conf"
-# The host's conda: on PATH, or where `conda init` points ($CONDA_EXE; in zsh and fish `conda` is a
-# shell function this bash script can't see), or a usual install folder.
-CONDA_DIRS="$HOME/miniforge3 $HOME/miniconda3 $HOME/anaconda3 $HOME/mambaforge $HOME/miniconda $HOME/anaconda
-  /opt/conda /opt/miniforge3 /opt/miniconda3 /opt/anaconda3"
-conda_root_guess() {
-  local c d
-  for c in "$(command -v conda 2>/dev/null)" "${CONDA_EXE:-}"; do
-    [ -n "$c" ] && [ -x "$c" ] && d="$("$c" info --base 2>/dev/null)" && [ -n "$d" ] && { echo "$d"; return; }
-  done
-  for d in $CONDA_DIRS; do [ -x "$d/bin/conda" ] && { echo "$d"; return; }; done
-  echo "$HOME/miniconda3"
-}
-CONDA_ROOT="${CONDA_ROOT:-$(conda_root_guess)}"
-CONDA_ENV="${CONDA_DEFAULT_ENV:-base}"   # env name under $CONDA_ROOT/envs, or an absolute path (prefix env)
+# Conda: devbox's own Miniforge, one per machine, installed on the first start that needs it
+# (conda_install). The host's conda (~/miniconda3, …) is never mounted, run or written to.
+unset CONDA_ROOT        # not a setting any more: an old CONDA_ROOT line is moved away (conda_migrate)
+CONDA_ENV=""             # the env the containers activate: a path (built by ENV_SETUP, or an existing
+                         # env or venv folder); empty: none (system Python, or the project's own .venv)
 CONDA_MODE=ro            # ro: Claude can't break the env; rw: env dir writable (pip install)
 ENV_SETUP=""             # command that builds CONDA_ENV (a path) in a one-off container, e.g.
                          # 'conda env create -p "$DEVBOX_ENV" -f environment.yaml && conda run -p "$DEVBOX_ENV" pip install -r requirements.txt'
@@ -290,9 +285,8 @@ ROLE_TEMPLATES=( "ml=git@github.com:smile2impress/ml2danlapko-agent-template.git
                          # on the host; its claude/ goes to .claude/, templates/settings.json to .claude/settings.json
 # shellcheck disable=SC1090
 for f in "$GLOBAL_CONF" "$PROJECT/.devbox.conf"; do [ -f "$f" ] && . "$f"; done
+OLD_CONDA_ROOT="${CONDA_ROOT:-}" CONDA_ROOT="$HOME/.devbox/conda"
 case "$FIREWALL" in 0|1|proxy) ;; *) die "FIREWALL must be 0, 1 or proxy" ;; esac
-CONDA_BIN="$CONDA_ROOT/bin/conda"   # empty: no conda on this machine
-[ -x "$CONDA_BIN" ] || CONDA_BIN="$(command -v conda 2>/dev/null || true)"
 # Never ask by default: the container is the safety net. With open egress, Claude would send data
 # anywhere unasked, so FIREWALL=0 keeps asking before commands unless CLAUDE_ARGS says otherwise.
 if [ -z "${CLAUDE_ARGS+x}" ]; then
@@ -497,6 +491,18 @@ gpus_value() {
   [[ $2 =~ ^(all|none|[0-9]+|\"?device=[A-Za-z0-9,:-]+\"?)$ ]] || die "$1 takes all, none, a count or device=0,1"
   if [[ $2 == device=*,* ]]; then printf '"%s"' "$2"; else printf '%s' "$2"; fi
 }
+# --conda-env: new, none, or an env folder. A name meant an env of the host's conda, which devbox
+# no longer uses, so it gets the way to the same result instead.
+conda_env_value() {
+  local p r
+  case "$1" in
+    new|none) printf '%s' "$1"; return 0 ;;
+    */*|.*|~*) p="$(readlink -m "${1/#\~/$HOME}")" ;;
+    *) die "--conda-env $1: devbox no longer uses your own conda, so its envs can't be reused; --conda-env new builds the project its own from environment.yaml / requirements*.txt (your env stays as it is)" ;;
+  esac
+  ! r="$(host_conda_of "$p")" || die "--conda-env $1 is inside your own conda ($r), which devbox no longer mounts; --conda-env new builds the project its own"
+  printf '%s' "$p"
+}
 dir_value() { [ -d "${2/#\~/$HOME}" ] || die "$1: no folder ${2}"; readlink -f "${2/#\~/$HOME}"; }
 
 # Parses up/restart/init/samples options into globals. ANS[key] and the A_* lists hold setup answers.
@@ -527,7 +533,7 @@ parse_opts() {
       --dotfiles)        val "$1" "${2:-}" "all, none or a list"; ANS[dotfiles]="$2"; shift ;;
       --login)           val "$1" "${2:-}"; ANS[login]="$(pick_word "$1" "$2" token=token later=later)" || exit 1; shift ;;
       --telegram)        val "$1" "${2:-}"; ANS[telegram]="$(pick_word "$1" "$2" yes=yes no=no)" || exit 1; shift ;;
-      --conda-env)       val "$1" "${2:-}" "an env name, a path or new"; ANS[conda_env]="$2"; shift ;;
+      --conda-env)       val "$1" "${2:-}" "new, none or a path"; ANS[conda_env]="$(conda_env_value "$2")" || exit 1; shift ;;
       --env-setup)       val "$1" "${2:-}" "a command"; ANS[env_setup]="$2"; shift ;;
       --conda-mode)      val "$1" "${2:-}"; ANS[conda_mode]="$(pick_word "$1" "$2" ro=ro rw=rw)" || exit 1; shift ;;
       --siblings)        val "$1" "${2:-}" "all, none or repo names"; ANS[siblings]="$2"; shift ;;
@@ -597,7 +603,7 @@ role_apply() {
 # --- setup answers given as flags after the first run ------------------------------------------
 # Each is saved in the file its menu question writes: the machine file for machine questions, unless
 # this project's .devbox.conf sets the key already (that one wins, so it is changed there).
-MACHINE_KEYS=" GPUS FIREWALL CLAUDE_ARGS APPROVALS CLAUDE_HOME LOGIN_SHELL DOTFILES CONDA_ROOT "
+MACHINE_KEYS=" GPUS FIREWALL CLAUDE_ARGS APPROVALS CLAUDE_HOME LOGIN_SHELL DOTFILES "
 conf_exclude() {  # .devbox.conf and .devbox/ stay out of git
   [ -d "$PROJECT/.git" ] || return 0
   local x="$PROJECT/.git/info/exclude" p; mkdir -p "$(dirname "$x")"
@@ -640,8 +646,9 @@ save_answers() {
     [ "$v" = "$CONDA_ENV" ] || conf_put CONDA_ENV "$(printf 'CONDA_ENV=%q' "$v")"
     v="${ANS[env_setup]:-${ENV_SETUP:-$(w_setup_guess)}}"
     [ "$v" = "$ENV_SETUP" ] || conf_put ENV_SETUP "$(printf 'ENV_SETUP=%q' "$v")"
-  elif [ -n "${ANS[conda_env]+x}" ]; then   # an existing env: nothing to build
-    [ "${ANS[conda_env]}" = "$CONDA_ENV" ] || conf_put CONDA_ENV "$(printf 'CONDA_ENV=%q' "${ANS[conda_env]}")"
+  elif [ -n "${ANS[conda_env]+x}" ]; then   # an existing env, or none: nothing to build
+    v="${ANS[conda_env]}"; [ "$v" != none ] || v=""
+    [ "$v" = "$CONDA_ENV" ] || conf_put CONDA_ENV "$(printf 'CONDA_ENV=%q' "$v")"
     [ -z "$ENV_SETUP" ] || conf_put ENV_SETUP "ENV_SETUP=''"
   fi
   [ -z "${ANS[conda_mode]+x}" ] || [ "${ANS[conda_mode]}" = "$CONDA_MODE" ] || conf_put CONDA_MODE "CONDA_MODE=${ANS[conda_mode]}"
@@ -894,15 +901,26 @@ claude_login() {
   echo "devbox: saved $CLAUDE_LOGIN_ENV; containers pick it up on the next devbox up/restart" >&2
 }
 
-# The env the containers activate: a name under $CONDA_ROOT/envs, or an absolute path.
-env_prefix() { if [[ $CONDA_ENV == /* ]]; then echo "$CONDA_ENV"; else echo "$CONDA_ROOT/envs/$CONDA_ENV"; fi; }
+# The env the containers activate (a path), or nothing.
+env_prefix() { if [[ $CONDA_ENV == /* ]]; then echo "$CONDA_ENV"; fi; }
+# The host's own conda install that PATH is (its base) or is in (under its envs/) → its folder.
+# devbox's conda is not one.
+host_conda_of() {
+  local p="${1%/}" r
+  [ ! -f "$(dirname "$p")/.devbox-env" ] || return 1   # an env devbox built (it may hold a conda package)
+  for r in "$p" "${p%/envs/*}"; do
+    [ "$r" != "$CONDA_ROOT" ] && { [ -e "$r/bin/conda" ] || [ -e "$r/condabin/conda" ]; } && { echo "$r"; return 0; }
+  done
+  return 1
+}
 
 # Appends to the caller's a the docker run args every container of this project shares (Claude's,
 # jobs, env setup): your user, the project and data at the same paths, conda, GPU, limits, firewall,
 # secrets. $1 = claude | job | setup (setup gets the env's folder writable and no GPU); $2 = the
 # container's name, which is also its identity at the proxy.
 box_args() {
-  local kind="$1" envp m; envp="$(env_prefix)"
+  local kind="$1" envp m r; envp="$(env_prefix)"
+  ! r="$(host_conda_of "${envp:-/nonexistent}")" || die "CONDA_ENV $envp is in your own conda ($r), which devbox never mounts: devbox up builds the project its own env"
   a+=(--init --label devbox.project="$PROJECT"
     --security-opt no-new-privileges --cap-drop ALL --pids-limit 8192 --shm-size "$SHM_SIZE"
     -w "$PROJECT" -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)"
@@ -914,11 +932,20 @@ box_args() {
     1)     a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=1 -e DEVBOX_ALLOW_DOMAINS="$ALLOW_DOMAINS") ;;
     proxy) proxy_up; a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=proxy); proxy_client "$2" ;;
   esac
-  [ -d "$CONDA_ROOT" ] && a+=(-v "$CONDA_ROOT:$CONDA_ROOT:ro")
-  if [ "$kind" = setup ]; then a+=(-v "$(dirname "$envp"):$(dirname "$envp")")
-  elif [ "$CONDA_ENV" != base ] && [ "$CONDA_MODE" = rw ]; then a+=(-v "$envp:$envp")
-  elif [[ $envp != "$CONDA_ROOT"/* ]] && [ -d "$envp" ]; then a+=(-v "$envp:$envp:ro"); fi
-  [ "$GPUS" != none ] && [ "$kind" != setup ] && a+=(--gpus "$GPUS" -e NVIDIA_DRIVER_CAPABILITIES="$NVIDIA_CAPS")
+  # devbox's own conda (never the host's), in its volume: written only by its install.
+  if [ "$kind" = conda ]; then a+=(-v "$CONDA_VOL:$CONDA_ROOT")
+  elif conda_ready; then a+=(-v "$CONDA_VOL:$CONDA_ROOT:ro"); fi
+  a+=(-e DEVBOX_CONDA_VOL="$CONDA_VOL")   # made with devbox's volumes (conda_stale)
+  # The env: devbox's (ENV_SETUP) in its volume, written by its build (and Claude with CONDA_MODE=rw);
+  # or a folder of yours.
+  if [ -z "$envp" ] || [ "$kind" = conda ]; then :
+  elif [ -n "$ENV_SETUP" ]; then
+    m="$(env_volume):$(dirname "$envp")"
+    if [ "$kind" = setup ] || { [ "$kind" = claude ] && [ "$CONDA_MODE" = rw ]; }; then a+=(-v "$m"); else a+=(-v "$m:ro"); fi
+  elif [ -d "$envp" ]; then
+    if [ "$kind" = claude ] && [ "$CONDA_MODE" = rw ]; then a+=(-v "$envp:$envp"); else a+=(-v "$envp:$envp:ro"); fi
+  fi
+  { [ "$kind" = claude ] || [ "$kind" = job ]; } && [ "$GPUS" != none ] && a+=(--gpus "$GPUS" -e NVIDIA_DRIVER_CAPABILITIES="$NVIDIA_CAPS")
   [ -n "$MEMORY" ] && a+=(--memory "$MEMORY")
   [ -n "$CPUS" ] && a+=(--cpus "$CPUS")
   [ -n "$ENV_FILE" ] && a+=(--env-file "$ENV_FILE")
@@ -1002,71 +1029,127 @@ dotfile_mounts() {
 }
 
 # ENV_SETUP builds CONDA_ENV in a one-off container (same image, mounts and allowlist, no Claude),
-# so the project's install scripts never run on the host, and the env still works on the host
-# because it lives at the same path. Its folder is devbox's: marked with .devbox-env, and
-# .devbox-setup holds a hash of ENV_SETUP and the dependency files, so a change rebuilds the env.
+# so the project's install scripts never run on the host. The env lives in a docker volume of its
+# own, mounted at the env's folder in the project's containers: nothing is installed on the host.
+# A stamp on the host holds a hash of ENV_SETUP and the dependency files, so a change rebuilds it.
+STATE_DIR="$HOME/.devbox/state"
 env_files() { (cd "$PROJECT" && for f in $ENV_SETUP_FILES; do if [ -f "$f" ]; then echo "$f"; fi; done) | paste -sd" " -; }
 env_hash() {
   { printf '%s\n' "$ENV_SETUP"; local f; for f in $(env_files); do echo "== $f"; cat "$PROJECT/$f"; done; } \
     | sha256sum | cut -c1-16
 }
-env_current() { [ -z "$ENV_SETUP" ] || [ "$(cat "$(dirname "$(env_prefix)")/.devbox-setup" 2>/dev/null)" = "$(env_hash)" ]; }
+# The env's volume: named after its folder (~/.devbox/envs/<project>), which it is mounted at.
+env_volume() {
+  local d; d="$(dirname "$(env_prefix)")"
+  printf 'devbox-env-%s-%s' "$(basename "$d" | tr -d '\n' | tr -c 'a-zA-Z0-9_.-' '-')" "$(printf '%s' "$d" | sha256sum | cut -c1-8)"
+}
+vol_exists() { docker volume inspect "$1" >/dev/null 2>&1; }
+# A new volume belongs to you (docker makes it root's).
+vol_make() {
+  vol_exists "$1" && return 0
+  docker volume create --label devbox.volume=1 ${2:+--label devbox.project="$2"} "$1" >/dev/null
+  docker run --rm --network none --entrypoint chown -v "$1:/v" "$IMAGE" "$(id -u):$(id -g)" /v
+}
+env_stamp() { echo "${STATE_DIR:?}/$(env_volume).setup"; }
+env_built() { vol_exists "$(env_volume)" && [ -f "$(env_stamp)" ]; }
+env_current() { [ -z "$ENV_SETUP" ] || [ "$(cat "$(env_stamp)" 2>/dev/null)" = "$(env_hash)" ]; }
 
-# Role ml on a machine without conda: Miniforge into ~/.devbox/conda, made by a one-off container
-# (same image and firewall as the env build; the installer never runs on the host) from its GitHub
-# release, checked against the sha256 GitHub publishes. CONDA_ROOT then points there (machine file).
-CONDA_INSTALL_DIR="$HOME/.devbox/conda"
+# devbox's conda: Miniforge in the docker volume devbox-conda-<you>, one per machine, mounted
+# read-only at ~/.devbox/conda in every project's containers (nothing on the host). Installed by a
+# one-off container (same image and allowlist) on the first env build that needs conda. The release
+# is looked up on the host (with $GITHUB_TOKEN if you have one: it never enters a container); the
+# container downloads the installer and checks it against the sha256 GitHub publishes.
+CONDA_VOL="devbox-conda-$(id -un)"
+conda_ready() { [ -f "$STATE_DIR/$CONDA_VOL.installed" ] && vol_exists "$CONDA_VOL"; }
 conda_install() {
-  local dir="$CONDA_INSTALL_DIR" log
-  if [ -e "$dir" ] && [ ! -f "$dir/.devbox-conda" ] && [ -n "$(ls -A "$dir")" ]; then
-    die "conda: $dir exists and was not made by devbox; set CONDA_ROOT to your conda instead"
-  fi
-  mkdir -p "$dir"; touch "$dir/.devbox-conda"
+  local dir="$CONDA_ROOT" log json url sum auth=()
+  command -v curl >/dev/null || die "conda: installing devbox's conda needs curl on this machine"
+  need_image
   log="$PROJECT/.devbox/logs/conda-$(date +%Y%m%d-%H%M%S).log"; mkdir -p "$(dirname "$log")"
-  echo "devbox: no conda on this machine (role ml): installing Miniforge into $dir, log: $log" >&2
-  # box_args setup makes the env's folder writable: here $dir, with no other conda mounted
-  ( CONDA_ENV="$dir/base" CONDA_ROOT="$dir/none"
-    a=(run --rm --name "$NAME-conda" --hostname "$NAME-conda" --label devbox.setup=1)
-    box_args setup "$NAME-conda"
-    # shellcheck disable=SC2016  # expanded in the container
-    docker "${a[@]}" "$IMAGE" bash -lc 'set -eo pipefail; f="$(mktemp)"; /usr/local/share/devbox/gh-release.sh conda-forge/miniforge latest "^Miniforge3-Linux-$(uname -m)\.sh$" "$f"; bash "$f" -b -u -p "$1"; rm -f "$f"' _ "$dir"
-  ) 2>&1 | tee "$log" >&2 || { rm -rf "$dir"; die "conda install failed (log: $log)"; }
-  [ -x "$dir/bin/conda" ] || { rm -rf "$dir"; die "conda install made no $dir/bin/conda (log: $log)"; }
-  CONDA_ROOT="$dir" CONDA_BIN="$dir/bin/conda"
-  conf_put CONDA_ROOT "$(printf 'CONDA_ROOT=%q' "$dir")"
+  echo "devbox: installing devbox's own conda (Miniforge) into the docker volume $CONDA_VOL (at ~/.devbox/conda in containers), once for this machine; nothing goes on the host, and your own conda isn't used or changed. Log: $log" >&2
+  [ ! -f "$dir/.devbox-conda" ] || echo "devbox: the conda an earlier devbox installed on the host, $dir, is no longer used; to free its space: rm -rf $dir" >&2
+  [ -z "${GITHUB_TOKEN:-}" ] || auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
+  json="$(curl -fsSL ${auth[@]+"${auth[@]}"} https://api.github.com/repos/conda-forge/miniforge/releases/latest)" \
+    || die "conda: can't look up the Miniforge release on api.github.com (rate limit? GITHUB_TOKEN raises it)"
+  # shellcheck disable=SC2016  # jq, not shell
+  read -r url sum < <(json_query '[.assets[] | select(.name == "Miniforge3-Linux-\($a).sh")][0] // {} | "\(.browser_download_url // "") \(.digest // "" | ltrimstr("sha256:"))"' \
+    --arg a "$(uname -m)" <<<"$json") || true
+  [ -n "${url:-}" ] && [ -n "${sum:-}" ] || die "conda: no Miniforge3-Linux-$(uname -m).sh with a sha256 digest in the latest release"
+  vol_make "$CONDA_VOL"
+  local a=(run --rm --name "$NAME-conda" --hostname "$NAME-conda" --label devbox.setup=1)
+  box_args conda "$NAME-conda"
+  # shellcheck disable=SC2016  # expanded in the container
+  docker "${a[@]}" "$IMAGE" bash -lc 'set -eo pipefail; f="$(mktemp)"; curl -fsSL "$2" -o "$f"; echo "$3  $f" | sha256sum -c -; bash "$f" -b -u -p "$1"; rm -f "$f"; test -x "$1/bin/conda"' _ "$dir" "$url" "$sum" \
+    2>&1 | tee "$log" >&2 || { docker volume rm "$CONDA_VOL" >/dev/null 2>&1; die "conda install failed (log: $log)"; }
+  mkdir -p "$STATE_DIR"; echo "$url" > "$STATE_DIR/$CONDA_VOL.installed"
+  echo "devbox: devbox's conda ready (volume $CONDA_VOL)" >&2
+}
+# jq on the host, or the image's.
+json_query() { if command -v jq >/dev/null; then jq -r "$@"; else docker run --rm -i --entrypoint jq "$IMAGE" -r "$@"; fi; }
+
+# Settings from when devbox used the host's conda, moved to devbox's own on up/restart/setup/job/init:
+# a CONDA_ROOT line goes (the folder stays as it is), and a project whose CONDA_ENV is an env of the
+# host's conda (a name, or a folder in it) gets its own env, built from its files. Nothing on the
+# host is deleted.
+conda_migrate() {
+  local f r old CHANGED=0   # (conf_put's flag, unused here)
+  for f in "$GLOBAL_CONF" "$PROJECT/.devbox.conf"; do
+    grep -qs '^CONDA_ROOT=' "$f" || continue
+    old="$(sed -n 's/^CONDA_ROOT=//p' "$f" | tail -1)"
+    { grep -v '^CONDA_ROOT=' "$f" || true; } > "$f.new" && mv "$f.new" "$f"
+    [ "$old" = "$CONDA_ROOT" ] \
+      || echo "devbox: CONDA_ROOT=$old removed from ${f/#"$HOME"/\~}: devbox has its own conda in ${CONDA_ROOT/#"$HOME"/\~} now; your conda stays as it is" >&2
+  done
+  [ -n "$CONDA_ENV" ] || return 0
+  if [[ $CONDA_ENV != /* ]]; then r="your conda"
+  elif r="$(host_conda_of "$CONDA_ENV")"; then r="your conda in $r"
+  else return 0; fi
+  # shellcheck source=wizard.sh
+  . "$DEVBOX_DIR/wizard.sh"
+  local env setup; env="$HOME/.devbox/envs/$(basename "$PROJECT")/env"; setup="$(w_setup_guess)"
+  echo "devbox: CONDA_ENV=$CONDA_ENV is an env of $r, which devbox no longer uses (it stays as it is)." >&2
+  echo "devbox: the project gets its own env instead, at $env, built from: $(env_files | grep . || echo python + pip)" >&2
+  conf_put CONDA_ENV "$(printf 'CONDA_ENV=%q' "$env")" >&2
+  conf_put ENV_SETUP "$(printf 'ENV_SETUP=%q' "$setup")" >&2
+  CONDA_ENV="$env" ENV_SETUP="$setup"
 }
 
 env_setup() {
   [ -n "$ENV_SETUP" ] || die "setup: set ENV_SETUP in .devbox.conf (devbox init asks for it)"
-  local envp dir log others; envp="$(env_prefix)"; dir="$(dirname "$envp")"
+  local envp dir log others vol; envp="$(env_prefix)"; dir="$(dirname "$envp")"
   [[ $CONDA_ENV == /* ]] || die "setup: CONDA_ENV must be a path for ENV_SETUP, e.g. $HOME/.devbox/envs/$(basename "$PROJECT")/env"
-  case "$dir" in /|"$HOME"|"$CONDA_ROOT"|"$CONDA_ROOT"/envs|"$PROJECT") die "setup: give the env a folder of its own, e.g. $HOME/.devbox/envs/$(basename "$PROJECT")/env" ;; esac
-  if [ -e "$dir" ] && [ ! -f "$dir/.devbox-env" ] && [ -n "$(ls -A "$dir")" ]; then
-    die "setup: $dir exists and was not made by devbox; refusing to replace it"
-  fi
+  case "$dir" in /|"$HOME"|"$CONDA_ROOT"|"$CONDA_ROOT"/*|"$PROJECT"|"$PROJECT"/*) die "setup: give the env a folder of its own, e.g. $HOME/.devbox/envs/$(basename "$PROJECT")/env" ;; esac
   others="$(docker ps --filter label=devbox.project="$PROJECT" --format '{{.Names}}' | paste -sd' ' -)"
   [ -z "$others" ] || die "setup: $others use $envp; stop them first (devbox down)"
   need_image
-  if [[ $ENV_SETUP == *conda* ]] && [ -z "$CONDA_BIN" ]; then
-    [ "$ROLE" = ml ] || die "setup: ENV_SETUP needs conda and this machine has none: install Miniforge (github.com/conda-forge/miniforge), or CONDA_ROOT=<folder> in $GLOBAL_CONF (role ml installs it itself)"
-    conda_install
-  fi
-  rm -rf "$envp" "$dir/.devbox-setup"; mkdir -p "$dir"; touch "$dir/.devbox-env"
+  if [[ $ENV_SETUP == *conda* ]] && ! conda_ready; then conda_install; fi   # a uv venv needs none
+  vol="$(env_volume)"
+  [ ! -f "$dir/.devbox-env" ] || [ -f "$(env_stamp)" ] \
+    || echo "devbox: the env an earlier devbox built on the host, $dir, is no longer used (envs live in docker volumes now); to free its space: rm -rf $dir" >&2
+  rm -f "$(env_stamp)"; vol_make "$vol" "$PROJECT"
   log="$PROJECT/.devbox/logs/setup-$(date +%Y%m%d-%H%M%S).log"; mkdir -p "$(dirname "$log")"
-  echo "devbox: building $envp (ENV_SETUP; deps: $(env_files)), log: $log" >&2
+  echo "devbox: building $envp in the docker volume $vol (ENV_SETUP; deps: $(env_files)), log: $log" >&2
   local a=(run --rm --name "$NAME-setup" --hostname "$NAME-setup" --label devbox.setup=1 -e DEVBOX_ENV="$envp")
   box_args setup "$NAME-setup"
-  docker "${a[@]}" "$IMAGE" bash -lc "set -eo pipefail; $ENV_SETUP" 2>&1 | tee "$log" >&2 \
-    || { rm -rf "$envp"; die "setup failed (log: $log); fix ENV_SETUP or the deps, then: devbox setup"; }
-  [ -d "$envp" ] || die "setup: ENV_SETUP finished but made no $envp (log: $log)"
-  env_hash > "$dir/.devbox-setup"
+  # From scratch: the old env goes first; a build that makes no env fails.
+  # shellcheck disable=SC2016  # expanded in the container
+  docker "${a[@]}" "$IMAGE" bash -lc 'set -eo pipefail; rm -rf "${DEVBOX_ENV:?}"; '"$ENV_SETUP"'
+    [ -d "$DEVBOX_ENV" ] || { echo "ENV_SETUP made no $DEVBOX_ENV"; exit 1; }' 2>&1 | tee "$log" >&2 \
+    || die "setup failed (log: $log); fix ENV_SETUP or the deps, then: devbox setup"
+  mkdir -p "$STATE_DIR"; env_hash > "$(env_stamp)"
   echo "devbox: env ready: $envp" >&2
 }
 
 # Before a container starts: build the env if it is missing or its deps changed.
 env_ready() {
-  if [ -n "$ENV_SETUP" ] && { ! env_current || [ ! -d "$(env_prefix)" ]; }; then env_setup; fi
-  [ -d "$(env_prefix)" ] || [ "$CONDA_ENV" = base ] || die "no conda env $(env_prefix) (ENV_SETUP can build one: devbox init)"
+  if [ -n "$ENV_SETUP" ]; then
+    { env_current && env_built; } || env_setup
+    [[ $ENV_SETUP != *conda* ]] || conda_ready || conda_install   # its conda volume was removed
+  elif [ -n "$CONDA_ENV" ]; then   # a folder of yours
+    [ -d "$CONDA_ENV" ] || die "no env $CONDA_ENV (devbox up --conda-env new builds the project one)"
+    [ ! -d "$CONDA_ENV/conda-meta" ] || conda_ready || conda_install   # a conda env: activated with devbox's conda
+  fi
+  return 0
 }
 
 # Full-size run in its own container: same image, env, mounts and GPU as Claude's, but no Claude,
@@ -1090,6 +1173,7 @@ job() {
     GPUS="$gpus"
   fi
   need_image
+  conda_migrate
   env_ready
   local ts jname log n=1; ts="$(date +%Y%m%d-%H%M%S)"; jname="$NAME-job-$ts"
   # Two jobs in the same second: -2, -3, …
@@ -1375,19 +1459,23 @@ doctor() {
 
   [ -n "$NAME" ] || { [ $D_RC = 0 ] && echo "Machine checks pass; run devbox doctor in a project for the rest."; return $D_RC; }
   envp="$(env_prefix)"
-  if [ -d "$CONDA_ROOT" ]; then d_ok "conda: $CONDA_ROOT (mounted read-only)"
-  elif [[ " $(env_files) " == *" environment.y"* ]] && [ "$ROLE" = ml ]; then
-    d_note "conda: none on this machine; role ml: the next devbox up installs Miniforge into $CONDA_INSTALL_DIR"
-  elif [[ " $(env_files) " == *" environment.y"* ]]; then
-    d_fail "conda: none found, but the project has $(cd "$PROJECT" && ls environment.y*ml | head -1): install Miniforge (github.com/conda-forge/miniforge), or CONDA_ROOT=<your conda folder> in ~/.config/devbox/default.conf"
-  else d_note "conda: no $CONDA_ROOT (CONDA_ROOT in .devbox.conf if conda lives elsewhere)"; fi
-  if [ -n "$ENV_SETUP" ]; then
-    if [ ! -d "$envp" ]; then d_note "env $envp not built yet: devbox up (or devbox setup) builds it with ENV_SETUP"
-    elif env_current; then d_ok "env $envp, built by ENV_SETUP, deps unchanged"
-    else d_note "env $envp: $(env_files) changed since it was built: devbox setup (up/restart do it too)"; fi
-  elif [ "$CONDA_ENV" = base ]; then d_ok "env: conda base"
+  # devbox's own conda; the host's is never used (old settings naming it move on the next up).
+  if conda_ready; then d_ok "conda: devbox's own, docker volume $CONDA_VOL at ${CONDA_ROOT/#"$HOME"/\~} in containers (read-only; your own conda isn't used)"
+  elif [[ $ENV_SETUP == *conda* ]] || [[ -n $CONDA_ENV && $CONDA_ENV != /* ]]; then
+    d_note "conda: devbox's own isn't installed yet: the next devbox up installs Miniforge into the docker volume $CONDA_VOL (once for this machine)"
+  else d_ok "conda: not needed by this project ($(if [ -n "$ENV_SETUP" ]; then echo "ENV_SETUP makes a venv"; else echo "no conda env"; fi))"; fi
+  [ -z "$OLD_CONDA_ROOT" ] || [ "$OLD_CONDA_ROOT" = "$CONDA_ROOT" ] \
+    || d_note "CONDA_ROOT=$OLD_CONDA_ROOT in your settings: no longer used; the next devbox up removes the line (your conda stays as it is)"
+  local hc
+  if [[ -n $CONDA_ENV && $CONDA_ENV != /* ]] || hc="$(host_conda_of "${envp:-/nonexistent}")"; then
+    d_note "CONDA_ENV=$CONDA_ENV is an env of your own conda${hc:+ ($hc)}, which devbox no longer uses: the next devbox up builds the project its own env from: $(env_files | grep . || echo python + pip)"
+  elif [ -n "$ENV_SETUP" ]; then
+    if ! env_built; then d_note "env $envp not built yet: devbox up (or devbox setup) builds it with ENV_SETUP"
+    elif env_current; then d_ok "env $envp (docker volume $(env_volume)), built by ENV_SETUP, deps unchanged"
+    else d_note "env $envp: $(env_files) changed since it was built: devbox up --rebuild (or devbox setup)"; fi
+  elif [ -z "$CONDA_ENV" ]; then d_ok "env: none (system Python, or a .venv in the project; devbox up --conda-env new builds one)"
   elif [ -d "$envp" ]; then d_ok "env $envp (CONDA_MODE=$CONDA_MODE)"
-  else d_fail "env $envp missing: CONDA_ENV in .devbox.conf, or ENV_SETUP to build one (devbox init)"; fi
+  else d_fail "env $envp missing: CONDA_ENV in .devbox.conf, or devbox up --conda-env new to build one"; fi
   if on_wsl && [[ $PROJECT == /mnt/[a-z]/* ]]; then
     d_note "WSL2: $PROJECT is on a Windows drive: slow, and file modes (chmod 600) don't hold; clone into ~ instead"
   fi
@@ -1408,8 +1496,17 @@ doctor() {
   return $D_RC
 }
 
+# A container made with another conda or env (devbox mounted the host's, or a host folder, before) → 0.
+conda_stale() {
+  local e; e="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$NAME" 2>/dev/null || true)"
+  { grep -q '^DEVBOX_CONDA_ROOT=' <<<"$e" && ! grep -qxF "DEVBOX_CONDA_ROOT=$CONDA_ROOT" <<<"$e"; } \
+    || { grep -q '^DEVBOX_CONDA_ROOT=' <<<"$e" && ! grep -qxF "DEVBOX_CONDA_VOL=$CONDA_VOL" <<<"$e"; } \
+    || { grep -q '^DEVBOX_CONDA_ENV=' <<<"$e" && ! grep -qxF "DEVBOX_CONDA_ENV=$CONDA_ENV" <<<"$e"; }
+}
+
 up() {
   [ ${#REST[@]} -eq 0 ] || die "$cmd: unexpected ${REST[*]}"
+  conda_migrate
   exists || role_apply
   fill_samples
   local resume="$RESUME"
@@ -1419,6 +1516,9 @@ up() {
     docker rm -f "$NAME" >/dev/null; resume="${RESUME:---continue}"
   elif exists && [ "$REBUILD" = 1 ]; then   # the env is mounted read-only: it is built with no container on it
     echo "devbox: rebuilding the env of $NAME and restarting it (Claude continues)" >&2
+    docker rm -f "$NAME" >/dev/null; resume="${RESUME:---continue}"
+  elif exists && conda_stale; then
+    echo "devbox: $NAME was made with another conda or env: restarting it with devbox's conda and env ${CONDA_ENV:-(none)} (Claude continues)" >&2
     docker rm -f "$NAME" >/dev/null; resume="${RESUME:---continue}"
   fi
   if exists; then
@@ -1504,7 +1604,7 @@ if { [ "$cmd" = up ] || [ "$cmd" = restart ]; } && answers_given; then
 fi
 case "$cmd" in
   build)   build "$@" ;;
-  init)    . "$DEVBOX_DIR/wizard.sh"; wizard_init ;;
+  init)    conda_migrate; . "$DEVBOX_DIR/wizard.sh"; wizard_init ;;
   login)   claude_login ;;
   version) echo "devbox $(git -C "$DEVBOX_DIR" log -1 --format='%h %cs' 2>/dev/null || echo '(not a git clone)') in $DEVBOX_DIR"
            if ! docker_check; then echo "image: can't tell ($DOCKER_ERR)"
@@ -1604,7 +1704,8 @@ case "$cmd" in
            esac ;;
   jobs)    jobs_ls ;;
   _job-notify) job_notify "${1:?_job-notify JOB}" ;;   # the watcher job_watch starts
-  setup)   if [ "${1:-}" != --force ] && [ -n "$ENV_SETUP" ] && env_current && [ -d "$(env_prefix)" ]; then
+  setup)   conda_migrate
+           if [ "${1:-}" != --force ] && [ -n "$ENV_SETUP" ] && env_current && env_built; then
              echo "devbox: env up to date: $(env_prefix) (setup --force rebuilds it)"
            else env_setup; fi ;;
   samples) for d in "${REST[@]}"; do SAMPLES+=("$d"); done
@@ -1621,6 +1722,6 @@ case "$cmd" in
            sudo umount "$LIVE_DIR/$1" && rmdir "$LIVE_DIR/$1" ;;
   config)
     # shellcheck disable=SC2090  # names, not expansions
-    declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT CONDA_ENV CONDA_MODE ENV_SETUP GPUS FIREWALL TG_BOT TG_DAEMON TG_NAME CLAUDE_RULES CLAUDE_HOME \
+    declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT CONDA_VOL CONDA_ENV CONDA_MODE ENV_SETUP GPUS FIREWALL TG_BOT TG_DAEMON TG_NAME CLAUDE_RULES CLAUDE_HOME \
              CLAUDE_ARGS ALLOW_DOMAINS IDE_EXTENSIONS JOB_NOTIFY APPROVALS LOGIN_SHELL DOTFILES ROLE ROLE_TEMPLATES RO_MOUNTS RW_MOUNTS PORTS SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
 esac

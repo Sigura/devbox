@@ -3,8 +3,7 @@
 # runs bash, which gets profile.sh.
 set -q UV_PYTHON_INSTALL_DIR; or set -gx UV_PYTHON_INSTALL_DIR "$HOME/.cache/uv/python"
 set -q UV_LINK_MODE; or set -gx UV_LINK_MODE copy
-set -gx CONDA_AUTO_ACTIVATE_BASE false
-set -gx CONDA_AUTO_ACTIVATE false
+set -gx CONDA_AUTO_ACTIVATE false   # not also CONDA_AUTO_ACTIVATE_BASE: conda 25.5+ refuses both
 set -gx DISABLE_AUTO_UPDATE true
 if set -q DEVBOX_CONDA_ROOT; and test -f "$DEVBOX_CONDA_ROOT/etc/fish/conf.d/conda.fish"
     source "$DEVBOX_CONDA_ROOT/etc/fish/conf.d/conda.fish"

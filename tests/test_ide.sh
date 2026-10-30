@@ -94,7 +94,7 @@ eq "VS Code profile export" "$(ids "$T/ml.code-profile")" "ms-toolsai.jupyter ea
 # --- the menu on that list, for a Python + notebooks project
 printf '#!/usr/bin/env bash\n[ "$1" = --list-extensions ] && cat %q\n' "$T/mine.txt" > "$T/bin/code"; chmod +x "$T/bin/code"
 export PATH="$T/bin:$PATH"
-printf 'GPUS=none\nCONDA_ROOT=%s\nCONDA_ENV=%s\nFIREWALL=0\n' "$T/conda" "$T/env" > .devbox.conf; mkdir -p "$T/conda" "$T/env"
+printf 'GPUS=none\nCONDA_ENV=%s\nFIREWALL=0\n' "$T/env" > .devbox.conf; mkdir -p "$T/env"
 menu="$(printf '\n' | "$DEVBOX" ide import code 2>&1)"
 . ./.devbox.conf
 want="ms-python.debugpy ms-python.isort ms-python.vscode-pylance ms-python.vscode-python-envs ms-toolsai.jupyter ms-toolsai.jupyter-renderers ms-toolsai.vscode-jupyter-cell-tags ms-toolsai.vscode-jupyter-slideshow donjayamanne.githistory eamodio.gitlens emilast.logfilehighlighter janisdd.vscode-edit-csv mohsen1.prettify-json tomoki1207.pdf visualstudioexptteam.intellicode-api-usage-examples visualstudioexptteam.vscodeintellicode"
@@ -110,7 +110,7 @@ printf 'none\n' | "$DEVBOX" ide import code >/dev/null 2>&1; . ./.devbox.conf
 eq "none adds nothing" "$(wc -w <<<"$IDE_EXTENSIONS")" 16
 
 # --- a shared team file goes in as is (minus local-only), once
-printf 'GPUS=none\nCONDA_ROOT=%s\nCONDA_ENV=%s\nFIREWALL=0\nIDE_EXTENSIONS="eamodio.gitlens"\n' "$T/conda" "$T/env" > .devbox.conf
+printf 'GPUS=none\nCONDA_ENV=%s\nFIREWALL=0\nIDE_EXTENSIONS="eamodio.gitlens"\n' "$T/env" > .devbox.conf
 "$DEVBOX" ide import "$T/install.sh" >/dev/null; "$DEVBOX" ide import "$T/install.sh" >/dev/null; . ./.devbox.conf
 eq "import file, no duplicates" "$IDE_EXTENSIONS" "eamodio.gitlens ms-python.python"
 has "other settings kept" "$(cat .devbox.conf)" "FIREWALL=0"

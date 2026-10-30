@@ -26,3 +26,5 @@ jobs:
       - run: bash tests/smoke_docker.sh
         env:
           FIREWALL: ${{ matrix.firewall }}
+          SMOKE_CONDA: ${{ matrix.firewall == '1' && '1' || '0' }}   # the real Miniforge install, once (default network mode)
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # Miniforge's release lookup on the host (never in a container)

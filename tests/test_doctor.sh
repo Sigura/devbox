@@ -34,7 +34,7 @@ printf '#!/bin/sh\necho %s\n' "'{\"ok\":true,\"result\":{\"username\":\"testbot\
 printf '#!/bin/sh\nexit 1\n' > "$T/bin/nvidia-smi"   # no GPU, whatever this machine has
 chmod +x "$T/bin/"*; export PATH="$T/bin:$PATH"
 cd "$T/proj" || exit 1
-printf 'GPUS=none\nCONDA_ROOT=%s\nCONDA_ENV=base\n' "$T/conda" > .devbox.conf
+echo GPUS=none > .devbox.conf
 
 # The image a build labels with its inputs matches this checkout.
 "$DEVBOX" build >/dev/null
@@ -46,7 +46,8 @@ has "image matches" "$out" "ok   image devbox-claude:latest matches"
 has "project settings" "$out" "ok   project settings: .devbox.conf"
 has "login missing" "$out" "FAIL Claude login: none for containers (CLAUDE_HOME=devbox): devbox login"
 has "telegram optional" "$out" "Telegram: not set up (optional)"
-has "conda" "$out" "ok   conda: $T/conda"
+has "conda: none needed" "$out" "ok   conda: not needed by this project (no conda env)"
+has "env: none" "$out" "ok   env: none (system Python"
 eq "GPUS=none: no GPU check" "$(grep -c GPUs <<<"$out" || true)" 0
 
 mkdir -p "$HOME/.config/devbox"; echo 'CLAUDE_CODE_OAUTH_TOKEN=x' > "$HOME/.config/devbox/claude.env"
@@ -87,14 +88,14 @@ rm -r "$HOME/.claude/channels/telegram"
 
 # Project settings: env, mounts, secrets file, GPUs.
 cat >> .devbox.conf <<EOF
-CONDA_ENV=nope
+CONDA_ENV=$T/nope
 RO_MOUNTS=("$T/gone")
 ENV_FILE="$T/secrets.env"
 GPUS=all
 FIREWALL=proxy
 EOF
 out="$("$DEVBOX" doctor 2>&1 || true)"
-has "env missing" "$out" "FAIL env $T/conda/envs/nope missing"
+has "env missing" "$out" "FAIL env $T/nope missing"
 has "mount missing" "$out" "FAIL mount $T/gone missing"
 has "env file missing" "$out" "FAIL ENV_FILE $T/secrets.env missing"
 has "no GPU" "$out" "FAIL GPUs: GPUS=all but nvidia-smi finds none"

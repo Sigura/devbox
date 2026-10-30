@@ -36,7 +36,7 @@ exit 0
 STUB
 chmod +x "$T/bin/docker"; export PATH="$T/bin:$PATH"
 cd "$T/proj" || exit 1
-printf 'GPUS=all\nCONDA_ROOT=%s\nCONDA_ENV=base\n' "$T/conda" > .devbox.conf
+echo GPUS=all > .devbox.conf
 
 # --gpus: this job only, docker's own syntax; a device list gets the quotes docker needs.
 run_line() { grep -- '--label devbox.job=1' "$STUB_LOG" | tail -1; }
