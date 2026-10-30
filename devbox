@@ -558,7 +558,8 @@ box_args() {
   [ -n "$MEMORY" ] && a+=(--memory "$MEMORY")
   [ -n "$CPUS" ] && a+=(--cpus "$CPUS")
   [ -n "$ENV_FILE" ] && a+=(--env-file "$ENV_FILE")
-  [ -f "$HOME/.gitconfig" ] && a+=(-v "$HOME/.gitconfig:$HOME/.gitconfig:ro")
+  # Your git identity (name, email) from either place git reads it.
+  for m in "$HOME/.gitconfig" "$HOME/.config/git/config"; do [ -f "$m" ] && a+=(-v "$m:$m:ro"); done
   for m in "${RO_MOUNTS[@]}"; do [ -e "$m" ] || die "missing $m"; a+=(-v "$m:$m:ro"); done
   for m in "${RW_MOUNTS[@]}"; do [ -e "$m" ] || die "missing $m"; a+=(-v "$m:$m"); done
   if [ "$PROTECT_HOST" = 1 ]; then

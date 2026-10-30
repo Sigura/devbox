@@ -25,6 +25,7 @@ cd "$T/proj" || exit 1
 mkdir -p "$HOME/dotfiles/zsh" "$HOME/.oh-my-zsh/custom" "$T/elsewhere"
 echo 'source ~/.oh-my-zsh/oh-my-zsh.sh' > "$HOME/dotfiles/zsh/.zshrc"; ln -s "$HOME/dotfiles/zsh/.zshrc" "$HOME/.zshrc"
 touch "$HOME/.inputrc" "$T/elsewhere/prompt.toml"
+mkdir -p "$HOME/.config/git"; touch "$HOME/.gitconfig" "$HOME/.config/git/config"
 cat > .devbox.conf <<EOF
 GPUS=none
 FIREWALL=0
@@ -39,6 +40,8 @@ has "rc file read-only at its path" "$run" "-v $HOME/.zshrc:$HOME/.zshrc:ro"
 has "folder, trailing slash dropped" "$run" "-v $HOME/.oh-my-zsh:$HOME/.oh-my-zsh:ro"
 has "dotfiles repo" "$run" "-v $HOME/dotfiles:$HOME/dotfiles:ro"
 has "absolute path" "$run" "-v $T/elsewhere/prompt.toml:$T/elsewhere/prompt.toml:ro"
+has "git identity: ~/.gitconfig" "$run" "-v $HOME/.gitconfig:$HOME/.gitconfig:ro"
+has "git identity: XDG config" "$run" "-v $HOME/.config/git/config:$HOME/.config/git/config:ro"
 eq "missing one skipped" "$(grep -c tmux.conf <<<"$run" || true)" 0
 eq "no dotfiles writable" "$(grep -oE -- "-v $HOME/[^ ]*" <<<"$run" | grep -E 'zshrc|inputrc|oh-my-zsh|dotfiles' | grep -vc ':ro$' || true)" 0
 has "config shows them" "$("$DEVBOX" config)" "declare -- LOGIN_SHELL=\"zsh\""
