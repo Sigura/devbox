@@ -33,7 +33,9 @@ Claude in a container gets devbox-rules.md appended to its prompt (`CLAUDE_RULES
 
 ## Conventions
 - Interactive input goes through the wizard's prompt helpers (Enter = default) and stays testable with piped answers;
-  never require a flag for something the menus can ask.
+  never require a flag for something the menus can ask (exception: data folders, `--data DIR`, by the owner's choice).
+  Every menu question also gets a word-valued setup flag (`devbox up --help`, SETUP OPTS) and a row in the README's
+  "Setup flags" table.
 - Commits `type(scope): message`. New commands go into the `devbox` usage header (it is the help text),
   the README command table and a test in tests/ (use the stub docker in test_fleet.sh).
 - Don't run `devbox up` against real projects or datasets from here; use tests/smoke_docker.sh.
