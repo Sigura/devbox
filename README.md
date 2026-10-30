@@ -650,8 +650,10 @@ two have to be close enough in version. A client newer than the daemon can handl
 ```
 Error response from daemon: client version 1.52 is too new. Maximum supported API version is 1.41
 ```
-Docker 29 clients don't step down below API 1.44 (Docker 25). `devbox doctor` on the workstation
-shows its API version and warns when it's older than that. To compare both ends, run on the laptop:
+Docker 29.0–29.2 clients don't step down below API 1.44 (Docker 25); 29.3 and later go down to API
+1.40 (Docker 19.03) ([release notes](https://docs.docker.com/engine/release-notes/29/), 29.0.0 and
+29.3.0; the client may also say `API version 1.41 is not supported by this client`). `devbox doctor`
+on the workstation shows its API version and warns when it's older than either. To compare both ends, run on the laptop:
 ```bash
 docker --context workstation version --format '{{.Client.Version}} (API {{.Client.APIVersion}}) → {{.Server.Version}} (API {{.Server.APIVersion}})'
 ```
@@ -671,8 +673,9 @@ and `~/.claude` stay; `devbox up` afterwards). On Ubuntu, from Docker's apt repo
 daemon's, for example `DOCKER_API_VERSION=1.41 docker --context workstation ps`. VS Code started
 from the desktop doesn't see your shell's variables, so give Dev Containers a wrapper:
 `printf '#!/bin/sh\nDOCKER_API_VERSION=1.41 exec /usr/bin/docker "$@"\n' > ~/bin/docker-ws && chmod +x ~/bin/docker-ws`,
-then `"dev.containers.dockerPath": "/home/you/bin/docker-ws"` in your user settings. A client may
-refuse a version that old; then install an older Docker client on the laptop.
+then `"dev.containers.dockerPath": "/home/you/bin/docker-ws"` in your user settings. If the client
+still refuses it, update the laptop's Docker to 29.3 or later (API 1.40 and up) or install an older
+client.
 
 ## Windows and WSL2
 devbox runs inside a WSL2 distro (Ubuntu) as on Linux; `devbox doctor` checks the points below.

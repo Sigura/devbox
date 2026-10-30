@@ -81,8 +81,10 @@ has "unlabelled new image" "$out" "ok   image devbox-claude:latest built after t
 printf '#!/bin/sh\n[ -n "$STUB_PKG" ] && echo "$STUB_PKG" || exit 1\n' > "$T/bin/dpkg-query"; chmod +x "$T/bin/dpkg-query"
 printf 'VERSION_CODENAME=noble\n' > "$T/os-release"
 out="$(STUB_API=1.41 STUB_PKG='5:20.10.17~3-0~ubuntu-focal' DEVBOX_OS_RELEASE="$T/os-release" "$DEVBOX" doctor 2>&1 || true)"
-has "docker API too old" "$out" "--   docker API 1.41 here: current Docker clients (29+"
+has "docker API under 1.44" "$out" "--   docker API 1.41 here: Docker 29.0-29.2 clients refuse it (29.3+ go down to 1.40)"
 has "docker-ce for another release" "$out" "docker-ce 5:20.10.17~3-0~ubuntu-focal is built for focal, this is noble"
+out="$(STUB_API=1.39 "$DEVBOX" doctor 2>&1 || true)"
+has "docker API under 1.40" "$out" "--   docker API 1.39 here: Docker 29 clients refuse it"
 out="$(STUB_API=1.56 STUB_PKG='5:29.9.2-1~ubuntu.24.04~noble' DEVBOX_OS_RELEASE="$T/os-release" "$DEVBOX" doctor 2>&1 || true)"
 eq "docker current: no notes" "$(grep -cE 'built for|refuse it' <<<"$out" || true)" 0
 

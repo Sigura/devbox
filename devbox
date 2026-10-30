@@ -1539,16 +1539,20 @@ d_ssh() {
 
 # CPU, memory, and the disk Docker keeps images and devbox's volumes on.
 # Docker versions: clients newer than the daemon here (a laptop's, through a docker context) stop at
-# "client version X is too new. Maximum supported API version is Y": Docker 29 clients (API 1.52)
-# don't step down below API 1.44 (Docker 25). And docker-ce built for another release than this OS
-# means Docker's apt repository was left behind by an OS upgrade, so apt never upgrades Docker.
+# "client version X is too new. Maximum supported API version is Y". Docker 29.0-29.2 clients don't
+# step down below API 1.44 (Docker 25), 29.3+ not below 1.40 (Docker 19.03): MinAPIVersion in
+# moby's client/client.go, release notes 29.0.0 and 29.3.0. And docker-ce built for another release
+# than this OS means Docker's apt repository was left behind by an OS upgrade, so apt never upgrades Docker.
 # DEVBOX_OS_RELEASE: tests.
-DOCKER_MIN_API=1.44
+DOCKER_MIN_API=1.40 DOCKER_MIN_API_29_0=1.44
+api_lt() { [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ]; }
 d_docker_versions() {
   local api pkg built os ctx
   api="$(docker version -f '{{.Server.APIVersion}}' 2>/dev/null || true)"
-  if [ -n "$api" ] && [ "$(printf '%s\n' "$api" "$DOCKER_MIN_API" | sort -V | head -1)" != "$DOCKER_MIN_API" ]; then
-    d_note "docker API $api here: current Docker clients (29+, e.g. a laptop's through a docker context) refuse it (\"client version … is too new\"): upgrade Docker here (README: Docker versions)"
+  if [ -n "$api" ] && api_lt "$api" "$DOCKER_MIN_API"; then
+    d_note "docker API $api here: Docker 29 clients refuse it (e.g. a laptop's through a docker context: \"client version … is too new\"): upgrade Docker here (README: Docker versions)"
+  elif [ -n "$api" ] && api_lt "$api" "$DOCKER_MIN_API_29_0"; then
+    d_note "docker API $api here: Docker 29.0-29.2 clients refuse it (29.3+ go down to $DOCKER_MIN_API), e.g. a laptop's through a docker context (\"client version … is too new\"): upgrade Docker here, or the laptop's to 29.3+ (README: Docker versions)"
   elif [ -n "$api" ]; then
     ctx="$(hostname -s)"
     d_info "docker API $api here (a laptop's client against it: docker --context $ctx version there; README: Docker versions)"
