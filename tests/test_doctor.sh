@@ -10,6 +10,8 @@ cat > "$T/bin/docker" <<'STUB'
 printf '%s\n' "docker $*" >> "$STUB_LOG"
 last="${*: -1}"
 case "$1 ${2:-}" in
+  "info "*)    echo "${STUB_OS:-Ubuntu 24.04}" ;;
+  "run "*)     [ -z "$STUB_NOIPSET" ] || exit 1 ;;
   "version "*) [ -z "$STUB_DENIED" ] || { echo "permission denied while trying to connect to the Docker daemon socket" >&2; exit 1; }
                echo 27.0 ;;
   "image inspect")
@@ -99,6 +101,27 @@ has "no GPU" "$out" "FAIL GPUs: GPUS=all but nvidia-smi finds none"
 has "proxy not running" "$out" "FIREWALL=proxy, devbox-proxy not running: devbox up starts it"
 printf 'CONDA_ENV=%s\nENV_SETUP=true\nRO_MOUNTS=()\nENV_FILE=\nGPUS=none\n' "$T/envs/proj/env" >> .devbox.conf
 has "env not built yet" "$("$DEVBOX" doctor 2>&1)" "env $T/envs/proj/env not built yet: devbox up"
+
+# WSL2: live mounts need a shared mount, ipset for FIREWALL=1, Docker Desktop has no live mounts.
+eq "not WSL: no WSL lines" "$(grep -c WSL2 <<<"$("$DEVBOX" doctor 2>&1)" || true)" 0
+mkdir -p "$T/wsl"
+printf '#!/bin/sh\necho 6.6.87.2-microsoft-standard-WSL2\n' > "$T/wsl/uname"
+printf '#!/bin/sh\necho "${STUB_PROP:-shared}"\n' > "$T/wsl/findmnt"
+chmod +x "$T/wsl/"*
+printf 'FIREWALL=1\nGPUS=all\n' >> .devbox.conf
+printf '#!/bin/sh\necho "GPU 0: RTX"\n' > "$T/wsl/nvidia-smi"; chmod +x "$T/wsl/nvidia-smi"
+out="$(PATH="$T/wsl:$PATH" "$DEVBOX" doctor 2>&1 || true)"
+has "wsl shared" "$out" "ok   WSL2: $HOME is on a shared mount"
+has "wsl ipset" "$out" "ok   WSL2: the kernel has ipset"
+has "wsl gpu note" "$out" "WSL2 GPUs: CUDA works"
+out="$(PATH="$T/wsl:$PATH" STUB_PROP=private STUB_NOIPSET=1 "$DEVBOX" doctor 2>&1 || true)"
+has "wsl private" "$out" "FAIL WSL2: $HOME is on a private mount"
+has "wsl private: fix" "$out" "systemd=true in /etc/wsl.conf"
+has "wsl no ipset" "$out" "FAIL WSL2: the kernel has no ipset"
+out="$(PATH="$T/wsl:$PATH" STUB_PROP=private STUB_OS="Docker Desktop" "$DEVBOX" doctor 2>&1 || true)"
+has "wsl desktop" "$out" "WSL2 with Docker Desktop: devbox mount"
+eq "wsl desktop: no propagation fail" "$(grep -c 'private mount' <<<"$out" || true)" 0
+printf 'GPUS=none\n' >> .devbox.conf
 
 # Outside a project: machine checks only, no container name needed.
 out="$(cd / && "$DEVBOX" doctor 2>&1)" && ok "from /: exit 0" || fail "from /: exit 0: $out"

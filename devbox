@@ -1002,6 +1002,10 @@ git_signing_note() {
     echo "        (unsigned commits in containers only) and devbox restart."; } >&2
 }
 
+# WSL2: Docker refuses the rslave live-mount bind (up) when / is a private mount, which it is without systemd.
+on_wsl() { [[ "$(uname -r)" == *[Mm]icrosoft* ]]; }
+PROPAGATION_FIX="[boot] systemd=true in /etc/wsl.conf, then wsl --shutdown (or sudo mount --make-rshared / after each start)"
+
 # --- doctor: what a first run needs, one line each, with the fix ---------------------------------
 D_RC=0
 d_ok()   { echo "  ok   $*"; }
@@ -1054,6 +1058,20 @@ doctor() {
     fi
   fi
 
+  # WSL2 (README: Windows and WSL2): Docker Engine in the distro, or Docker Desktop with fewer features.
+  local desktop=0
+  if on_wsl; then
+    [ $docker = 1 ] && [[ "$(docker info -f '{{.OperatingSystem}}' 2>/dev/null)" == *"Docker Desktop"* ]] && desktop=1
+    if [ $desktop = 1 ]; then d_note "WSL2 with Docker Desktop: devbox mount (live mounts) doesn't reach containers; edit .devbox.conf and devbox restart instead"
+    elif [[ "$(findmnt -no PROPAGATION --target "$HOME" 2>/dev/null)" == *@(shared|slave)* ]]; then d_ok "WSL2: $HOME is on a shared mount (live mounts work)"
+    else d_fail "WSL2: $HOME is on a private mount, so devbox up fails (live mounts): $PROPAGATION_FIX"; fi
+    if [ "$FIREWALL" = 1 ] && [ $docker = 1 ] && docker image inspect "$IMAGE" >/dev/null 2>&1; then
+      if docker run --rm --cap-drop ALL --cap-add NET_ADMIN --entrypoint ipset "$IMAGE" create devbox-probe hash:net >/dev/null 2>&1
+      then d_ok "WSL2: the kernel has ipset (FIREWALL=1)"
+      else d_fail "WSL2: the kernel has no ipset, so FIREWALL=1 stops every container: FIREWALL=proxy in ~/.config/devbox/default.conf"; fi
+    fi
+  fi
+
   # Claude login: containers don't see the host's login unless CLAUDE_HOME=host.
   if [ -n "$ENV_FILE" ] && grep -qs '^ANTHROPIC_API_KEY=.' "$ENV_FILE"; then d_ok "Claude: ANTHROPIC_API_KEY in $ENV_FILE"
   elif [ "$CLAUDE_HOME" = host ]; then
@@ -1092,16 +1110,20 @@ doctor() {
   elif [ "$CONDA_ENV" = base ]; then d_ok "env: conda base"
   elif [ -d "$envp" ]; then d_ok "env $envp (CONDA_MODE=$CONDA_MODE)"
   else d_fail "env $envp missing: CONDA_ENV in .devbox.conf, or ENV_SETUP to build one (devbox init)"; fi
+  if on_wsl && [[ $PROJECT == /mnt/[a-z]/* ]]; then
+    d_note "WSL2: $PROJECT is on a Windows drive: slow, and file modes (chmod 600) don't hold; clone into ~ instead"
+  fi
   for m in "${RO_MOUNTS[@]}" "${RW_MOUNTS[@]}"; do
     [ -e "$m" ] || d_fail "mount $m missing (RO_MOUNTS/RW_MOUNTS in .devbox.conf): devbox up stops on it"
   done
   [ -z "$ENV_FILE" ] || [ -f "$ENV_FILE" ] || d_fail "ENV_FILE $ENV_FILE missing: devbox up stops on it"
   if [ "$GPUS" != none ]; then
     if ! n="$(nvidia-smi -L 2>/dev/null | grep -c '^GPU')"; then d_fail "GPUs: GPUS=$GPUS but nvidia-smi finds none: GPUS=none in ~/.config/devbox/default.conf (this machine) or .devbox.conf, or install the driver"
-    elif [ $docker = 1 ] && ! command -v nvidia-ctk >/dev/null && ! command -v nvidia-container-cli >/dev/null \
+    elif [ $docker = 1 ] && [ $desktop = 0 ] && ! command -v nvidia-ctk >/dev/null && ! command -v nvidia-container-cli >/dev/null \
          && ! docker info -f '{{json .Runtimes}}' 2>/dev/null | grep -q nvidia; then
       d_fail "GPUs: $n, but no nvidia-container-toolkit for docker (README: Requirements)"
     else d_ok "GPUs: $n (GPUS=$GPUS)"; fi
+    if on_wsl; then d_note "WSL2 GPUs: CUDA works; EGL rendering and NVENC (NVIDIA_CAPS graphics, video) may not, and devbox stats can't map GPU memory to containers"; fi
   fi
 
   if [ $D_RC = 0 ]; then echo "Nothing blocks devbox up."; else echo "Fix the FAIL lines, then run devbox doctor again."; fi
@@ -1145,7 +1167,10 @@ up() {
        a+=(-e DEVBOX_RULES="$CLAUDE_RULES" -v "$CLAUDE_RULES:$CLAUDE_RULES:ro") ;;
   esac
 
-  docker "${a[@]}" "$IMAGE" >/dev/null
+  local err; err="$(docker "${a[@]}" "$IMAGE" 2>&1 >/dev/null)" || {
+    echo "$err" >&2
+    [[ $err != *"not a shared or slave mount"* ]] || die "the live mounts (/mnt/devbox) need a shared mount: $PROPAGATION_FIX"
+    exit 1; }
   echo "devbox: started $NAME — devbox ${SESSION:+-s $SESSION }attach"
 }
 
