@@ -44,8 +44,11 @@ ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com
 # IDE_EXTENSIONS="ms-python.python ms-python.vscode-pylance ms-toolsai.jupyter eamodio.gitlens"
 # CONTAINER_NAME=ps          # default: the project folder name
 # TG_BOT=perfectsmile           # own bot for this project; default: the shared bot, one topic per project
+#                               # (then devbox tg setup: new token; it offers your existing pairing)
 # TG_DAEMON=off                 # don't start the Telegram daemon container (default: auto)
 # JOB_NOTIFY=off                # no Telegram message when a devbox job ends (default: auto, if Telegram is set up)
+# GIT_SIGNING=off               # your git config signs commits: turn signing off in containers only
+#                               # (keys never enter them); default host = your config as is
 # CLAUDE_RULES=none             # drop devbox-rules.md, or CLAUDE_RULES=/path/to/rules.md
 # PROTECT_PLUGINS=0             # only if a plugin must write into ~/.claude/plugins
 # PLUGINS_RW="telegram@claude-plugins-official other@market"   # private writable copy per container

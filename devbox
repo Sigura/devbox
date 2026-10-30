@@ -29,6 +29,7 @@
 #   devbox [-s NAME] stop                           stop, keep the container (`up` starts it again)
 #   devbox [-s NAME] down                           stop and remove (history stays in ~/.claude)
 #   devbox logs | config
+#   devbox help                                     this text
 #
 # Any container from anywhere: devbox -n CONTAINER <cmd>   (e.g. devbox -n ml2modules attach)
 # Fleet:  devbox ls                    all devbox containers and jobs, state, image current/outdated
@@ -55,6 +56,7 @@ SELF="$(readlink -f "$0")"
 IMAGE_REPO=devbox-claude
 KEEP_IMAGES=2            # prune keeps this many newest dated tags (plus any in use)
 die() { echo "devbox: $*" >&2; exit 1; }
+usage() { awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$SELF"; }   # the header above
 label() { docker inspect -f "{{index .Config.Labels \"$2\"}}" "$1"; }
 all_boxes() { docker ps -a --filter label=devbox=1 --format '{{.Names}}' | sort; }
 all_jobs() { docker ps -a --filter label=devbox.job=1 --format '{{.Names}}' | sort; }
@@ -69,6 +71,7 @@ case "${1:-}" in
       SESSION="$(label "$2" devbox.session)"; shift 2 ;;
 esac
 cmd="${1:-up}"; shift || true
+case "$cmd" in help|-h|--help) usage; exit 0 ;; esac
 
 # Fleet commands: --all runs the command for every devbox container in its own project.
 if [ "${1:-}" = --all ]; then
@@ -128,6 +131,8 @@ APPROVALS=auto           # prompts Claude Code still shows (ask rules, hooks ans
                          # auto: allow with --dangerously-skip-permissions, else ask. Logged in .devbox/logs/approvals.log
 LOGIN_SHELL=bash         # bash | zsh | fish: your shell in Claude's container (tmux, devbox sh, VS Code; Claude's Bash
                          # tool runs bash with fish)
+GIT_SIGNING=host         # host: your git config as is (signed commits fail in containers: no keys there);
+                         # off: commit.gpgsign/tag.gpgSign false in containers only
 DOTFILES=()              # your shell/editor config, read-only at the same path: paths relative to ~ (or absolute),
                          # e.g. (.bashrc .inputrc .tmux.conf .oh-my-zsh); missing ones are skipped
 # shellcheck disable=SC1090
@@ -140,6 +145,7 @@ if [ -z "${CLAUDE_ARGS+x}" ]; then
 fi
 case "$LOGIN_SHELL" in bash|zsh|fish) ;; *) die "LOGIN_SHELL must be bash, zsh or fish" ;; esac
 case "$APPROVALS" in auto|allow|deny|ask) ;; *) die "APPROVALS must be auto, allow, deny or ask" ;; esac
+case "$GIT_SIGNING" in host|off) ;; *) die "GIT_SIGNING must be host or off" ;; esac
 [ -n "$BASE" ] || BASE="$(. /etc/os-release; echo "${ID}:${VERSION_ID}")"
 IMAGE="${IMAGE:-$IMAGE_REPO:latest}"
 
@@ -385,6 +391,7 @@ plugin_path() {
 
 tg_check() {
   local rc=0 token me n
+  echo "Telegram ${TG_BOT:+(TG_BOT=$TG_BOT) }in $TG_STATE:"
   token="$(sed -n 's/^TELEGRAM_BOT_TOKEN=//p' "$TG_STATE/.env" 2>/dev/null | tr -d '"'"'" )"
   if [ -z "$token" ]; then echo "  FAIL token: none in $TG_STATE/.env (devbox tg setup)"; rc=1
   else
@@ -399,6 +406,7 @@ tg_check() {
   else echo "  FAIL plugin not patched: devbox tg setup"; rc=1; fi
   if tg_running; then echo "  ok   daemon container $TG_NAME running"
   else echo "  --   daemon container not running (devbox up starts it; or devbox tg up)"; fi
+  [ $rc -eq 0 ] || echo "Fix: devbox tg setup (re-running is safe, done steps are skipped); more in $DEVBOX_DIR/telegram/README.md#troubleshooting"
   return $rc
 }
 
@@ -561,6 +569,9 @@ box_args() {
   [ -n "$ENV_FILE" ] && a+=(--env-file "$ENV_FILE")
   # Your git identity (name, email) from either place git reads it.
   for m in "$HOME/.gitconfig" "$HOME/.config/git/config"; do [ -f "$m" ] && a+=(-v "$m:$m:ro"); done
+  # Signing keys never enter a container; GIT_SIGNING=off turns signing off there (git's env config).
+  [ "$GIT_SIGNING" = off ] && a+=(-e GIT_CONFIG_COUNT=2 -e GIT_CONFIG_KEY_0=commit.gpgsign -e GIT_CONFIG_VALUE_0=false
+    -e GIT_CONFIG_KEY_1=tag.gpgSign -e GIT_CONFIG_VALUE_1=false)
   for m in "${RO_MOUNTS[@]}"; do [ -e "$m" ] || die "missing $m"; a+=(-v "$m:$m:ro"); done
   for m in "${RW_MOUNTS[@]}"; do [ -e "$m" ] || die "missing $m"; a+=(-v "$m:$m"); done
   if [ "$PROTECT_HOST" = 1 ]; then
@@ -872,6 +883,15 @@ job_notify() {
   job_report "$1" | tg_post && echo "$(date -Is) $1: exit $code, posted to Telegram"
 }
 
+# Your git config signs commits, but the keys stay on the host: say so once per container start.
+git_signing_note() {
+  [ "$GIT_SIGNING" = host ] && command -v git >/dev/null || return 0
+  [ "$(git -C "$PROJECT" config --bool commit.gpgsign 2>/dev/null)" = true ] || return 0
+  echo "devbox: your git config signs commits (commit.gpgsign), but signing keys never enter the container,"
+  echo "        so commits made there fail. Commit on the host, or set GIT_SIGNING=off in .devbox.conf"
+  echo "        (unsigned commits in containers only) and devbox restart."
+}
+
 up() {
   parse_opts "$@"; [ ${#REST[@]} -eq 0 ] || die "up: unexpected ${REST[*]}"
   fill_samples
@@ -897,7 +917,11 @@ up() {
   claude_mounts
   dotfile_mounts
 
-  if tg_wanted; then tg_up; a+=(-e TG_DAEMON_EXTERNAL=1); fi
+  if tg_wanted; then tg_up; a+=(-e TG_DAEMON_EXTERNAL=1)
+  elif [ -n "$TG_BOT" ] && [ "$TG_DAEMON" != off ]; then
+    echo "devbox: TG_BOT=$TG_BOT isn't set up yet, so this project has no Telegram: devbox tg setup (it offers your existing pairing)"
+  fi
+  git_signing_note
   case "$CLAUDE_RULES" in
     default) ;;
     none) a+=(-e DEVBOX_RULES=none) ;;
@@ -909,6 +933,11 @@ up() {
   echo "devbox: started $NAME — devbox ${SESSION:+-s $SESSION }attach"
 }
 
+case "$cmd" in
+  build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net|ide|approvals|_job-notify|up|attach|sh|code|run|\
+  job|jobs|setup|restart|stop|down|logs|mount|umount) ;;
+  *) usage >&2; die "unknown command '$cmd' (devbox help lists them)" ;;
+esac
 case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net|ide|approvals|_job-notify) ;; *) mine ;; esac
 
 # First run on a terminal: menus instead of flags, then start over with the new settings.
@@ -1017,5 +1046,4 @@ case "$cmd" in
     # shellcheck disable=SC2090  # names, not expansions
     declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT CONDA_ENV CONDA_MODE ENV_SETUP GPUS FIREWALL TG_BOT TG_DAEMON TG_NAME CLAUDE_RULES CLAUDE_HOME \
              CLAUDE_ARGS ALLOW_DOMAINS IDE_EXTENSIONS JOB_NOTIFY APPROVALS LOGIN_SHELL DOTFILES RO_MOUNTS RW_MOUNTS PORTS SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
-  *)       awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 1 ;;
 esac

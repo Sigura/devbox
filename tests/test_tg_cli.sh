@@ -103,4 +103,29 @@ echo changed > "$HOME/.devbox/plugins/proj/telegram/server.ts"; : > "$STUB_LOG";
 eq "copy refreshed on up" "$(cat "$HOME/.devbox/plugins/proj/telegram/server.ts")" upstream
 eq "host plugin untouched" "$(cat "$plug/server.ts")" upstream
 python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$ROOT/telegram/settings.telegram.json" && ok "settings snippet is JSON" || fail "settings snippet is JSON"
+# TG_BOT=name without its own setup: up says so instead of silently running without Telegram.
+echo 'TG_BOT=work' >> .devbox.conf
+: > "$STUB_LOG"; out="$("$DEVBOX" up 2>&1)"
+has "TG_BOT not set up: hint" "$out" "TG_BOT=work isn't set up yet"
+eq "TG_BOT not set up: no daemon" "$(grep -c 'devbox-tg' "$STUB_LOG" || true)" 0
+sed -i '/^TG_BOT=/d' .devbox.conf
+
+# Git signing: the host config is kept; a signing config gets a notice; GIT_SIGNING=off turns it off in containers only.
+git config -f "$HOME/.gitconfig" commit.gpgsign true
+: > "$STUB_LOG"; out="$("$DEVBOX" up 2>&1)"; prj="$(grep -- '--name proj ' "$STUB_LOG")"
+has "signing: notice" "$out" "signing keys never enter the container"
+has "signing: host config mounted" "$prj" "-v $HOME/.gitconfig:$HOME/.gitconfig:ro"
+eq "signing: host config as is" "$(grep -c GIT_CONFIG_COUNT <<<"$prj" || true)" 0
+echo 'GIT_SIGNING=off' >> .devbox.conf
+: > "$STUB_LOG"; out="$("$DEVBOX" up 2>&1)"; prj="$(grep -- '--name proj ' "$STUB_LOG")"
+has "signing off: env config" "$prj" "-e GIT_CONFIG_KEY_0=commit.gpgsign -e GIT_CONFIG_VALUE_0=false"
+eq "signing off: no notice" "$(grep -c 'signs commits' <<<"$out" || true)" 0
+eq "signing: host file untouched" "$(git config -f "$HOME/.gitconfig" commit.gpgsign)" true
+sed -i '/^GIT_SIGNING=/d' .devbox.conf; rm "$HOME/.gitconfig"
+
+# help works anywhere; a typo is an error with the list, not a silent `up`.
+out="$(cd / && "$DEVBOX" help)" && ok "help exits 0" || fail "help exits 0"
+has "help lists commands" "$out" "devbox tg setup"
+out="$("$DEVBOX" atach 2>&1)" && fail "typo exits non-zero" || ok "typo exits non-zero"
+has "typo named" "$out" "unknown command 'atach'"
 done_

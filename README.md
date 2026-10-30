@@ -67,6 +67,11 @@ The first `devbox up` asks, with numbered menus where Enter takes the recommende
   for the network allowlist (it suggests S3 buckets, the Gemini API and Hugging Face when the
   project's code uses them).
 
+**Telegram in 5 minutes.** Have Telegram open on your phone. You create the bot yourself in
+@BotFather (`/newbot`, a name, a username ending in `bot`, copy the token) and turn on its topics;
+setup walks you through both and checks each. Then you press Start in your bot's chat and confirm
+your name in the terminal. Details and fixes: [telegram/README.md](telegram/README.md).
+
 `devbox init` runs the menus again. Both files are plain bash, and
 [`devbox.conf.example`](devbox.conf.example) lists every setting.
 
@@ -85,6 +90,7 @@ The first `devbox up` asks, with numbered menus where Enter takes the recommende
 | `devbox mount SRC [rw]` / `umount NAME` | live-mount a folder at `/mnt/devbox/<name>` (sudo) |
 | `devbox ide list` / `import FILE\|code\|cursor` / `sync` | editor extensions for the container: show / add from a shared list or your editor's / install now |
 | `devbox restart` / `stop` / `down` | recreate with `--continue` / stop / remove (history stays in `~/.claude`) |
+| `devbox help` | every command, with its options |
 
 | Fleet | |
 |---|---|
@@ -96,8 +102,8 @@ The first `devbox up` asks, with numbered menus where Enter takes the recommende
 | Telegram ([setup](telegram/README.md)) | |
 |---|---|
 | `devbox login` | long-lived Claude login for containers (`claude setup-token`) |
-| `devbox tg setup` | first run (also offered by `devbox init`): plugin, patch, token, topics, pairing, hooks |
-| `devbox tg check` | token, topics on, paired chats, patch, daemon |
+| `devbox tg setup` | first run (also offered by `devbox init`): plugin, patch, token, topics, pairing, hooks; safe to re-run |
+| `devbox tg check` | token, topics on, paired chats, patch, daemon; what to do when one fails ([troubleshooting](telegram/README.md#troubleshooting)) |
 | `devbox tg up\|down\|restart\|status\|logs` | the daemon container (`devbox up` starts it when needed) |
 
 | Network ([details](#network-allowlist)) | |
@@ -118,6 +124,11 @@ project files that you later run on the host, shared `~/.claude`, and VS Code De
 forwarding your git credentials by default (turn that off, see
 [VS Code](docs/design.md#36-vs-code)). **Patient data:** anything Claude reads goes to the API, so
 sample from anonymised datasets.
+
+**Signed commits.** Your git config comes in read-only, so the container uses it as is. Signing
+keys don't: with `commit.gpgsign=true`, commits made in the container fail, and `devbox up` tells
+you. Commit on the host, or set `GIT_SIGNING=off` in `.devbox.conf` (unsigned commits in containers
+only; your config files stay unchanged) and `devbox restart`.
 
 ## Approvals: nothing waits for you (`APPROVALS`)
 `--dangerously-skip-permissions` doesn't silence every prompt. Claude Code still asks for a
