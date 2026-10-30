@@ -11,7 +11,7 @@ PLUGIN=telegram@claude-plugins-official
 SNIPPET="${TG_SETTINGS_SNIPPET:-/usr/local/share/devbox/settings.telegram.json}"
 API=https://api.telegram.org
 
-say()  { printf '\n\033[1m%s\033[0m\n' "$*"; }
+say()  { if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then printf '\n\033[1m%s\033[0m\n' "$*"; else printf '\n%s\n' "$*"; fi; }
 info() { printf '  %s\n' "$*"; }
 yes_no() {  # yes_no "question" Y|N
   local a; read -r -p "  $1 [$([ "$2" = Y ] && echo Y/n || echo y/N)] " a || a=""

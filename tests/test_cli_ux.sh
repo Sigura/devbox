@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Console behaviour against a stub docker: per-command help, typos, missing option values, Docker
+# down, prune's plan and dry run, --version, the no-terminal first run.
+. "$(dirname "$0")/lib.sh"
+echo "test_cli_ux"
+
+mkdir -p "$T/bin" "$T/proj"; (cd "$T/proj" && git init -q)
+export STUB_LOG="$T/docker.log" STUB_DOWN=""
+cat > "$T/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "docker $*" >> "$STUB_LOG"
+[ -z "$STUB_DOWN" ] || { echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2; exit 1; }
+case "$1" in
+  version) echo 27.0 ;;
+  inspect) case "$*" in *devbox.project*) echo /elsewhere ;; *) exit 1 ;; esac ;;
+  ps) case "$*" in
+        *devbox.job=1*status=exited*) echo old-job-20261030-101500 ;;
+        *status=exited*)              echo sleepy ;;
+      esac ;;
+esac
+exit 0
+STUB
+chmod +x "$T/bin/docker"; export PATH="$T/bin:$PATH"
+unset CONDA_DEFAULT_ENV
+cd "$T/proj" || exit 1
+
+# Help for one command, without touching Docker or starting anything.
+: > "$STUB_LOG"; out="$("$DEVBOX" up --help)" && ok "up --help exits 0" || fail "up --help exits 0"
+has "up --help: its line" "$out" "up [--continue|--resume ID]"
+has "up --help: sample options" "$out" "--samples-seed"
+eq "up --help: only up" "$(grep -c 'devbox tg' <<<"$out" || true)" 0
+out="$("$DEVBOX" job --help)"
+has "job --help" "$out" "job [--gpus G] -- CMD"
+has "job --help: subcommands" "$out" "job logs [-f] [ID]"
+eq "--help runs nothing" "$(cat "$STUB_LOG")" ""
+has "help CMD" "$("$DEVBOX" help prune)" "--dry-run"
+has "help unknown CMD: all" "$("$DEVBOX" help nope)" "devbox tg setup"
+
+# Typos and option mistakes: a short error that says what to do.
+out="$("$DEVBOX" atach 2>&1)" && fail "typo exits non-zero" || ok "typo exits non-zero"
+has "typo: suggestion" "$out" "did you mean: attach?"
+eq "typo: no help dump" "$(wc -l <<<"$out")" 1
+out="$("$DEVBOX" up --resume 2>&1 || true)"
+has "missing value" "$out" "devbox: --resume needs a session ID (devbox up --help)"
+eq "missing value: no bash internals" "$(grep -c 'line [0-9]' <<<"$out" || true)" 0
+has "-s after the command" "$("$DEVBOX" up -s x 2>&1 || true)" "-s goes before the command: devbox -s NAME up"
+has "job: unknown option" "$("$DEVBOX" job -x 2>&1 || true)" "the command goes after --"
+has "mount: no folder" "$("$DEVBOX" mount 2>&1 || true)" "mount needs a folder"
+
+# Docker down: one line naming the problem, not its raw error and a wrong "not running".
+export STUB_DOWN=1
+out="$("$DEVBOX" stop 2>&1 || true)"
+has "docker down: named" "$out" "devbox: docker: daemon not reachable"
+eq "docker down: no wrong hint" "$(grep -c 'not running' <<<"$out" || true)" 0
+eq "docker down: one line" "$(wc -l <<<"$out")" 1
+eq "docker down: ls has no header" "$(grep -c CONTAINER <<<"$("$DEVBOX" ls 2>&1 || true)" || true)" 0
+has "docker down: --version still works" "$("$DEVBOX" --version)" "image: can't tell"
+unset STUB_DOWN
+
+has "--version: checkout" "$("$DEVBOX" --version)" "devbox $(git -C "$ROOT" log -1 --format=%h)"
+
+# prune: --dry-run lists what would go and removes nothing; without a terminal it goes ahead.
+: > "$STUB_LOG"; out="$("$DEVBOX" prune --dry-run --cache)"
+has "prune plan: stopped" "$out" "stopped container sleepy"
+has "prune plan: job" "$out" "finished job old-job-20261030-101500"
+has "prune plan: cache" "$out" "cache volumes devbox-cache-"
+eq "prune --dry-run removes nothing" "$(grep -cE '^docker (rm|rmi|volume|image prune)' "$STUB_LOG" || true)" 0
+: > "$STUB_LOG"; "$DEVBOX" prune -y >/dev/null
+has "prune -y removes" "$(cat "$STUB_LOG")" "docker rm sleepy"
+has "prune: bad option" "$("$DEVBOX" prune --cash 2>&1 || true)" "prune [--cache] [--dry-run] [-y]"
+
+# First `up` with no terminal and no settings: says it uses the defaults.
+out="$("$DEVBOX" up 2>&1 </dev/null || true)"
+has "no settings: note" "$out" "no settings yet (no terminal for the menus)"
+done_

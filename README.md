@@ -92,14 +92,15 @@ each problem. `devbox init` runs the menus again. Both files are plain bash, and
 | `devbox ide list` / `import FILE\|code\|cursor` / `sync` | editor extensions for the container: show / add from a shared list or your editor's / install now |
 | `devbox restart` / `stop` / `down` | recreate with `--continue` / stop / remove (history stays in `~/.claude`) |
 | `devbox doctor` | what a first run needs, one line each: Docker access, image vs this checkout, Claude login, Telegram (`tg check`), firewall/proxy, conda env, mounts, GPUs. Each FAIL names its fix; exit 1 if any |
-| `devbox help` | every command, with its options |
+| `devbox help` / `help CMD` / `CMD --help` | every command, with its options / just the lines about CMD |
+| `devbox --version` | this checkout's commit, and whether the image was built from it |
 
 | Fleet | |
 |---|---|
 | `devbox ls` / `stats` | all containers and jobs, current or outdated image / CPU, memory, GPU |
-| `devbox build` / `upgrade` | new image (`:latest` + `:<date>`) / build, then restart the running containers |
-| `devbox images` / `prune [--cache]` | tags and who uses them / clean up stopped containers, old tags, caches |
-| `devbox stop\|down\|restart --all` | whole fleet |
+| `devbox build` / `upgrade [-y]` | new image (`:latest` + `:<date>`) / build, then restart the running containers (asks first on a terminal) |
+| `devbox images` / `prune [--cache] [--dry-run] [-y]` | tags and who uses them / clean up stopped containers, finished jobs, old tags, caches; lists what goes and asks first on a terminal, `--dry-run` only lists |
+| `devbox stop\|down\|restart --all [-y]` | whole fleet (asks first on a terminal) |
 
 | Telegram ([setup](telegram/README.md)) | |
 |---|---|

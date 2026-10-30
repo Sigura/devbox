@@ -31,16 +31,18 @@
 #   devbox [-s NAME] stop                           stop, keep the container (`up` starts it again)
 #   devbox [-s NAME] down                           stop and remove (history stays in ~/.claude)
 #   devbox logs | config
-#   devbox help                                     this text
+#   devbox help [CMD] | CMD --help                  this text / the lines about CMD
+#   devbox --version                                this checkout's commit and the image it builds
 #
 # Any container from anywhere: devbox -n CONTAINER <cmd>   (e.g. devbox -n ml2modules attach)
 # Fleet:  devbox ls                    all devbox containers and jobs, state, image current/outdated
 #         devbox stats                 CPU / memory / GPU per container
-#         devbox stop|down|restart --all   (restart: running ones)
+#         devbox stop|down|restart --all [-y]   (restart: running ones); asks first on a terminal
 #         devbox build [--no-cache]    new image, tagged :latest and :<date>
-#         devbox upgrade               build, then restart running containers on it (--continue)
+#         devbox upgrade [-y]          build, then restart running containers on it (--continue)
 #         devbox images                image tags, size, used by
-#         devbox prune [--cache]       remove stopped containers, unused old tags, stale mount dirs
+#         devbox prune [--cache] [--dry-run] [-y]   remove stopped containers, unused old tags, stale
+#                                      mount dirs; lists them and asks first on a terminal
 # Telegram (topic mode, telegram/): one bot, one daemon container, a topic per project
 #         devbox tg setup              first run: plugin, patch, token, topics, pairing, hooks (interactive)
 #         devbox tg check              token, topics on, paired chats, patch, daemon
@@ -62,25 +64,96 @@ usage() { awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$SELF"; 
 label() { docker inspect -f "{{index .Config.Labels \"$2\"}}" "$1"; }
 all_boxes() { docker ps -a --filter label=devbox=1 --format '{{.Names}}' | sort; }
 all_jobs() { docker ps -a --filter label=devbox.job=1 --format '{{.Names}}' | sort; }
+COMMANDS="up attach sh code run job jobs setup samples restart stop down logs mount umount config approvals doctor \
+init login ide ls stats build upgrade images prune tg net help"
+
+# `devbox CMD --help`: the header lines about CMD (its line and the indented ones under it).
+cmd_help() {
+  local out
+  out="$(usage | awk -v c="$1" 'BEGIN {re = "devbox( \\[-s NAME\\])? ([a-z]+\\|)*" c "([ |]|$)"}
+    $0 ~ re {show = 1; hit = 1; print; next}
+    show && /^ / && !/devbox / {print; next}
+    {show = 0}
+    END {exit !hit}')" || { usage; return 0; }
+  echo "$out"
+  [[ $out != *"SAMPLE OPTS"* ]] || usage | sed -n '/SAMPLE OPTS:/,/--samples-refresh/p'
+  return 0
+}
+# The commands closest to a typo (edit distance up to 2, or the typo is their prefix).
+suggest() {
+  # shellcheck disable=SC2086
+  printf '%s\n' $COMMANDS | awk -v t="$1" '
+    function dist(a, b,   i, j, la, lb, d, c) {
+      la = length(a); lb = length(b)
+      for (i = 0; i <= la; i++) d[i, 0] = i
+      for (j = 0; j <= lb; j++) d[0, j] = j
+      for (i = 1; i <= la; i++) for (j = 1; j <= lb; j++) {
+        c = d[i-1, j-1] + (substr(a, i, 1) != substr(b, j, 1))
+        if (d[i-1, j] + 1 < c) c = d[i-1, j] + 1
+        if (d[i, j-1] + 1 < c) c = d[i, j-1] + 1
+        d[i, j] = c }
+      return d[la, lb] }
+    index($0, t) == 1 || dist(t, $0) <= 2 {printf "%s%s", (n++ ? ", " : ""), $0}'
+}
+
+# Docker answers, or DOCKER_ERR says why not and how to fix it (DOCKER_V: the server version).
+in_docker_group() { id -nG | tr ' ' '\n' | grep -qx docker; }
+docker_check() {
+  DOCKER_V="" DOCKER_ERR=""
+  if ! command -v docker >/dev/null; then DOCKER_ERR="docker: not installed (README: Requirements)"
+  elif DOCKER_V="$(docker version -f '{{.Server.Version}}' 2>&1)"; then return 0
+  elif [[ $DOCKER_V != *"permission denied"* ]]; then DOCKER_ERR="docker: daemon not reachable: $(grep -m1 . <<<"$DOCKER_V" || true)"
+  elif in_docker_group; then DOCKER_ERR="docker: permission denied though you're in the docker group: log out and back in (or newgrp docker)"
+  else DOCKER_ERR="docker: permission denied: sudo usermod -aG docker $(id -un), then log out and back in"; fi
+  return 1
+}
+need_docker() { docker_check || die "$DOCKER_ERR"; }
+
+# Asks before something that touches other projects or deletes; -y/--yes or no terminal: go ahead.
+YES=0
+confirm() {
+  [ "$YES" = 0 ] && [ -t 0 ] && [ -t 1 ] || return 0
+  local a; read -r -p "$1 [y/N] " a || a=""
+  [[ $a == [Yy]* ]] || { echo "devbox: nothing done" >&2; return 1; }
+}
 
 SESSION=""
 case "${1:-}" in
   -s) [ -n "${2:-}" ] || die "-s needs a name"; SESSION="$2"; shift 2 ;;
   -n) # target a container by name: run in its project dir with its session
       [ -n "${2:-}" ] || die "-n needs a container name"
+      need_docker
       [ "$(label "$2" devbox 2>/dev/null)" = 1 ] || die "$2 is not a devbox container (devbox ls)"
       cd "$(label "$2" devbox.project)" || die "project dir of $2 is gone"
       SESSION="$(label "$2" devbox.session)"; shift 2 ;;
 esac
 cmd="${1:-up}"; shift || true
-case "$cmd" in help|-h|--help) usage; exit 0 ;; esac
+case "$cmd" in
+  -h|--help) usage; exit 0 ;;
+  help) if [ -n "${1:-}" ]; then cmd_help "$1"; else usage; fi; exit 0 ;;
+  -V|--version) cmd=version ;;
+esac
+case "${1:-}" in -h|--help) cmd_help "$cmd"; exit 0 ;; esac
+case " $COMMANDS version _job-notify " in
+  *" $cmd "*) ;;
+  *) s="$(suggest "$cmd")"
+     die "unknown command '$cmd'${s:+; did you mean: $s?} (devbox help lists them)" ;;
+esac
+case "$cmd" in
+  prune|upgrade|stop|down|restart)
+    rest=(); for x in "$@"; do case "$x" in -y|--yes) YES=1 ;; *) rest+=("$x") ;; esac; done
+    set -- ${rest[@]+"${rest[@]}"} ;;
+esac
 
 # Fleet commands: --all runs the command for every devbox container in its own project.
 if [ "${1:-}" = --all ]; then
   case "$cmd" in
     stop|down|restart)   # restart --all: only the running ones
-      shift; rc=0
-      for c in $(if [ "$cmd" = restart ]; then docker ps --filter label=devbox=1 --format '{{.Names}}'; else all_boxes; fi); do
+      shift; rc=0; need_docker
+      boxes="$(if [ "$cmd" = restart ]; then docker ps --filter label=devbox=1 --format '{{.Names}}'; else all_boxes; fi)"
+      [ -n "$boxes" ] || { echo "devbox: no devbox containers to $cmd"; exit 0; }
+      confirm "devbox: $cmd $(wc -w <<<"$boxes") containers: $(paste -sd' ' - <<<"$boxes")?" || exit 1
+      for c in $boxes; do
         "$SELF" -n "$c" "$cmd" "$@" || rc=1
       done; exit $rc ;;
     *) die "--all works with stop, down, restart" ;;
@@ -154,7 +227,7 @@ IMAGE="${IMAGE:-$IMAGE_REPO:latest}"
 # Container name = project folder name (+ -session); CONTAINER_NAME in .devbox.conf overrides it.
 NAME="${CONTAINER_NAME:-$(basename "$PROJECT")}${SESSION:+-$SESSION}"
 NAME="$(printf '%s' "$NAME" | tr -c 'a-zA-Z0-9_.-' '-' | sed 's/^[^a-zA-Z0-9]*//')"
-case "$cmd" in build|upgrade|ls|stats|images|prune|tg|login|net|doctor) ;;   # fleet commands work from any dir
+case "$cmd" in build|upgrade|ls|stats|images|prune|tg|login|net|doctor|version) ;;   # fleet commands work from any dir
   *) [ -n "$NAME" ] || die "can't make a container name from $PROJECT; set CONTAINER_NAME" ;; esac
 LIVE_DIR="$HOME/.devbox/mounts/$NAME"
 
@@ -180,6 +253,13 @@ build() {
     ${CLAUDE_VERSION:+--build-arg CLAUDE_VERSION="$CLAUDE_VERSION"} \
     --label devbox.image=1 --label devbox.inputs="$(image_inputs)" -t "$tag" -t "$IMAGE" "$@" "$DEVBOX_DIR"
   echo "devbox: built $tag (= $IMAGE)"
+}
+
+# The image, built first (with a word on why it takes a while) when it isn't there yet.
+need_image() {
+  docker image inspect "$IMAGE" >/dev/null 2>&1 && return 0
+  echo "devbox: no image $IMAGE yet; building it first (a few minutes)" >&2
+  build >&2
 }
 
 ls_boxes() {
@@ -216,6 +296,20 @@ images() {
         used="$(docker ps -a --filter label=devbox=1 --filter "ancestor=$id" --format '{{.Names}}' | paste -sd, -)"
         printf '%-28s %s %8s  %-16s %s\n' "$IMAGE_REPO:$tag" "$id" "$size" "$created" "${used:+used by $used}"
       done
+}
+
+# What prune removes that someone may still want: stopped containers (`devbox stop` keeps them),
+# finished jobs, and with --cache ($1 = 1) the cache volumes.
+prune_plan() {
+  local c
+  for c in $(docker ps -a --filter label=devbox=1 --filter status=exited --filter status=created --format '{{.Names}}'); do
+    echo "  stopped container $c ($(label "$c" devbox.project))"
+  done
+  for c in $(docker ps -a --filter label=devbox.job=1 --filter status=exited --format '{{.Names}}'); do
+    echo "  finished job $c (its log stays)"
+  done
+  [ "$1" = 0 ] || echo "  cache volumes devbox-cache-$(id -un) devbox-vscode-$(id -un) devbox-cursor-$(id -un)"
+  return 0
 }
 
 prune() {
@@ -296,10 +390,13 @@ sample() {
     [[ $src/ == "$PROJECT"/* ]] && return 0
     for m in "${RO_MOUNTS[@]}" "${RW_MOUNTS[@]}"; do [[ $src/ == "$(readlink -f "$m")"/* ]] && return 0; done
     RO_MOUNTS+=("$src")
-    running && echo "devbox: samples: $src is not mounted in the running container — devbox restart"
+    running && echo "devbox: samples: $src is not mounted in the running container — devbox restart" >&2
   fi
   return 0
 }
+
+# `val OPT "${2:-}" WHAT`: dies with a usage hint when OPT got no value.
+val() { [ -n "$2" ] || die "$1 needs ${3:-a value} (devbox $cmd --help)"; }
 
 # Parses up/restart/samples options into globals.
 RESUME="" REST=()
@@ -307,14 +404,15 @@ parse_opts() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --continue)        RESUME=--continue ;;
-      --resume)          RESUME="--resume ${2:?--resume ID}"; shift ;;
-      --samples)         SAMPLES+=("${2:?--samples DIR[:N]}"); shift ;;
-      --samples-n)       SAMPLES_N="${2:?}"; shift ;;
-      --samples-glob)    SAMPLES_GLOB="${2:?}"; shift ;;
-      --samples-seed)    SAMPLES_SEED="${2:?}"; shift ;;
+      --resume)          val "$1" "${2:-}" "a session ID"; RESUME="--resume $2"; shift ;;
+      --samples)         val "$1" "${2:-}" "DIR[:N]"; SAMPLES+=("$2"); shift ;;
+      --samples-n)       val "$1" "${2:-}" "a number"; SAMPLES_N="$2"; shift ;;
+      --samples-glob)    val "$1" "${2:-}" "a glob, e.g. '*.txp'"; SAMPLES_GLOB="$2"; shift ;;
+      --samples-seed)    val "$1" "${2:-}" "a seed"; SAMPLES_SEED="$2"; shift ;;
       --samples-copy)    SAMPLES_COPY=1 ;;
       --samples-refresh) SAMPLES_REFRESH=1 ;;
-      -*)                die "unknown option $1" ;;
+      -s|-n)             die "$1 goes before the command: devbox $1 NAME $cmd" ;;
+      -*)                die "unknown option $1 (devbox $cmd --help)" ;;
       *)                 REST+=("$1") ;;
     esac
     shift
@@ -342,7 +440,7 @@ tg_up() {
   if docker inspect "$TG_NAME" >/dev/null 2>&1; then
     tg_running || docker start "$TG_NAME" >/dev/null; return 0
   fi
-  docker image inspect "$IMAGE" >/dev/null 2>&1 || build
+  need_image
   local a=(run -d --init --name "$TG_NAME" --hostname "$TG_NAME" --restart unless-stopped
     --label devbox.tg=1 --label devbox.tg.state="$TG_STATE"
     --security-opt no-new-privileges --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add CHOWN
@@ -374,7 +472,7 @@ tg_copy() {
 # ~/.claude writable (telegram/tg-setup.sh). The bot must have no other poller meanwhile.
 tg_setup() {
   tg_copy
-  docker image inspect "$IMAGE" >/dev/null 2>&1 || build
+  need_image
   docker rm -f "$TG_NAME" >/dev/null 2>&1 || true
   local a=(run --rm -i --init --name "$TG_NAME-setup" --hostname "$(hostname)"
     --security-opt no-new-privileges --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add CHOWN
@@ -433,7 +531,7 @@ proxy_up() {
   if docker inspect "$PROXY_NAME" >/dev/null 2>&1; then
     proxy_running || docker start "$PROXY_NAME" >/dev/null; return 0
   fi
-  docker image inspect "$IMAGE" >/dev/null 2>&1 || build
+  need_image
   docker run -d --init --name "$PROXY_NAME" --hostname "$PROXY_NAME" --restart unless-stopped \
     --network "$PROXY_NET" --label devbox.proxy=1 \
     --security-opt no-new-privileges --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add CHOWN \
@@ -533,7 +631,7 @@ claude_mounts() {
 # Long-lived login for containers (CLAUDE_HOME devbox/container): `claude setup-token` in a one-off
 # container, then the token goes to $CLAUDE_LOGIN_ENV (mode 600), passed to every container.
 claude_login() {
-  docker image inspect "$IMAGE" >/dev/null 2>&1 || build
+  need_image
   echo "devbox: claude setup-token opens a login link; copy the token it prints at the end." >&2
   docker run --rm -it --init --security-opt no-new-privileges --cap-drop ALL \
     --cap-add SETUID --cap-add SETGID --cap-add CHOWN \
@@ -674,7 +772,7 @@ env_setup() {
   fi
   others="$(docker ps --filter label=devbox.project="$PROJECT" --format '{{.Names}}' | paste -sd' ' -)"
   [ -z "$others" ] || die "setup: $others use $envp; stop them first (devbox down)"
-  docker image inspect "$IMAGE" >/dev/null 2>&1 || build
+  need_image
   rm -rf "$envp" "$dir/.devbox-setup"; mkdir -p "$dir"; touch "$dir/.devbox-env"
   log="$PROJECT/.devbox/logs/setup-$(date +%Y%m%d-%H%M%S).log"; mkdir -p "$(dirname "$log")"
   echo "devbox: building $envp (ENV_SETUP; deps: $(env_files)), log: $log" >&2
@@ -700,9 +798,11 @@ job() {
   local gpus="" re='^(all|none|[0-9]+|"?device=[A-Za-z0-9,:-]+"?)$'
   while [ $# -gt 0 ]; do
     case "$1" in
-      --gpus)   gpus="${2:?job --gpus all|none|device=N}"; shift 2 ;;
+      --gpus)   val --gpus "${2:-}" "all, none, a count or device=0,1"; gpus="$2"; shift 2 ;;
       --gpus=*) gpus="${1#--gpus=}"; shift ;;
       --)       shift; break ;;
+      -s|-n)    die "$1 goes before the command: devbox $1 NAME job" ;;
+      -?*)      die "job: unknown option $1; the command goes after --: devbox job [--gpus G] -- CMD..." ;;
       *)        break ;;
     esac
   done
@@ -712,7 +812,7 @@ job() {
     [[ $gpus == device=*,* ]] && gpus="\"$gpus\""   # docker reads --gpus as CSV: quote a device list
     GPUS="$gpus"
   fi
-  docker image inspect "$IMAGE" >/dev/null 2>&1 || build
+  need_image
   env_ready
   local ts jname log n=1; ts="$(date +%Y%m%d-%H%M%S)"; jname="$NAME-job-$ts"
   # Two jobs in the same second: -2, -3, …
@@ -894,9 +994,9 @@ job_notify() {
 git_signing_note() {
   [ "$GIT_SIGNING" = host ] && command -v git >/dev/null || return 0
   [ "$(git -C "$PROJECT" config --bool commit.gpgsign 2>/dev/null)" = true ] || return 0
-  echo "devbox: your git config signs commits (commit.gpgsign), but signing keys never enter the container,"
-  echo "        so commits made there fail. Commit on the host, or set GIT_SIGNING=off in .devbox.conf"
-  echo "        (unsigned commits in containers only) and devbox restart."
+  { echo "devbox: your git config signs commits (commit.gpgsign), but signing keys never enter the container,"
+    echo "        so commits made there fail. Commit on the host, or set GIT_SIGNING=off in .devbox.conf"
+    echo "        (unsigned commits in containers only) and devbox restart."; } >&2
 }
 
 # --- doctor: what a first run needs, one line each, with the fix ---------------------------------
@@ -904,7 +1004,6 @@ D_RC=0
 d_ok()   { echo "  ok   $*"; }
 d_fail() { echo "  FAIL $*"; D_RC=1; }
 d_note() { echo "  --   $*"; }
-in_docker_group() { id -nG | tr ' ' '\n' | grep -qx docker; }
 
 # An image without the devbox.inputs label (built before doctor): built after the last commit to its files?
 image_by_date() {
@@ -918,7 +1017,7 @@ image_by_date() {
 }
 
 doctor() {
-  local docker=1 v have want owner envp m d n
+  local docker=1 have want owner envp m d n
   echo "devbox doctor${NAME:+ for $NAME} ($PROJECT):"
   if [ -f "$HOME/.config/devbox/default.conf" ]; then d_ok "machine settings: ~/.config/devbox/default.conf"
   else d_note "no ~/.config/devbox/default.conf yet: the first devbox up asks (or devbox init)"; fi
@@ -927,15 +1026,9 @@ doctor() {
     else d_note "no .devbox.conf yet: the first devbox up here asks (or devbox init)"; fi
   fi
 
-  if ! command -v docker >/dev/null; then docker=0; d_fail "docker: not installed (README: Requirements)"
-  elif v="$(docker version -f '{{.Server.Version}}' 2>&1)"; then
-    d_ok "docker $v ($(if in_docker_group; then echo "you're in the docker group"; elif [ "$(id -u)" = 0 ]; then echo root; else echo "rootless or socket access"; fi))"
-  else
-    docker=0
-    if [[ $v != *"permission denied"* ]]; then d_fail "docker: daemon not reachable: $(grep -m1 . <<<"$v" || true)"
-    elif in_docker_group; then d_fail "docker: permission denied though you're in the docker group: log out and back in (or newgrp docker)"
-    else d_fail "docker: permission denied: sudo usermod -aG docker $(id -un), then log out and back in"; fi
-  fi
+  if docker_check; then
+    d_ok "docker $DOCKER_V ($(if in_docker_group; then echo "you're in the docker group"; elif [ "$(id -u)" = 0 ]; then echo root; else echo "rootless or socket access"; fi))"
+  else docker=0; d_fail "$DOCKER_ERR"; fi
 
   if [ $docker = 1 ]; then
     if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then d_note "image $IMAGE not built yet: devbox build (devbox up builds it too)"
@@ -1001,7 +1094,7 @@ doctor() {
   done
   [ -z "$ENV_FILE" ] || [ -f "$ENV_FILE" ] || d_fail "ENV_FILE $ENV_FILE missing: devbox up stops on it"
   if [ "$GPUS" != none ]; then
-    if ! n="$(nvidia-smi -L 2>/dev/null | grep -c '^GPU')"; then d_fail "GPUs: GPUS=$GPUS but nvidia-smi finds none: GPUS=none in .devbox.conf, or install the driver"
+    if ! n="$(nvidia-smi -L 2>/dev/null | grep -c '^GPU')"; then d_fail "GPUs: GPUS=$GPUS but nvidia-smi finds none: GPUS=none in ~/.config/devbox/default.conf (this machine) or .devbox.conf, or install the driver"
     elif [ $docker = 1 ] && ! command -v nvidia-ctk >/dev/null && ! command -v nvidia-container-cli >/dev/null \
          && ! docker info -f '{{json .Runtimes}}' 2>/dev/null | grep -q nvidia; then
       d_fail "GPUs: $n, but no nvidia-container-toolkit for docker (README: Requirements)"
@@ -1018,10 +1111,10 @@ up() {
   local resume="$RESUME"
   if exists; then
     running || docker start "$NAME" >/dev/null
-    env_current || echo "devbox: $(env_files) changed since the env was built — devbox restart re-runs ENV_SETUP"
+    env_current || echo "devbox: $(env_files) changed since the env was built — devbox restart re-runs ENV_SETUP" >&2
     echo "devbox: $NAME is up — devbox ${SESSION:+-s $SESSION }attach"; return
   fi
-  docker image inspect "$IMAGE" >/dev/null 2>&1 || build
+  need_image
   env_ready
   mkdir -p "$LIVE_DIR"
 
@@ -1039,7 +1132,7 @@ up() {
 
   if tg_wanted; then tg_up; a+=(-e TG_DAEMON_EXTERNAL=1)
   elif [ -n "$TG_BOT" ] && [ "$TG_DAEMON" != off ]; then
-    echo "devbox: TG_BOT=$TG_BOT isn't set up yet, so this project has no Telegram: devbox tg setup (it offers your existing pairing)"
+    echo "devbox: TG_BOT=$TG_BOT isn't set up yet, so this project has no Telegram: devbox tg setup (it offers your existing pairing)" >&2
   fi
   git_signing_note
   case "$CLAUDE_RULES" in
@@ -1053,12 +1146,15 @@ up() {
   echo "devbox: started $NAME — devbox ${SESSION:+-s $SESSION }attach"
 }
 
+# Commands that talk to Docker say so up front when it can't be reached, instead of its raw error
+# followed by a wrong hint ("not running").
 case "$cmd" in
-  build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net|ide|approvals|doctor|_job-notify|up|attach|sh|code|run|\
-  job|jobs|setup|restart|stop|down|logs|mount|umount) ;;
-  *) usage >&2; die "unknown command '$cmd' (devbox help lists them)" ;;
+  build|upgrade|ls|stats|images|prune|login|up|attach|sh|code|run|job|jobs|setup|restart|stop|down|logs) need_docker ;;
+  tg)  case "${1:-check}" in setup|up|down|restart|status|logs) need_docker ;; esac ;;
+  net) case "${1:-status}" in up|down|status) need_docker ;; esac ;;
+  ide) [ "${1:-list}" != sync ] || need_docker ;;
 esac
-case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net|ide|approvals|doctor|_job-notify) ;; *) mine ;; esac
+case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net|ide|approvals|doctor|version|_job-notify) ;; *) mine ;; esac
 
 # First run on a terminal: menus instead of flags, then start over with the new settings.
 if [ "$cmd" = up ] && [ -t 0 ] && [ -t 1 ] && { [ ! -f "$HOME/.config/devbox/default.conf" ] || [ ! -f "$PROJECT/.devbox.conf" ]; }; then
@@ -1066,12 +1162,23 @@ if [ "$cmd" = up ] && [ -t 0 ] && [ -t 1 ] && { [ ! -f "$HOME/.config/devbox/def
   [ -f "$GLOBAL_CONF" ] || wizard_global
   [ -f "$PROJECT/.devbox.conf" ] || wizard_project || true
   exec "$SELF" ${SESSION:+-s "$SESSION"} up "$@"
+elif [ "$cmd" = up ] && [ ! -f "$HOME/.config/devbox/default.conf" ] && [ ! -f "$PROJECT/.devbox.conf" ]; then
+  echo "devbox: no settings yet (no terminal for the menus): built-in defaults, GPUS=$GPUS FIREWALL=$FIREWALL; devbox init sets them" >&2
 fi
 case "$cmd" in
   build)   build "$@" ;;
   init)    . "$DEVBOX_DIR/wizard.sh"; wizard_init ;;
   login)   claude_login ;;
-  upgrade) build "$@"
+  version) echo "devbox $(git -C "$DEVBOX_DIR" log -1 --format='%h %cs' 2>/dev/null || echo '(not a git clone)') in $DEVBOX_DIR"
+           if ! docker_check; then echo "image: can't tell ($DOCKER_ERR)"
+           elif ! docker image inspect "$IMAGE" >/dev/null 2>&1; then echo "image: $IMAGE not built yet (devbox build)"
+           elif [ "$(docker image inspect -f '{{index .Config.Labels "devbox.inputs"}}' "$IMAGE")" = "$(image_inputs)" ]; then
+             echo "image: $IMAGE, built from this checkout ($(docker image inspect -f '{{.Created}}' "$IMAGE" | cut -c1-16))"
+           else echo "image: $IMAGE, built from other files than this checkout: devbox upgrade"; fi ;;
+  upgrade) running_boxes="$(docker ps --filter label=devbox=1 --format '{{.Names}}' | paste -sd' ' -)"
+           [ -z "$running_boxes" ] \
+             || confirm "devbox: upgrade restarts the running containers (Claude continues with --continue): $running_boxes?" || exit 1
+           build "$@"
            tgs="$(docker ps --filter label=devbox.tg=1 --format '{{.Names}}')"
            for c in $tgs; do docker rm -f "$c" >/dev/null; done
            docker rm -f "$PROXY_NAME" >/dev/null 2>&1 || true   # running containers' restart brings it back
@@ -1124,7 +1231,13 @@ case "$cmd" in
   ls)      ls_boxes ;;
   stats)   stats ;;
   images)  images ;;
-  prune)   prune "$@" ;;
+  prune)   dry=0 cache=0
+           for x in "$@"; do case "$x" in --dry-run) dry=1 ;; --cache) cache=1 ;; *) die "prune [--cache] [--dry-run] [-y]" ;; esac; done
+           plan="$(prune_plan "$cache")"
+           [ -n "$plan" ] && echo "$plan"
+           [ "$dry" = 0 ] || { [ -n "$plan" ] || echo "devbox: nothing to remove but untagged/old images and stale dirs"; exit 0; }
+           [ -z "$plan" ] || confirm "devbox: remove these (and unused old image tags, stale dirs)?" || exit 1
+           if [ "$cache" = 1 ]; then prune --cache; else prune; fi ;;
   stop)    docker stop "$NAME" >/dev/null && echo "devbox: stopped $NAME (devbox up to start)" ;;
   up)      up "$@" ;;
   attach)  need; exec docker exec -it "$NAME" tmux attach -t claude ;;
@@ -1158,11 +1271,13 @@ case "$cmd" in
   down)    docker rm -f "$NAME" >/dev/null && echo "devbox: removed $NAME"; rm -f "$PROXY_DIR/clients/$NAME" ;;
   logs)    exec docker logs -f "$NAME" ;;
   mount)
-    src="$(readlink -f "${1:?mount SRC [rw]}")"; dst="$LIVE_DIR/$(basename "$src")"
+    val mount "${1:-}" "a folder: devbox mount SRC [rw]"; [ -d "$1" ] || die "mount: $1 is not a folder"
+    src="$(readlink -f "$1")"; dst="$LIVE_DIR/$(basename "$src")"
     mkdir -p "$dst"; sudo mount --bind "$src" "$dst"
     [ "${2:-ro}" = rw ] || sudo mount -o remount,bind,ro "$dst"
     echo "devbox: $src -> /mnt/devbox/$(basename "$src") (${2:-ro}); permanent: add it to .devbox.conf" ;;
-  umount)  sudo umount "$LIVE_DIR/${1:?umount NAME}" && rmdir "$LIVE_DIR/$1" ;;
+  umount)  val umount "${1:-}" "a name under /mnt/devbox: devbox umount NAME"
+           sudo umount "$LIVE_DIR/$1" && rmdir "$LIVE_DIR/$1" ;;
   config)
     # shellcheck disable=SC2090  # names, not expansions
     declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT CONDA_ENV CONDA_MODE ENV_SETUP GPUS FIREWALL TG_BOT TG_DAEMON TG_NAME CLAUDE_RULES CLAUDE_HOME \

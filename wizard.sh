@@ -6,7 +6,8 @@
 
 GLOBAL_CONF="$HOME/.config/devbox/default.conf"
 
-w_say()  { printf '\n\033[1m%s\033[0m\n' "$*" >&2; }
+# Bold headings only on a terminal and without NO_COLOR (https://no-color.org).
+w_say()  { if [ -t 2 ] && [ -z "${NO_COLOR:-}" ]; then printf '\n\033[1m%s\033[0m\n' "$*" >&2; else printf '\n%s\n' "$*" >&2; fi; }
 w_note() { printf '  %s\n' "$*" >&2; }
 w_ask() {  # w_ask "question" [default] → answer on stdout
   local a; read -r -p "  $1${2:+ [$2]}: " a || a=""; printf '%s' "${a:-${2:-}}"
@@ -35,6 +36,14 @@ w_multi() {  # w_multi "question" item... → chosen items, one per line ("1 3",
   [ "$a" = all ] && { printf '%s\n' "$@"; return; }
   for n in ${a//,/ }; do
     [[ $n =~ ^[0-9]+$ ]] && [ "$n" -ge 1 ] && [ "$n" -le $# ] && printf '%s\n' "${!n}"
+  done
+}
+w_num() {  # w_num "question" default → a whole number, asked again until it is one
+  local a
+  while :; do
+    a="$(w_ask "$1" "$2")"
+    [[ $a =~ ^[0-9]+$ ]] && [ "$a" -gt 0 ] && { printf '%s' "$a"; return; }
+    w_note "enter a whole number, e.g. $2"
   done
 }
 w_paths() {  # w_paths "question" → existing folders typed one per line, Enter to finish
@@ -278,7 +287,7 @@ wizard_project() {
     [ ${#ro[@]} -eq 0 ] || last="${ro[${#ro[@]}-1]}"
     sdir="$(w_ask "Dataset folder" "$last")"; sdir="${sdir/#\~/$HOME}"
     if [ -d "$sdir" ]; then
-      n="$(w_ask "How many samples" 100)"
+      n="$(w_num "How many samples" 100)"
       sglob="$(w_ask "Which entries count as a sample (glob)" '*')"
       sseed="$(w_ask "Seed, so everyone gets the same pick (Enter for random)")"
       samples="$(readlink -f "$sdir"):$n"
