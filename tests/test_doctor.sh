@@ -21,6 +21,11 @@ case "$1 ${2:-}" in
       *'{{.Id}}'*)     echo sha:new ;;
     esac ;;
   "inspect "*)
+    if [ "$last" = devbox-tg ]; then   # the Telegram daemon: STUB_TG_UP = seconds since it started
+      [ -n "${STUB_TG_UP:-}" ] || exit 1
+      case "$*" in *State.Running*) echo true ;; *StartedAt*) date -u -d "@$(( $(date +%s) - STUB_TG_UP ))" +%Y-%m-%dT%H:%M:%S.000000000Z ;; esac
+      exit 0
+    fi
     [ -n "$STUB_BOX" ] && [ "$last" = proj ] || exit 1
     case "$*" in
       *devbox.project*) echo "$STUB_OWNER" ;;
@@ -30,6 +35,7 @@ case "$1 ${2:-}" in
       *State.Status*)   [ "${STUB_RUN:-}" = true ] && echo running || echo "exited(0)" ;;
       *DeviceRequests*) echo "0:1 " ;;
     esac ;;
+  "logs "*)  [ "$last" = devbox-tg ] && printf '%b' "${STUB_TG_LOGS:-}" ;;
   "ps "*)    [ -z "${STUB_RUN:-}" ] || case "$*" in *devbox=1*) echo proj ;; esac ;;
   "stats "*) echo "proj: CPU 12.5%, memory 1GiB / 16GiB (6.25%), 40 processes" ;;
   "exec proj") case "$*" in *nvidia-smi*) echo "0, GPU-bbb" ;; *) exit 1 ;; esac ;;
@@ -116,6 +122,15 @@ printf '{"projects":{"%s":{"disabledMcpServers":["plugin:telegram:telegram"]}}}\
 out="$("$DEVBOX" doctor 2>&1 || true)"
 has "tg plugin off: named" "$out" "FAIL plugin turned off in $T/proj/.claude/settings.local.json (enabledPlugins)"
 has "tg off in /mcp" "$out" "Telegram is switched off for this project in /mcp"
+# Lasting 409s: another program reads the bot. Not in the daemon's first 2 minutes (the old
+# daemon's request still open at Telegram), not without 409s.
+l409='2026-10-30T10:00:00 getUpdates 409: another poller holds the token (an old unpatched server.ts?)\n'
+out="$(STUB_TG_UP=600 STUB_TG_LOGS="$l409$l409" "$DEVBOX" tg check 2>&1 || true)"
+has "tg 409 lasting" "$out" "  --   2 getUpdates 409s in the last 5 min, daemon up 10 min: another program reads this bot"
+has "tg 409: faq" "$out" "README FAQ: getUpdates 409"
+grep -q 'docker logs --since 5m devbox-tg' "$STUB_LOG" && ok "tg 409: last 5 min of logs" || fail "tg 409: last 5 min of logs"
+eq "tg 409 just after start: quiet" "$(STUB_TG_UP=60 STUB_TG_LOGS="$l409" "$DEVBOX" tg check 2>&1 | grep -c 'reads this bot' || true)" 0
+eq "tg no 409: quiet" "$(STUB_TG_UP=600 STUB_TG_LOGS='2026-10-30T10:00:00 polling\n' "$DEVBOX" tg check 2>&1 | grep -c 'reads this bot' || true)" 0
 rm -r .claude "$HOME/.claude-devbox/shared/.claude.json" "$HOME/.claude/channels/telegram"
 
 # Project settings: env, mounts, secrets file, GPUs.

@@ -170,7 +170,7 @@ VS Code's *Attach* (or *Open Recent*), or Telegram. `devbox ls` shows what runs.
 | `no such file or directory: ~/powerlevel10k/…` in the container's shell | Run `devbox restart` with a current devbox: what your rc file sources from `~` is mounted read-only ([dotfiles](#your-shell-and-dotfiles-login_shell-dotfiles)) |
 | `devbox code` does nothing | Run it in the Remote-SSH window's own terminal, or use *Attach* on the laptop |
 | `no sessions` from `devbox attach`, or `EACCES` for transcripts | An old devbox ran `docker exec` as root: update devbox |
-| `devbox tg logs`: `getUpdates 409` for a minute after a restart | The old daemon's request was still open at Telegram; it clears by itself. Lasting 409s: another program reads the same bot ([telegram/README.md](telegram/README.md)) |
+| `devbox tg logs`: `getUpdates 409` for a minute after a restart | The old daemon's request was still open at Telegram; it clears by itself. Lasting 409s (`devbox tg check` warns once the daemon is up 2 minutes): another program reads the same bot ([FAQ](#faq)) |
 | `devbox tg setup`: `3 conflict(s); resolve …/merged.ts` | Fixed in a current devbox: update it and run `devbox tg setup` again |
 | No topic for the project; `devbox tg logs` has no `session pid … in <project>` line | Telegram is off for the project: `devbox tg check` says where (a settings file's `enabledPlugins`, or switched off in `/mcp`, which the container undoes at start); then `devbox restart` |
 | `devbox tg setup` stops at "waiting up to 5 min" | You chose to pair another account (n to "Keep them as they are"): message the bot from it, or `Ctrl-C` to stop waiting (setup goes on) |
@@ -208,7 +208,7 @@ VS Code's *Attach* (or *Open Recent*), or Telegram. `devbox ls` shows what runs.
 |---|---|
 | `devbox login` | long-lived Claude login for containers (`claude setup-token`). Not with Telegram: it keeps channels off and overrides `/login`; there, `/login` in `devbox attach` once per machine (`doctor` fails on the mix) |
 | `devbox tg setup` | first run (also offered by `devbox init`): plugin, patch, token, topics, pairing, hooks; safe to re-run |
-| `devbox tg check` | token, topics on, paired chats, patch, daemon; what to do when one fails ([troubleshooting](telegram/README.md#troubleshooting)) |
+| `devbox tg check` | token, topics on, paired chats, patch, daemon (and lasting `getUpdates 409`s: another program reads the bot); what to do when one fails ([troubleshooting](telegram/README.md#troubleshooting)) |
 | settings | `TG_BOT=NAME` (`.devbox.conf`): a bot of its own for this project, then `devbox tg setup` in it; `TG_DAEMON=off`: no daemon container; `JOB_NOTIFY=off`: no message when a job ends |
 | `devbox tg up\|down\|restart\|status\|logs` | the daemon container (`devbox up` starts it when needed) |
 
@@ -765,7 +765,8 @@ code from before a `devbox tg setup` (`devbox restart`).
 
 *`getUpdates 409: another poller holds the token`.* Telegram lets one program read a bot's messages.
 For a minute after the daemon restarts, it's the previous daemon's request still open at Telegram,
-and it clears by itself. Lasting 409s mean a second reader: a Claude with `--channels` outside
+and it clears by itself. Lasting 409s mean a second reader (`devbox tg check` and `doctor` warn about
+409s in the last 5 minutes once the daemon has been up for 2): a Claude with `--channels` outside
 devbox, another machine with the same bot, a `devbox-tg-*` for another `TG_BOT`. To be sure, stop
 the daemon (`docker stop devbox-tg`), wait 40 s, and call `getUpdates` yourself: a 409 then is
 someone else (the token shows up in `ps` for that second; don't do it on a shared machine).

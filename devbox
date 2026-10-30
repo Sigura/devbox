@@ -105,7 +105,7 @@
 #                                      safe to re-run. Before it, in @BotFather: /newbot (a name, then a
 #                                      username ending in bot), copy the token, and turn on topics
 #                                      (Bot Settings → Threaded Mode). One bot per machine.
-#         devbox tg check              token, topics on, paired chats, patch, daemon
+#         devbox tg check              token, topics on, paired chats, patch, daemon, lasting 409s
 #         devbox tg up|down|restart|status|logs   the daemon container (`up` starts it on demand)
 #           in Telegram: a topic per project folder, opened when its Claude starts; /restart, /new,
 #           /resume there; Claude's questions and tool events arrive in it; a finished job posts there.
@@ -872,6 +872,13 @@ tg_check() {
     [ "${n:-0}" = 0 ] || echo "  --   Telegram is switched off for this project in /mcp ($f): the container switches it back on when it starts: devbox restart"
   esac
   if tg_running; then echo "  ok   daemon container $TG_NAME running"
+    # 409s in the daemon's first minute or two are the previous daemon's getUpdates still open at
+    # Telegram; past 2 minutes, recent ones mean a second reader of the same bot.
+    local up c409
+    up=$(( $(date +%s) - $(date -d "$(docker inspect -f '{{.State.StartedAt}}' "$TG_NAME" 2>/dev/null)" +%s 2>/dev/null || date +%s) ))
+    c409="$(docker logs --since 5m "$TG_NAME" 2>&1 | grep -c 'getUpdates 409' || true)"
+    [ "$up" -le 120 ] || [ "${c409:-0}" = 0 ] \
+      || echo "  --   $c409 getUpdates 409s in the last 5 min, daemon up $((up / 60)) min: another program reads this bot (a host Claude with --channels, another machine, another TG_BOT's daemon): README FAQ: getUpdates 409"
   else echo "  --   daemon container not running (devbox up starts it; or devbox tg up)"; fi
   [ $rc -eq 0 ] || echo "Fix: devbox tg setup (re-running is safe, done steps are skipped); more in $DEVBOX_DIR/telegram/README.md#troubleshooting"
   return $rc
