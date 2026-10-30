@@ -108,7 +108,7 @@ are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every set
 | `devbox mount SRC [rw]` / `umount NAME` | live-mount a folder at `/mnt/devbox/<name>` (sudo) |
 | `devbox ide list` / `import FILE\|code\|cursor` / `sync` | editor extensions for the container: show / add from a shared list or your editor's / install now |
 | `devbox restart [--rebuild] [setup flags]` / `stop` / `down` | recreate with `--continue`, so changed settings apply / stop / remove (history stays in `~/.claude`) |
-| `devbox doctor` | what a first run needs, one line each: Docker access, image vs this checkout, Claude login, Telegram (`tg check`), firewall/proxy, conda env, mounts, GPUs. Each FAIL names its fix; exit 1 if any |
+| `devbox doctor` | what a first run needs, one line each: Docker access, image vs this checkout, Claude login, Telegram (`tg check`), firewall/proxy, conda env, mounts, GPUs. Each FAIL names its fix; exit 1 if any. `info` lines: the sshd port for VS Code Remote-SSH, CPUs/load/memory, free disk where Docker keeps images and volumes, each GPU's memory and load and which devbox containers have it, which host GPU is `cuda:N` in the containers (and, while running, what the container sees), the container's and jobs' CPU and memory, forwarded ports (or one taken on the host), the project's Telegram topic and job notices |
 | `devbox help` / `help CMD` / `CMD --help` | every command, with its options / just the lines about CMD |
 | `devbox --version` | this checkout's commit, and whether the image was built from it |
 
@@ -124,6 +124,7 @@ are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every set
 | `devbox login` | long-lived Claude login for containers (`claude setup-token`) |
 | `devbox tg setup` | first run (also offered by `devbox init`): plugin, patch, token, topics, pairing, hooks; safe to re-run |
 | `devbox tg check` | token, topics on, paired chats, patch, daemon; what to do when one fails ([troubleshooting](telegram/README.md#troubleshooting)) |
+| settings | `TG_BOT=NAME` (`.devbox.conf`): a bot of its own for this project, then `devbox tg setup` in it; `TG_DAEMON=off`: no daemon container; `JOB_NOTIFY=off`: no message when a job ends |
 | `devbox tg up\|down\|restart\|status\|logs` | the daemon container (`devbox up` starts it when needed) |
 
 | Network ([details](#network-allowlist)) | |

@@ -26,7 +26,12 @@ case "$1 ${2:-}" in
       *devbox.project*) echo "$STUB_OWNER" ;;
       *'{{.Image}}'*)   echo sha:old ;;
       *Config.Env*)     printf '%s\n' HOME=/x $STUB_ENV ;;
+      *State.Running*)  echo "${STUB_RUN:-false}" ;;
+      *DeviceRequests*) echo "0:1 " ;;
     esac ;;
+  "ps "*)    [ -z "${STUB_RUN:-}" ] || case "$*" in *devbox=1*) echo proj ;; esac ;;
+  "stats "*) echo "proj: CPU 12.5%, memory 1GiB / 16GiB (6.25%), 40 processes" ;;
+  "exec proj") case "$*" in *nvidia-smi*) echo "0, GPU-bbb" ;; *) exit 1 ;; esac ;;
 esac
 exit 0
 STUB
@@ -123,6 +128,43 @@ out="$(PATH="$T/wsl:$PATH" STUB_PROP=private STUB_OS="Docker Desktop" "$DEVBOX" 
 has "wsl desktop" "$out" "WSL2 with Docker Desktop: devbox mount"
 eq "wsl desktop: no propagation fail" "$(grep -c 'private mount' <<<"$out" || true)" 0
 printf 'GPUS=none\n' >> .devbox.conf
+
+# SSH for VS Code, GPUs (what GPUS means in CUDA's numbering, who uses which, what the running
+# container sees), the container's usage, its ports, Telegram for this project.
+mkdir -p "$T/d2" "$T/sshd"; echo 'Port 2222' > "$T/sshd/sshd_config"
+printf '#!/bin/sh\ncase "$*" in *":${STUB_LISTEN:-2222} "*) echo "LISTEN 0 128 0.0.0.0:x" ;; esac\n' > "$T/d2/ss"
+cat > "$T/d2/nvidia-smi" <<'NV'
+#!/bin/sh
+case "$*" in
+  -L) printf 'GPU 0: RTX A6000 (UUID: GPU-aaa)\nGPU 1: RTX A6000 (UUID: GPU-bbb)\n' ;;
+  *) printf '0, NVIDIA RTX A6000, 100, 49140, 3, GPU-aaa\n1, NVIDIA RTX A6000, 20000, 49140, 87, GPU-bbb\n' ;;
+esac
+NV
+printf '#!/bin/sh\n' > "$T/d2/nvidia-ctk"; chmod +x "$T/d2/"*
+printf 'GPUS=%s\nPORTS=( 127.0.0.1:6006:6006 )\n' "'\"device=1\"'" >> .devbox.conf
+mkdir -p "$HOME/.claude/channels/telegram"; echo 'TELEGRAM_BOT_TOKEN=1:x' > "$HOME/.claude/channels/telegram/.env"
+printf '{"42": {"%s": 7}}\n' "$T/proj" > "$HOME/.claude/channels/telegram/topics.json"
+out="$(PATH="$T/d2:$PATH" DEVBOX_SSHD_CONFIG="$T/sshd/sshd_config" STUB_BOX=1 STUB_OWNER="$T/proj" STUB_RUN=true "$DEVBOX" doctor 2>&1 || true)"
+has "ssh: port for Remote-SSH" "$out" "ok   SSH for VS Code: sshd listens on port 2222: from another machine, Remote-SSH to $(id -un)@"
+has "ssh: -p" "$out" " -p 2222, then devbox code"
+has "gpus: CUDA numbering" "$out" "info GPUS=\"device=1\": host GPU 1 = cuda:0 in the containers"
+has "gpu load" "$out" "info GPU 1: NVIDIA RTX A6000, 20000 / 49140 MiB used, 87% busy; devbox: proj"
+eq "gpu 0: no devbox user" "$(grep -c 'GPU 0:.*devbox:' <<<"$out" || true)" 0
+has "inside: matched by UUID" "$out" "info in proj: cuda:0 = host GPU 1"
+has "container usage" "$out" "info proj: CPU 12.5%, memory 1GiB / 16GiB"
+has "port forwarded" "$out" "info port: localhost:6006 → proj:6006"
+has "vs code attach" "$out" "Dev Containers: Attach to Running Container → proj"
+has "host resources" "$out" "CPUs, load"
+has "tg: project topic" "$out" "ok   Telegram: this project has its topic (named proj)"
+has "tg: job notices" "$out" "a finished devbox job posts its exit code"
+has "tg: settings" "$out" "info Telegram settings: TG_BOT=(empty: the shared bot), TG_DAEMON=auto, JOB_NOTIFY=auto (state: ~/.claude/channels/telegram)"
+out="$(PATH="$T/d2:$PATH" DEVBOX_SSHD_CONFIG="$T/sshd/sshd_config" STUB_LISTEN=6006 "$DEVBOX" doctor 2>&1 || true)"
+has "ssh: nothing listens" "$out" "SSH: nothing listens on port 2222"
+has "port taken while stopped" "$out" "FAIL port 6006 is taken on the host"
+echo '{}' > "$HOME/.claude/channels/telegram/topics.json"
+has "tg: no topic yet" "$("$DEVBOX" doctor 2>&1 || true)" "no topic for this project yet: it opens when its Claude starts"
+rm -r "$HOME/.claude/channels/telegram"
+printf 'GPUS=none\nPORTS=()\n' >> .devbox.conf
 
 # Outside a project: machine checks only, no container name needed.
 out="$(cd / && "$DEVBOX" doctor 2>&1)" && ok "from /: exit 0" || fail "from /: exit 0: $out"

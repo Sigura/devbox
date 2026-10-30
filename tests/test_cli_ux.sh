@@ -29,6 +29,18 @@ cd "$T/proj" || exit 1
 has "clone, no args: first steps" "$out" "1. devbox on your PATH, once:  ln -s $ROOT/devbox ~/.local/bin/devbox"
 has "clone, no args: how to start" "$out" "devbox up --data"
 eq "clone, no args: nothing started" "$(cat "$STUB_LOG")" ""
+has "first steps: Telegram, how to set it up" "$out" "6. Telegram (optional):        in @BotFather: /newbot, copy the token, turn on topics"
+has "first steps: Telegram state" "$out" "Telegram now: not set up"
+mkdir -p "$HOME/.claude/channels/telegram"; echo 'TELEGRAM_BOT_TOKEN=1:x' > "$HOME/.claude/channels/telegram/.env"
+has "first steps: token, no pairing" "$(cd "$ROOT" && "$DEVBOX")" "Telegram now: token saved, no account paired yet"
+echo '{"allowFrom": ["42"]}' > "$HOME/.claude/channels/telegram/access.json"
+has "first steps: paired" "$(cd "$ROOT" && "$DEVBOX")" "Telegram now: set up, your account paired (done)"
+rm -r "$HOME/.claude/channels/telegram"
+out="$("$DEVBOX" tg --help)"
+has "tg --help: BotFather steps" "$out" "in @BotFather: /newbot"
+has "tg --help: topics" "$out" "turn on topics"
+has "tg --help: settings" "$out" "TG_BOT=NAME a bot of its own for this project"
+has "doctor --help: info lines" "$("$DEVBOX" doctor --help)" "sshd port for VS Code Remote-SSH"
 has "clone, a command: as usual" "$(cd "$ROOT" && "$DEVBOX" help)" "devbox [-s NAME] up"
 
 # --rebuild needs something to build the env with.

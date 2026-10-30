@@ -9,7 +9,10 @@
 #   devbox init [SETUP OPTS]                        menus for machine + project settings (first `up` runs it)
 #   devbox login                                    long-lived Claude login for containers (claude setup-token)
 #   devbox doctor                                   what a first run needs: docker, image vs this checkout, Claude login,
-#                                                   Telegram, network, conda env, mounts, GPUs; each FAIL says the fix
+#                                                   Telegram, network, conda env, mounts, GPUs; each FAIL says the fix.
+#                                                   Also (info): sshd port for VS Code Remote-SSH, CPU/memory/disk,
+#                                                   each GPU's load and user, which host GPU is cuda:N in the
+#                                                   containers, the container's CPU/memory, ports, Telegram topic
 #   devbox [-s NAME] up [--continue|--resume ID] [--rebuild] [--role ROLE] [SAMPLE OPTS] [SETUP OPTS]
 #                                                   create/start the container, claude runs in tmux; an empty
 #                                                   folder first gets ROLE's agent template in .claude/
@@ -87,9 +90,16 @@
 #         devbox prune [--cache] [--dry-run] [-y]   remove stopped containers, unused old tags, stale
 #                                      mount dirs; lists them and asks first on a terminal
 # Telegram (topic mode, telegram/): one bot, one daemon container, a topic per project
-#         devbox tg setup              first run: plugin, patch, token, topics, pairing, hooks (interactive)
+#         devbox tg setup              first run: plugin, patch, token, topics, pairing, hooks (interactive);
+#                                      safe to re-run. Before it, in @BotFather: /newbot (a name, then a
+#                                      username ending in bot), copy the token, and turn on topics
+#                                      (Bot Settings → Threaded Mode). One bot per machine.
 #         devbox tg check              token, topics on, paired chats, patch, daemon
 #         devbox tg up|down|restart|status|logs   the daemon container (`up` starts it on demand)
+#           in Telegram: a topic per project folder, opened when its Claude starts; /restart, /new,
+#           /resume there; Claude's questions and tool events arrive in it; a finished job posts there.
+#           Settings (.devbox.conf): TG_BOT=NAME a bot of its own for this project (then tg setup in
+#           it); TG_DAEMON=off no daemon; JOB_NOTIFY=off no message when a job ends. More: telegram/README.md
 # Network (FIREWALL=proxy): one egress proxy container, hostname allowlist per container, request log
 #         devbox net allow HOST...     add to this project's ALLOW_DOMAINS (applies at once with the proxy)
 #         devbox net denied            hosts the proxy refused for this project's containers
@@ -163,6 +173,12 @@ confirm() {
 
 # `devbox` alone in its own clone: the first steps instead of a container for devbox itself
 # (`devbox up` there still starts one).
+tg_status_line() {
+  local st="$HOME/.claude/channels/telegram"
+  if [ ! -f "$st/.env" ]; then echo "not set up"
+  elif grep -qs '"allowFrom": *\[ *"' "$st/access.json"; then echo "set up, your account paired (done)"
+  else echo "token saved, no account paired yet (devbox tg setup)"; fi
+}
 first_steps() {
   local on_path="" here; here="$(dirname "$SELF")"
   [ "$(readlink -f "$(command -v devbox 2>/dev/null || true)" 2>/dev/null)" = "$SELF" ] && on_path="  (done)"
@@ -176,8 +192,13 @@ devbox: this is devbox's own folder. devbox runs Claude for a project from that 
                                  (the first time: a few questions; devbox up --help lists the flags
                                  that answer them, -y takes the recommended answers)
   5. Claude in tmux:             devbox attach         (detach: C-b d)
+  6. Telegram (optional):        in @BotFather: /newbot, copy the token, turn on topics
+                                 (Bot Settings → Threaded Mode); then devbox tg setup
+                                 (token, pairing your account). Each project gets its own topic:
+                                 talk to Claude there, /restart /new /resume; devbox tg check
+                                 says what is missing. Telegram now: $(tg_status_line)
 
-devbox help lists every command. To run Claude on devbox itself: devbox up
+devbox help lists every command (devbox tg --help: Telegram). To run Claude on devbox itself: devbox up
 STEPS
 }
 if [ $# -eq 0 ] && [ "$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)" = "$DEVBOX_DIR" ]; then first_steps; exit 0; fi
@@ -1369,6 +1390,114 @@ D_RC=0
 d_ok()   { echo "  ok   $*"; }
 d_fail() { echo "  FAIL $*"; D_RC=1; }
 d_note() { echo "  --   $*"; }
+d_info() { echo "  info $*"; }
+
+# Remote VS Code reaches the containers through the host's sshd (Remote-SSH, then attach): its port,
+# from sshd_config (DEVBOX_SSHD_CONFIG: tests), and whether anything listens there.
+d_ssh() {
+  local cfg="${DEVBOX_SSHD_CONFIG:-/etc/ssh/sshd_config}" ports p on=() host
+  ports="$(cat "$cfg" "${cfg%/*}"/sshd_config.d/*.conf 2>/dev/null | awk 'tolower($1) == "port" {print $2}' | sort -un | paste -sd' ' - || true)"
+  ports="${ports:-22}"
+  command -v ss >/dev/null || { d_info "SSH: port ${ports// /, } in sshd_config; can't tell whether sshd listens (no ss)"; return 0; }
+  for p in $ports; do [ -z "$(ss -Hltn "( sport = :$p )" 2>/dev/null)" ] || on+=("$p"); done
+  host="$(hostname -f 2>/dev/null || hostname)"
+  if [ ${#on[@]} -gt 0 ]; then
+    d_ok "SSH for VS Code: sshd listens on port ${on[*]}: from another machine, Remote-SSH to $(id -un)@$host$([ "${on[0]}" = 22 ] || echo " -p ${on[0]}"), then devbox code (the containers have no sshd of their own)"
+  else
+    d_note "SSH: nothing listens on port ${ports// /, } (sshd_config): VS Code on another machine needs sshd here (Remote-SSH to this host, then devbox code); on this machine devbox code is enough"
+  fi
+}
+
+# CPU, memory, and the disk Docker keeps images and devbox's volumes on.
+d_resources() {
+  local mt ma load root free size
+  mt="$(awk '/^MemTotal:/ {printf "%.0f", $2 / 1048576}' /proc/meminfo 2>/dev/null)"
+  ma="$(awk '/^MemAvailable:/ {printf "%.0f", $2 / 1048576}' /proc/meminfo 2>/dev/null)"
+  load="$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null)"
+  d_info "host: $(nproc) CPUs, load ${load:-?} (1/5/15 min), memory ${ma:-?} GiB free of ${mt:-?} GiB"
+  [ "${1:-1}" = 1 ] || return 0
+  root="$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || true)"
+  [ -d "$root" ] && read -r free size < <(df -BG --output=avail,size "$root" 2>/dev/null | awk 'NR == 2 {print $1 + 0, $2 + 0}') || return 0
+  if [ "${free:-0}" -lt 20 ]; then
+    d_note "disk: only $free GiB free of $size GiB where Docker keeps images and devbox's conda and env volumes ($root): devbox prune, docker volume ls --filter label=devbox.volume=1"
+  else d_info "disk: $free GiB free of $size GiB where Docker keeps images and devbox's conda and env volumes ($root)"; fi
+}
+
+# What GPUS gives the project's containers, in CUDA's numbering there: docker passes only those
+# GPUs, renumbered from 0 (CUDA_VISIBLE_DEVICES isn't set).
+gpus_meaning() {
+  local ids i n=0 out=""
+  case "$GPUS" in
+    none) echo "no GPU for the containers" ;;
+    all) echo "every GPU; cuda:N in the containers is host GPU N" ;;
+    +([0-9])) echo "the first $GPUS GPU(s), cuda:0 and up" ;;
+    *) ids="${GPUS//\"/}"; ids="${ids#device=}"
+       for i in ${ids//,/ }; do out+="${out:+, }host GPU $i = cuda:$n"; n=$((n + 1)); done
+       echo "$out in the containers (they see only these; CUDA_VISIBLE_DEVICES isn't set)" ;;
+  esac
+}
+# Each GPU's load, which devbox containers have it, and for a running project container the GPUs
+# it actually sees, matched to the host's by UUID.
+d_gpus() {
+  local q c reqs uses="" i name used total util uuid inside line
+  q="$(nvidia-smi --query-gpu=index,name,memory.used,memory.total,utilization.gpu,uuid --format=csv,noheader,nounits 2>/dev/null)" || return 0
+  d_info "GPUS=$GPUS: $(gpus_meaning)"
+  if [ "${1:-1}" = 1 ]; then
+    for c in $(docker ps --filter label=devbox=1 --format '{{.Names}}' 2>/dev/null) $(docker ps --filter label=devbox.job=1 --format '{{.Names}}' 2>/dev/null); do
+      reqs="$(docker inspect -f '{{range .HostConfig.DeviceRequests}}{{.Count}}:{{join .DeviceIDs ","}} {{end}}' "$c" 2>/dev/null || true)"
+      [ -n "${reqs// /}" ] && uses+="$c=$reqs"$'\n'
+    done
+  fi
+  while IFS=, read -r i name used total util uuid; do
+    i="${i// /}" uuid="${uuid// /}"
+    [[ $i == +([0-9]) ]] || continue
+    line="GPU $i:${name}, ${used// /} / ${total// /} MiB used, ${util// /}% busy"
+    c="$(awk -v i="$i" -v u="$uuid" '{split($0, kv, "="); n = split(kv[2], r, " "); for (k = 1; k <= n; k++) {
+           split(r[k], cd, ":"); m = split(cd[2], d, ",")
+           if (cd[1] == "-1") hit = 1; else for (j = 1; j <= m; j++) if (d[j] == i || d[j] == u) hit = 1 }
+         if (hit) printf "%s%s", (o++ ? ", " : ""), kv[1]; hit = 0}' <<<"$uses")"
+    d_info "$line${c:+; devbox: $c}"
+  done <<<"$q"
+  [ "${1:-1}" = 1 ] && [ -n "$NAME" ] && running || return 0
+  inside="$(docker exec "$NAME" nvidia-smi --query-gpu=index,uuid --format=csv,noheader 2>/dev/null)" || {
+    d_note "GPUs: nvidia-smi doesn't run in $NAME (no GPU given, or the driver isn't reachable)"; return 0; }
+  line=""
+  while IFS=, read -r i uuid; do
+    uuid="${uuid// /}"
+    line+="${line:+, }cuda:${i// /} = host GPU $(awk -F', *' -v u="$uuid" '$6 == u {print $1}' <<<"$q")"
+  done <<<"$inside"
+  c="$(docker exec "$NAME" printenv CUDA_VISIBLE_DEVICES 2>/dev/null || true)"
+  d_info "in $NAME: $line${c:+ (CUDA_VISIBLE_DEVICES=$c)}"
+}
+
+# The project's running containers: CPU and memory now, ports, how to attach an editor, jobs.
+d_project_usage() {
+  local c p hp jobs
+  jobs="$(docker ps --filter label=devbox.job=1 --filter label=devbox.project="$PROJECT" --format '{{.Names}}' 2>/dev/null || true)"
+  for c in $(running && echo "$NAME") $jobs; do
+    d_info "$(docker stats --no-stream --format '{{.Name}}: CPU {{.CPUPerc}}, memory {{.MemUsage}} ({{.MemPerc}}), {{.PIDs}} processes' "$c" 2>/dev/null || echo "$c: no stats")"
+  done
+  [ -z "$jobs" ] || d_info "jobs running: $(wc -l <<<"$jobs") (devbox jobs; devbox stats for GPU memory per process)"
+  for p in "${PORTS[@]}"; do
+    hp="${p%:*}"; hp="${hp##*:}"
+    if running; then d_info "port: localhost:$hp → $NAME:${p##*:}"
+    elif command -v ss >/dev/null && [ -n "$(ss -Hltn "( sport = :$hp )" 2>/dev/null)" ]; then
+      d_fail "port $hp is taken on the host: devbox up can't forward it (PORTS in .devbox.conf, or stop what listens there)"
+    fi
+  done
+  if running; then d_info "VS Code: devbox code here; elsewhere Remote-SSH to this host, then Dev Containers: Attach to Running Container → $NAME"
+  else d_info "$NAME is not running: devbox up"; fi
+}
+
+# Telegram for this project: its bot, its topic, job notices.
+d_tg_project() {
+  local key; key="$(readlink -f "$PROJECT")"
+  d_info "Telegram settings: TG_BOT=${TG_BOT:-(empty: the shared bot)}, TG_DAEMON=$TG_DAEMON, JOB_NOTIFY=$JOB_NOTIFY (state: ${TG_STATE/#"$HOME"/\~})"
+  if grep -qsF "\"$key\"" "$TG_STATE/topics.json"; then d_ok "Telegram: this project has its topic (named $(basename "$key"))"
+  else d_note "Telegram: no topic for this project yet: it opens when its Claude starts (devbox up)"; fi
+  if [ "$JOB_NOTIFY" = off ]; then d_info "Telegram: job notices off (JOB_NOTIFY=off)"
+  else d_info "Telegram: a finished devbox job posts its exit code, run time and last log lines to the topic (JOB_NOTIFY=off stops it)"; fi
+}
 
 # An image without the devbox.inputs label (built before doctor): built after the last commit to its files?
 image_by_date() {
@@ -1442,7 +1571,11 @@ doctor() {
   if [ -f "$TG_STATE/.env" ] || [ -n "$TG_BOT" ]; then
     tg_check | sed 's/^/  /' || D_RC=1
   elif [ "$TG_DAEMON" = off ]; then d_note "Telegram: off (TG_DAEMON=off)"
-  else d_note "Telegram: not set up (optional): devbox tg setup"; fi
+  else
+    d_note "Telegram: not set up (optional). In @BotFather: /newbot, copy the token, turn on topics (Bot Settings → Threaded Mode);"
+    d_note "  then devbox tg setup (token, pairing your account, hooks). Each project then gets its own topic"
+    d_note "  (/restart, /new, /resume there). TG_BOT=NAME in .devbox.conf: a bot of its own for a project"
+  fi
 
   case "$FIREWALL" in
     0)     d_note "network: FIREWALL=0, egress open; Claude runs with ${CLAUDE_ARGS:-default permissions}" ;;
@@ -1457,7 +1590,11 @@ doctor() {
     done
   fi
 
-  [ -n "$NAME" ] || { [ $D_RC = 0 ] && echo "Machine checks pass; run devbox doctor in a project for the rest."; return $D_RC; }
+  d_ssh
+  d_resources "$docker"
+
+  [ -n "$NAME" ] || { d_gpus "$docker"; [ $D_RC = 0 ] && echo "Machine checks pass; run devbox doctor in a project for the rest."; return $D_RC; }
+  { [ -f "$TG_STATE/.env" ] && [ "$TG_DAEMON" != off ]; } && d_tg_project
   envp="$(env_prefix)"
   # devbox's own conda; the host's is never used (old settings naming it move on the next up).
   if conda_ready; then d_ok "conda: devbox's own, docker volume $CONDA_VOL at ${CONDA_ROOT/#"$HOME"/\~} in containers (read-only; your own conda isn't used)"
@@ -1488,9 +1625,11 @@ doctor() {
     elif [ $docker = 1 ] && [ $desktop = 0 ] && ! command -v nvidia-ctk >/dev/null && ! command -v nvidia-container-cli >/dev/null \
          && ! docker info -f '{{json .Runtimes}}' 2>/dev/null | grep -q nvidia; then
       d_fail "GPUs: $n, but no nvidia-container-toolkit for docker (README: Requirements)"
-    else d_ok "GPUs: $n (GPUS=$GPUS)"; fi
+    else d_ok "GPUs: $n (GPUS=$GPUS)"; d_gpus "$docker"; fi
     if on_wsl; then d_note "WSL2 GPUs: CUDA works; EGL rendering and NVENC (NVIDIA_CAPS graphics, video) may not, and devbox stats can't map GPU memory to containers"; fi
   fi
+
+  [ $docker = 0 ] || d_project_usage
 
   if [ $D_RC = 0 ]; then echo "Nothing blocks devbox up."; else echo "Fix the FAIL lines, then run devbox doctor again."; fi
   return $D_RC
