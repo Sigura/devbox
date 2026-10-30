@@ -127,7 +127,7 @@ that prompt, so Claude would sit there until you attach. devbox answers instead:
 
 | `APPROVALS` | What happens to those prompts |
 |---|---|
-| `auto` (default) | `allow` with `--dangerously-skip-permissions` (the wizard's "never ask"), else `ask` |
+| `auto` (default) | `allow` with `--dangerously-skip-permissions` (the default, "never ask"), else `ask` |
 | `allow` | approved, flagged `rm` included (the container reaches only its mounts; the project is in git) |
 | `deny` | refused; Claude is told to print the command for you and go on |
 | `ask` | they wait for you (`devbox attach`), as before |
@@ -139,8 +139,10 @@ that prompt, so Claude would sit there until you attach. devbox answers instead:
   `~/.claude/settings.json`, the project's `.claude/settings*.json`): ask rules, hooks that can
   answer "ask", `disableBypassPermissionsMode` (the flag is then refused), `disableAllHooks` (turns the
   answering off), plus the last answers.
-- With `--permission-mode acceptEdits`, every command outside the allow rules is a prompt; use the
-  wizard's "never ask" (needs the network allowlist) to be prompt-free.
+- **Never asking is the default**: without `CLAUDE_ARGS` in your config, Claude runs with
+  `--dangerously-skip-permissions` behind the network allowlist. With `FIREWALL=0` it falls back to
+  `--permission-mode acceptEdits` (every command outside the allow rules is a prompt), unless you set
+  `CLAUDE_ARGS` yourself. Set `CLAUDE_ARGS="--permission-mode acceptEdits"` to be asked again.
 - How: entrypoint.sh writes `/etc/claude-code/managed-settings.json` (root-owned, so Claude can't
   change it) with a `PermissionRequest` hook (`devbox-approve.py`) and, in bypass mode,
   `skipDangerousModePermissionPrompt`, so the one-time bypass consent dialog doesn't stop a fresh

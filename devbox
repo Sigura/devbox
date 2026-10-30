@@ -106,7 +106,8 @@ CLAUDE_RULES=default     # default: devbox-rules.md appended to Claude's prompt;
 CLAUDE_HOME=devbox       # devbox: ~/.claude-devbox/shared for all containers (history apart from the host);
                          # container: one per container; host: your ~/.claude (sessions shared with the host)
 CLAUDE_LOGIN_ENV="$HOME/.config/devbox/claude.env"   # CLAUDE_CODE_OAUTH_TOKEN=… (devbox login), if present
-CLAUDE_ARGS="--permission-mode acceptEdits"
+unset CLAUDE_ARGS       # default (below, after the config files): never ask (--dangerously-skip-permissions)
+                         # behind the network allowlist; with FIREWALL=0, --permission-mode acceptEdits
 PROTECT_HOST=1           # ro-overlay files that would run on the host later (hooks, settings, scripts)
 PROTECT_PLUGINS=1        # also ~/.claude/plugins ro; set 0 if a plugin must write its own dir
 PLUGINS_RW="telegram@claude-plugins-official"   # get a private writable copy per container (bun install writes)
@@ -131,6 +132,11 @@ DOTFILES=()              # your shell/editor config, read-only at the same path:
 # shellcheck disable=SC1090
 for f in "$HOME/.config/devbox/default.conf" "$PROJECT/.devbox.conf"; do [ -f "$f" ] && . "$f"; done
 case "$FIREWALL" in 0|1|proxy) ;; *) die "FIREWALL must be 0, 1 or proxy" ;; esac
+# Never ask by default: the container is the safety net. With open egress, Claude would send data
+# anywhere unasked, so FIREWALL=0 keeps asking before commands unless CLAUDE_ARGS says otherwise.
+if [ -z "${CLAUDE_ARGS+x}" ]; then
+  if [ "$FIREWALL" = 0 ]; then CLAUDE_ARGS="--permission-mode acceptEdits"; else CLAUDE_ARGS="--dangerously-skip-permissions"; fi
+fi
 case "$LOGIN_SHELL" in bash|zsh) ;; *) die "LOGIN_SHELL must be bash or zsh" ;; esac
 case "$APPROVALS" in auto|allow|deny|ask) ;; *) die "APPROVALS must be auto, allow, deny or ask" ;; esac
 [ -n "$BASE" ] || BASE="$(. /etc/os-release; echo "${ID}:${VERSION_ID}")"

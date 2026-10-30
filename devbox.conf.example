@@ -52,7 +52,8 @@ ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com
 # CLAUDE_HOME=devbox            # devbox: ~/.claude-devbox/shared (history apart from the host)
 #                               # container: one per container; host: share ~/.claude with the host
 # SAMPLES_ANONYMIZE='python scripts/anonymize.py "$1" "$2"'   # host-side, per sample: IN OUT
-CLAUDE_ARGS="--dangerously-skip-permissions"   # acceptable only with FIREWALL=1 and ro data
+# CLAUDE_ARGS="--permission-mode acceptEdits"   # default: --dangerously-skip-permissions (never ask) behind
+#                               # the allowlist, acceptEdits with FIREWALL=0; "" asks before every edit and command
 # APPROVALS=allow               # what still asks (ask rules, guard hooks, flagged rm): allow | deny | ask
 #                               # default auto = allow with --dangerously-skip-permissions; see devbox approvals
 

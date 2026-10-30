@@ -178,7 +178,7 @@ Other things worth adding:
 ## 5. Rollout plan
 1. Install the toolkit on one workstation, then `devbox build`, then `FIREWALL=0` first to validate conda + GPU + Telegram: `devbox sh -c 'python -c "import torch;print(torch.cuda.is_available())"'`.
 2. Turn on `FIREWALL=1` and fill in `ALLOW_DOMAINS` by watching what breaks (S3 endpoint, Gemini, model downloads). `devbox init` suggests the ones it finds in the code.
-3. Turn on `PROTECT_HOST`, decide shared vs separate `~/.claude`, and switch `CLAUDE_ARGS` to `--dangerously-skip-permissions` only after steps 2–3.
+3. Turn on `PROTECT_HOST` and decide shared vs separate `~/.claude`. Never asking (`--dangerously-skip-permissions`, `APPROVALS=allow`) is the default behind the allowlist; with `FIREWALL=0` devbox falls back to `acceptEdits`.
 4. Phase 2: `FIREWALL=proxy` on the workstation (watch `devbox net denied`, then make it the default once proven), rootless Docker, shared repo for the team.
 
 ## 6. Testing

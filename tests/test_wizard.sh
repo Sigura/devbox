@@ -30,7 +30,7 @@ echo 'export GITHUB_TOKEN=ghp_x' > "$HOME/.zshrc"; touch "$HOME/.tmux.conf" "$HO
 answers=(
   3          # GPU 1
   ""         # allowlist: yes
-  3          # never ask
+  ""         # never ask (the default)
   ""         # what still asks: approve, logged
   ""         # Claude home: separate from the host (devbox)
   2          # shell: zsh

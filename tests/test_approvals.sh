@@ -56,6 +56,12 @@ upmode() {
   "$DEVBOX" up >/dev/null 2>&1 || true
   grep -- '^docker run -d --name proj ' "$STUB_LOG" | grep -oE 'DEVBOX_(APPROVALS|BYPASS)=[a-z0-9]+' | paste -sd' ' -
 }
+eq "default: never ask behind the allowlist" "$(upmode 'FIREWALL=1')" "DEVBOX_APPROVALS=allow DEVBOX_BYPASS=1"
+has "default: bypass flag passed" "$(grep -- '^docker run -d --name proj ' "$STUB_LOG")" "DEVBOX_CLAUDE_ARGS=--dangerously-skip-permissions "
+eq "default with open egress: ask before commands" "$(upmode '')" "DEVBOX_APPROVALS=ask DEVBOX_BYPASS=0"
+eq "explicit empty CLAUDE_ARGS kept" "$(upmode 'FIREWALL=1
+CLAUDE_ARGS=""')" "DEVBOX_APPROVALS=ask DEVBOX_BYPASS=0"
+eq "CLAUDE_ARGS from the environment ignored" "$(CLAUDE_ARGS=--x upmode 'FIREWALL=1')" "DEVBOX_APPROVALS=allow DEVBOX_BYPASS=1"
 eq "auto + bypass: allow" "$(upmode 'CLAUDE_ARGS=--dangerously-skip-permissions')" "DEVBOX_APPROVALS=allow DEVBOX_BYPASS=1"
 eq "auto + acceptEdits: ask" "$(upmode 'CLAUDE_ARGS="--permission-mode acceptEdits"')" "DEVBOX_APPROVALS=ask DEVBOX_BYPASS=0"
 eq "explicit deny" "$(upmode 'APPROVALS=deny')" "DEVBOX_APPROVALS=deny DEVBOX_BYPASS=0"

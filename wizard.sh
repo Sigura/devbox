@@ -160,10 +160,10 @@ wizard_global() {
   esac
 
   local mode args
-  mode="$(w_pick "When should Claude ask before acting?" 2 \
+  mode="$(w_pick "When should Claude ask before acting?" 3 \
     "before every edit and every command" \
-    "only before commands; file edits are fine (recommended)" \
-    "never: the container is the safety net (needs the network allowlist)")"
+    "only before commands; file edits are fine" \
+    "never: the container is the safety net (recommended; needs the network allowlist)")"
   case "$mode" in
     before*) args="" ;;
     only*) args="--permission-mode acceptEdits" ;;
