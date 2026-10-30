@@ -15,15 +15,38 @@
 #     SAMPLE OPTS: --samples DIR[:N] (repeatable)   all entries of DIR (N given: N random ones) -> inputs/samples/<DIR name>
 #                  --samples-n N  --samples-glob '*.txp'  --samples-seed S  --samples-copy  --samples-refresh
 #                  --samples-anonymize CMD
-#     SETUP OPTS: answers to the first-run menus; on later up/restart they change the saved setting
-#                 (restart applies it). Machine: --gpus all|none|device=0,1  --network ip|proxy|open
-#                 --ask always|commands|never  --approvals approve|refuse|wait  --claude-home shared|container|host
-#                 --shell bash|zsh|fish  --dotfiles all|none|'.bashrc .tmux.conf'  --login token|later
-#                 --telegram yes|no. Project: --conda-env NAME|PATH|new  --env-setup CMD  --conda-mode ro|rw
-#                 --siblings all|none|NAME,..  --data DIR  --rw DIR  --port N (all three repeatable)
-#                 --env-file FILE  --allow-domains 'HOST ..'  --ide project|all|none|ID,..
-#                 -y: ask nothing, defaults for the rest; --advanced: also ask network, permissions,
-#                 Claude home, shell, dotfiles, editor extensions, more read-only folders
+#     SETUP OPTS: answers to the first-run questions, in words; a question with a flag isn't asked.
+#       Later, on up/restart, a flag changes the saved setting (restart applies it).
+#       -y                                      ask nothing: the recommended answer for the rest
+#       --advanced                              also ask network, permissions, Claude home, shell,
+#                                               dotfiles, editor extensions, more read-only folders
+#      machine (~/.config/devbox/default.conf):
+#       --gpus all|none|device=1|device=0,1     GPUs for the containers (GPUS)
+#       --network ip|proxy|open                 allowlist by IP (default) / by host name via the proxy /
+#                                               no limits (FIREWALL)
+#       --ask always|commands|never             when Claude asks before acting; default never
+#                                               (commands with an open network) (CLAUDE_ARGS)
+#       --approvals approve|refuse|wait         what still asks with nobody at the prompt; default
+#                                               approve, logged (APPROVALS)
+#       --claude-home shared|container|host     Claude's history, sessions and login: shared by the
+#                                               containers, apart from the host (default) / one per
+#                                               container / the host's (CLAUDE_HOME)
+#       --shell bash|zsh|fish                   your shell in the containers; default your $SHELL
+#       --dotfiles all|none|'.bashrc .vimrc'    your config, read-only; default all found in ~
+#       --login token|later                     Claude login: a long-lived token now / on first attach
+#       --telegram yes|no                       set up Telegram now
+#      project (.devbox.conf):
+#       --role ml|none|NAME                     agent template of an empty folder (default ml)
+#       --conda-env NAME|PATH|new               env in the container; new: built from the project's files
+#       --env-setup CMD                         the command that builds a new env (implies new)
+#       --conda-mode ro|rw                      can Claude install packages into the env
+#       --siblings all|none|NAME,NAME           repos next to the project, mounted read-only
+#       --data DIR                              data folder, mounted read-only (repeatable; no menu)
+#       --rw DIR                                writable folder for outputs (repeatable)
+#       --port N                                forward a port to localhost, e.g. 6006 (repeatable)
+#       --env-file FILE                         secrets as KEY=value, passed to the containers
+#       --allow-domains 'HOST HOST'             extra hosts for the network allowlist
+#       --ide project|all|none|ID,ID            editor extensions; default those for the project's languages
 #   devbox [-s NAME] attach                         attach to tmux (detach: C-b d)
 #   devbox [-s NAME] sh                             login shell (LOGIN_SHELL) with conda env
 #   devbox [-s NAME] code                           open VS Code attached to the container (Dev Containers)
@@ -89,7 +112,7 @@ cmd_help() {
     END {exit !hit}')" || { usage; return 0; }
   echo "$out"
   [[ $out != *"SAMPLE OPTS"* ]] || usage | sed -n '/SAMPLE OPTS:/,/--samples-anonymize/p'
-  [[ $out != *"SETUP OPTS"* ]] || usage | sed -n '/SETUP OPTS:/,/more read-only folders/p'
+  [[ $out != *"SETUP OPTS"* ]] || usage | sed -n '/SETUP OPTS:/,/--ide project/p'
   return 0
 }
 # The commands closest to a typo (edit distance up to 2, or the typo is their prefix).

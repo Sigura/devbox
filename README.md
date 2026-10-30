@@ -361,7 +361,8 @@ is `ml`, the ML template [ml2danlapko-agent-template](https://github.com/smile2i
 
 ## Setup flags and changing answers later
 Every first-run question has a flag on `devbox up`, `devbox restart` and `devbox init`. A question
-answered by a flag isn't asked. Answers are words, not menu numbers.
+answered by a flag isn't asked. Answers are words, not menu numbers. `devbox up --help` lists the
+same flags, one line each.
 - `-y`: ask nothing; the recommended answer for every question no flag answers. Those include the
   Claude login (a token, made in your browser) and Telegram setup, which still talk to you: skip
   them with `--login later --telegram no`.
@@ -380,7 +381,7 @@ answered by a flag isn't asked. Answers are words, not menu numbers.
 | Claude login for containers | `--login token\|later` | yes | `devbox login` |
 | Set up Telegram | `--telegram yes\|no` | yes | `devbox tg setup` |
 | Agent template of an empty folder | `--role ml\|none\|…` | yes, in an empty folder | `ROLE`, project |
-| Conda env | `--conda-env NAME\|PATH\|new`, `--env-setup CMD` | yes | `CONDA_ENV`, `ENV_SETUP`, project |
+| Conda env | `--conda-env NAME\|PATH\|new` (new: built in a container from the project's files), `--env-setup CMD` (the build command; implies new) | yes | `CONDA_ENV`, `ENV_SETUP`, project |
 | Can Claude install into it | `--conda-mode ro\|rw` | yes | `CONDA_MODE`, project |
 | Sibling repos (read-only) | `--siblings all\|none\|ml2cv,ml2txparser` | yes | `RO_MOUNTS`, project |
 | Data folders (read-only) | `--data DIR` (repeatable) | no menu: flag only | `RO_MOUNTS`, project |
