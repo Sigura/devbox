@@ -27,6 +27,13 @@ has "found in ~/miniforge3" "$("$DEVBOX" config)" "CONDA_ROOT=\"$HOME/miniforge3
   eq "new env for environment.yaml" "$CONDA_ENV" "$HOME/.devbox/envs/p1/env"
   eq "built with conda from environment.yaml" "$ENV_SETUP" 'conda env create -p "$DEVBOX_ENV" -f environment.yaml'
   exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
+# environment.yaml: its own env is the default even with base active in the shell.
+proj p1b; out="$(CONDA_DEFAULT_ENV=base init)" || fail "init with base active: $out"
+( f0=$FAILS; . .devbox.conf; eq "base active: still a new env" "${CONDA_ENV:-}" "$HOME/.devbox/envs/p1b/env"; exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
+# Without environment.yaml or deps, the active env stays the default.
+mkdir -p "$T/p1c"; cd "$T/p1c" || exit 1; git init -q
+out="$(CONDA_DEFAULT_ENV=base init)" || fail "init no deps: $out"
+( f0=$FAILS; . .devbox.conf; eq "no deps: the active env" "${CONDA_ENV:-}" base; exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
 rm -rf "$HOME/miniforge3"
 
 # $CONDA_EXE (set by `conda init`) wins over guessing.

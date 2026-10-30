@@ -347,8 +347,10 @@ wizard_project() {
   elif [ -n "$CONDA_BIN" ]; then
     mapfile -t envs < <("$CONDA_BIN" env list 2>/dev/null | awk '!/^#/ && NF && $1 !~ /^\// {print $1}')
     def=0; for i in "${!envs[@]}"; do [ "${envs[$i]}" = "${CONDA_DEFAULT_ENV:-}" ] && def=$((i + 1)); done
-    # No active env to reuse, but the project lists its deps: building its own env is the better default.
-    [ "$def" -gt 0 ] || { if [ -n "$deps" ]; then def=$((${#envs[@]} + 1)); else def=1; fi; }
+    # The project's own env is the default when it has an environment.yaml (an active env, often
+    # base, isn't it), or when no env is active and it lists its deps.
+    if [[ " $deps " == *" environment.y"* ]] || { [ "$def" = 0 ] && [ -n "$deps" ]; }; then def=$((${#envs[@]} + 1))
+    elif [ "$def" = 0 ]; then def=1; fi
     if [ ${#envs[@]} -gt 0 ]; then
       envs+=("$new")
       if w_asks; then env="$(w_pick "Conda env to use inside the container:" "$def" "${envs[@]}")"; else env="${envs[$((def - 1))]}"; fi
