@@ -60,6 +60,15 @@ apply() {
     echo 0
     return
   fi
+  # Same plugin version as ours' base: the installed file is our earlier patch (devbox tg setup
+  # brought a newer ours), not an upstream change, so ours replaces it. Merging the two
+  # versions of our own patch against the base only produces conflicts.
+  if [ "$INSTALL_VERSION" = "$(cat "$BASE_VERSION" 2>/dev/null)" ]; then
+    step "installed $INSTALL_VERSION is ours' base version with an earlier patch, copying ours"
+    cp "$OURS" "$INSTALLED"
+    echo 0
+    return
+  fi
   step "merging ours (base $(cat "$BASE_VERSION")) into $INSTALL_VERSION"
   local merged="$KEEP/merged.ts" conflicts=0
   git merge-file -p -L ours -L base -L "upstream-$INSTALL_VERSION" "$OURS" "$BASE" "$INSTALLED" > "$merged" || conflicts=$?
