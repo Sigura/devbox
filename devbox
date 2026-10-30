@@ -1098,12 +1098,25 @@ dotfile_mounts() {
     fi
     [ -e "$p" ] && a+=(-v "$p:$p:ro")
   done
+  # What those rc files source from ~ comes too, read-only (a theme cloned to ~/powerlevel10k),
+  # except a sourced file that seems to set a secret: that one belongs in ENV_FILE.
+  local rc top ref
+  while read -r rc top ref; do
+    p="$HOME/$top"
+    if dotfile_secret "$(readlink -f "$p")" || dotfile_secret "$(readlink -f "$HOME/$ref")"; then continue; fi
+    if [ -f "$HOME/$ref" ] && grep -qsIE "$SECRET_RE" "$HOME/$ref"; then
+      echo "devbox: $rc sources ~/$ref, which seems to set a secret: not mounted (secrets go in ENV_FILE)" >&2; continue
+    fi
+    a+=(-v "$p:$p:ro"); echo "devbox: ~/$top read-only too: $rc sources it" >&2
+  done < <(dotfile_unmounted)
   return 0
 }
+SECRET_RE='(TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|ACCESS_KEY)[A-Za-z0-9_]*='
+
 
 # What the DOTFILES rc files source from your home (source ~/X, . "$HOME/X") that exists here but isn't
-# mounted, so the shell in the container fails there (powerlevel10k cloned to ~/powerlevel10k, ~/.p10k.zsh):
-# "rcfile topfolder" lines, one per folder or file under ~.
+# in DOTFILES (powerlevel10k cloned to ~/powerlevel10k, ~/.p10k.zsh): "rcfile top path" lines, one per
+# folder or file directly under ~ (top), with the sourced path (relative to ~).
 dotfile_unmounted() {
   local f p ref top e ok seen=" "
   for f in "${DOTFILES[@]}"; do
@@ -1116,16 +1129,10 @@ dotfile_unmounted() {
         e="${e%/}"; e="${e#"$HOME"/}"
         if [ "$ref" = "$e" ] || [[ $ref == "$e"/* ]]; then ok=1; break; fi
       done
-      [ "$ok" = 1 ] || dotfile_secret "$HOME/$top" || [[ $seen == *" $top "* ]] || { seen+="$top "; echo "$f $top"; }
+      [ "$ok" = 1 ] || dotfile_secret "$HOME/$top" || [[ $seen == *" $top "* ]] || { seen+="$top "; echo "$f $top $ref"; }
     done < <(grep -oE '(^|[;&|[:space:]])(source|\.)[[:space:]]+["'\'']?(~|\$HOME|\$\{HOME\})/[^[:space:]"'\'';)]+' "$p" 2>/dev/null \
                | sed -E 's#.*(~|\$HOME|\$\{HOME\})/##')
   done
-}
-dotfile_unmounted_note() {
-  local f top
-  while read -r f top; do
-    echo "devbox: DOTFILES: $f sources ~/$top, which isn't mounted, so the shell in the container fails there: add $top to DOTFILES (then devbox restart)" >&2
-  done < <(dotfile_unmounted)
 }
 
 # ENV_SETUP builds CONDA_ENV in a one-off container (same image, mounts and allowlist, no Claude),
@@ -1705,8 +1712,10 @@ doctor() {
   fi
 
   d_ssh
-  local df dt; while read -r df dt; do
-    d_note "DOTFILES: $df sources ~/$dt, which isn't mounted, so the shell in the container fails there: add $dt to DOTFILES (then devbox restart)"
+  local df dt dr; while read -r df dt dr; do
+    if [ -f "$HOME/$dr" ] && grep -qsIE "$SECRET_RE" "$HOME/$dr"; then
+      d_note "DOTFILES: $df sources ~/$dr, which seems to set a secret, so it stays out: the shell in the container fails there (move the secret to ENV_FILE)"
+    else d_info "DOTFILES: $df sources ~/$dt: mounted read-only too"; fi
   done < <(dotfile_unmounted)
   d_resources "$docker"
 
@@ -1820,7 +1829,6 @@ up() {
     echo "devbox: TG_BOT=$TG_BOT isn't set up yet, so this project has no Telegram: devbox tg setup (it offers your existing pairing)" >&2
   fi
   git_signing_note
-  dotfile_unmounted_note
   case "$CLAUDE_RULES" in
     default) ;;
     none) a+=(-e DEVBOX_RULES=none) ;;

@@ -24,8 +24,9 @@ cd "$T/proj" || exit 1
 # A stow-style setup: ~/.zshrc links into ~/dotfiles; ~/.oh-my-zsh is a folder.
 mkdir -p "$HOME/dotfiles/zsh" "$HOME/.oh-my-zsh/custom" "$T/elsewhere"
 printf '%s\n' 'source ~/.oh-my-zsh/oh-my-zsh.sh' 'source ~/powerlevel10k/powerlevel10k.zsh-theme' \
-  '[[ ! -f ~/.p10k.zsh ]] || source ~/.p10k.zsh' '. "$HOME/nope/env"' > "$HOME/dotfiles/zsh/.zshrc"
-mkdir -p "$HOME/powerlevel10k"; touch "$HOME/powerlevel10k/powerlevel10k.zsh-theme" "$HOME/.p10k.zsh"; ln -s "$HOME/dotfiles/zsh/.zshrc" "$HOME/.zshrc"
+  '[[ ! -f ~/.p10k.zsh ]] || source ~/.p10k.zsh' '. "$HOME/nope/env"' 'source $HOME/.secrets.sh' > "$HOME/dotfiles/zsh/.zshrc"
+mkdir -p "$HOME/powerlevel10k"; touch "$HOME/powerlevel10k/powerlevel10k.zsh-theme" "$HOME/.p10k.zsh"
+echo 'export OPENAI_API_KEY=x' > "$HOME/.secrets.sh"; ln -s "$HOME/dotfiles/zsh/.zshrc" "$HOME/.zshrc"
 touch "$HOME/.inputrc" "$T/elsewhere/prompt.toml"
 mkdir -p "$HOME/.config/git"; touch "$HOME/.gitconfig" "$HOME/.config/git/config"
 cat > .devbox.conf <<EOF
@@ -46,11 +47,14 @@ has "git identity: ~/.gitconfig" "$run" "-v $HOME/.gitconfig:$HOME/.gitconfig:ro
 has "git identity: XDG config" "$run" "-v $HOME/.config/git/config:$HOME/.config/git/config:ro"
 eq "missing one skipped" "$(grep -c tmux.conf <<<"$run" || true)" 0
 eq "no dotfiles writable" "$(grep -oE -- "-v $HOME/[^ ]*" <<<"$run" | grep -E 'zshrc|inputrc|oh-my-zsh|dotfiles' | grep -vc ':ro$' || true)" 0
-# What the rc file sources but DOTFILES doesn't mount: named, with the fix (missing ones aren't).
-has "unmounted: theme folder" "$out" "DOTFILES: .zshrc sources ~/powerlevel10k, which isn't mounted"
-has "unmounted: file" "$out" "sources ~/.p10k.zsh, which isn't mounted"
-eq "unmounted: mounted ones not named" "$(grep -c 'sources ~/.oh-my-zsh' <<<"$out" || true)" 0
-eq "unmounted: missing on the host not named" "$(grep -c 'sources ~/nope' <<<"$out" || true)" 0
+# What the rc file sources from ~ comes too, read-only; not what DOTFILES has, is missing, or sets a secret.
+has "sourced: theme folder mounted" "$run" "-v $HOME/powerlevel10k:$HOME/powerlevel10k:ro"
+has "sourced: file mounted" "$run" "-v $HOME/.p10k.zsh:$HOME/.p10k.zsh:ro"
+has "sourced: said" "$out" "devbox: ~/powerlevel10k read-only too: .zshrc sources it"
+eq "sourced: listed one mounted once" "$(grep -o -- "-v $HOME/.oh-my-zsh:" <<<"$run" | wc -l)" 1
+eq "sourced: missing one skipped" "$(grep -c "$HOME/nope" <<<"$run" || true)" 0
+eq "sourced: secret file not mounted" "$(grep -c "secrets.sh" <<<"$run" || true)" 0
+has "sourced: secret file said" "$out" "sources ~/.secrets.sh, which seems to set a secret: not mounted"
 has "config shows them" "$("$DEVBOX" config)" "declare -- LOGIN_SHELL=\"zsh\""
 
 # Credentials and history never go in, also through a symlink.
