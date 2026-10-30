@@ -22,12 +22,19 @@ chmod +x "$T/bin/"*; export PATH="$T/bin:$PATH" DEVBOX_DATA_ROOTS="$T/data"
 unset CONDA_DEFAULT_ENV
 export DEVBOX_IDE_CLIS=""   # editors installed on the test machine add no menu
 cd "$T/ws/proj" || exit 1
+# Your config: .bashrc stowed from ~/dotfiles, a .zshrc with a token in it, a tmux config.
+mkdir -p "$HOME/dotfiles/bash"; echo 'alias ll="ls -l"' > "$HOME/dotfiles/bash/.bashrc"
+ln -s "$HOME/dotfiles/bash/.bashrc" "$HOME/.bashrc"
+echo 'export GITHUB_TOKEN=ghp_x' > "$HOME/.zshrc"; touch "$HOME/.tmux.conf" "$HOME/.bash_history"
 
 answers=(
   3          # GPU 1
   ""         # allowlist: yes
   3          # never ask
   ""         # Claude home: separate from the host (devbox)
+  2          # shell: zsh
+  all        # dotfiles: .bashrc .zshrc .tmux.conf
+  ""         # ~/dotfiles (where .bashrc links): yes
   n          # build image: no
   2          # login: inside the container later
   n          # telegram: no
@@ -52,6 +59,10 @@ has "allowlist on" "$(cat "$g")" "FIREWALL=1"
 has "never ask" "$(cat "$g")" "CLAUDE_ARGS=--dangerously-skip-permissions"
 has "Claude home apart from host" "$(cat "$g")" "CLAUDE_HOME=devbox"
 has "login left for later" "$out" "later: devbox login"
+has "shell" "$(cat "$g")" "LOGIN_SHELL=zsh"
+has "dotfiles + the repo they link into" "$(cat "$g")" "DOTFILES=( .bashrc .zshrc .tmux.conf dotfiles )"
+has "secret in an rc file flagged" "$out" ".zshrc seems to set a secret"
+eq "history not offered" "$(grep -c bash_history <<<"$out" || true)" 0
 
 c="$T/ws/proj/.devbox.conf"
 ( f0=$FAILS; . "$c"

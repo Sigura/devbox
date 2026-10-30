@@ -17,7 +17,10 @@ SHM_SIZE=64m
 CLAUDE_ARGS=""
 TG_BOT=smoketest
 IDE_EXTENSIONS="eamodio.gitlens"
+LOGIN_SHELL=zsh
+DOTFILES=( $T/smoke.rc .devbox-smoke-missing )
 EOF
+echo 'alias smoke=true' > "$T/smoke.rc"
 NAME=smokeproj
 
 # Telegram daemon with a throwaway bot dir (a real ~/.claude/channels/telegram is never touched).
@@ -66,6 +69,16 @@ eq "label: extensions + sync after attach" "$(python3 -c 'import json,sys; m=jso
 ux test -x /usr/local/bin/devbox-ide-sync && ok "devbox-ide-sync in the image" || fail "devbox-ide-sync in the image"
 ux pgrep -f 'devbox-ide-sync --watch' >/dev/null && ok "extension sync waits for an IDE" || fail "extension sync waits for an IDE"
 eq "Cursor server dir owned by you" "$(ux stat -c %u "$HOME/.cursor-server")" "$(id -u)"
+# LOGIN_SHELL=zsh + DOTFILES; the tools rc files init are in the image.
+eq "login shell zsh" "$(ux getent passwd "$(id -u)" | cut -d: -f7)" /usr/bin/zsh
+eq "zsh login shell starts in project" "$(ux zsh -lc pwd)" "$proj"
+eq "interactive zsh: no first-run menu" "$(ux timeout 20 zsh -ic 'echo ok' </dev/null 2>/dev/null)" ok
+eq "dotfile mounted read-only" "$(ux sh -c "cat '$T/smoke.rc' >/dev/null && touch '$T/smoke.rc' 2>/dev/null && echo rw || echo ro")" ro
+for t in starship fzf zoxide direnv bat rg fd; do
+  if ux sh -c "command -v $t" >/dev/null; then ok "$t in the image"; else fail "$t in the image"; fi
+done
+if ux fzf --zsh >/dev/null; then ok "fzf has --zsh"; else fail "fzf has --zsh"; fi
+
 eq "no capabilities left" "$(ux sh -c 'grep CapEff /proc/self/status' | awk '{print $2}')" 0000000000000000
 
 # Telegram: daemon container up, its socket reachable from the project container.

@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# LOGIN_SHELL and DOTFILES: your shell and config in Claude's container, read-only, credentials and
+# history refused; `devbox sh` opens that shell. Against a stub docker.
+. "$(dirname "$0")/lib.sh"
+echo "test_shell"
+
+mkdir -p "$T/bin" "$T/proj"; (cd "$T/proj" && git init -q)
+export STUB_LOG="$T/docker.log" STUB_RUNNING=""
+cat > "$T/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "docker $*" >> "$STUB_LOG"
+case "$1 ${2:-}" in
+  "image inspect") exit 0 ;;
+  "ps "*) exit 0 ;;
+  "inspect -f")
+    case "$3" in *State.Running*) [ -n "$STUB_RUNNING" ] && echo true ;; *devbox.project*) echo "$STUB_RUNNING" ;; *) echo 1 ;; esac; exit 0 ;;
+  "inspect "*) [ -n "$STUB_RUNNING" ] || exit 1 ;;
+esac
+exit 0
+STUB
+chmod +x "$T/bin/docker"; export PATH="$T/bin:$PATH"
+cd "$T/proj" || exit 1
+
+# A stow-style setup: ~/.zshrc links into ~/dotfiles; ~/.oh-my-zsh is a folder.
+mkdir -p "$HOME/dotfiles/zsh" "$HOME/.oh-my-zsh/custom" "$T/elsewhere"
+echo 'source ~/.oh-my-zsh/oh-my-zsh.sh' > "$HOME/dotfiles/zsh/.zshrc"; ln -s "$HOME/dotfiles/zsh/.zshrc" "$HOME/.zshrc"
+touch "$HOME/.inputrc" "$T/elsewhere/prompt.toml"
+cat > .devbox.conf <<EOF
+GPUS=none
+FIREWALL=0
+LOGIN_SHELL=zsh
+DOTFILES=( .zshrc .oh-my-zsh/ .inputrc .tmux.conf dotfiles $T/elsewhere/prompt.toml )
+EOF
+
+out="$("$DEVBOX" up 2>&1)" || fail "up: $out"
+run="$(grep -- '^docker run -d --name proj ' "$STUB_LOG" || true)"
+has "shell passed to the container" "$run" "-e DEVBOX_SHELL=zsh "
+has "rc file read-only at its path" "$run" "-v $HOME/.zshrc:$HOME/.zshrc:ro"
+has "folder, trailing slash dropped" "$run" "-v $HOME/.oh-my-zsh:$HOME/.oh-my-zsh:ro"
+has "dotfiles repo" "$run" "-v $HOME/dotfiles:$HOME/dotfiles:ro"
+has "absolute path" "$run" "-v $T/elsewhere/prompt.toml:$T/elsewhere/prompt.toml:ro"
+eq "missing one skipped" "$(grep -c tmux.conf <<<"$run" || true)" 0
+eq "no dotfiles writable" "$(grep -oE -- "-v $HOME/[^ ]*" <<<"$run" | grep -E 'zshrc|inputrc|oh-my-zsh|dotfiles' | grep -vc ':ro$' || true)" 0
+has "config shows them" "$("$DEVBOX" config)" "declare -- LOGIN_SHELL=\"zsh\""
+
+# Credentials and history never go in, also through a symlink.
+for bad in .ssh .ssh/config .aws .bash_history .zsh_history .config .config/gh "$HOME/.netrc" .config/devbox .claude ""; do
+  printf 'GPUS=none\nFIREWALL=0\nDOTFILES=( %q )\n' "$bad" > .devbox.conf
+  : > "$STUB_LOG"; out="$("$DEVBOX" up 2>&1 || true)"
+  has "refused: ${bad:-\$HOME}" "$out" "stays out of the container"
+  eq "nothing started: ${bad:-\$HOME}" "$(grep -c '^docker run' "$STUB_LOG" || true)" 0
+done
+mkdir -p "$HOME/.ssh"; touch "$HOME/.ssh/id_ed25519"; ln -s "$HOME/.ssh/id_ed25519" "$HOME/.vimrc"
+printf 'GPUS=none\nFIREWALL=0\nDOTFILES=( .vimrc )\n' > .devbox.conf
+has "refused: symlink to a key" "$("$DEVBOX" up 2>&1 || true)" "stays out of the container"
+
+printf 'LOGIN_SHELL=fish\n' > .devbox.conf
+has "unknown shell refused" "$("$DEVBOX" config 2>&1 || true)" "LOGIN_SHELL must be bash or zsh"
+
+# Defaults: bash, nothing of yours mounted.
+printf 'GPUS=none\nFIREWALL=0\n' > .devbox.conf
+: > "$STUB_LOG"; "$DEVBOX" up >/dev/null 2>&1 || fail "up with defaults"
+run="$(grep -- '^docker run -d --name proj ' "$STUB_LOG" || true)"
+has "default shell bash" "$run" "-e DEVBOX_SHELL=bash "
+eq "default: no dotfiles" "$(grep -cE -- "-v $HOME/\.(zshrc|inputrc|oh-my-zsh)" <<<"$run" || true)" 0
+
+# devbox sh: the container's login shell, extra args passed on.
+export STUB_RUNNING="$T/proj"; : > "$STUB_LOG"
+"$DEVBOX" sh -c true >/dev/null 2>&1 || true
+has "sh runs the login shell" "$(cat "$STUB_LOG")" "docker exec -it -w $T/proj proj sh -c s=\"\${DEVBOX_SHELL:-bash}\"; command -v \"\$s\" >/dev/null || s=bash; exec \"\$s\" -l \"\$@\" sh -c true"
+done_

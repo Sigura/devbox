@@ -106,6 +106,34 @@ w_domains() {
   printf '%s' "${out[*]}"
 }
 
+# Shell and editor config you have, from the usual setups (bash, zsh with oh-my-zsh / powerlevel10k /
+# antidote / zim, starship, fzf, tmux with tpm, vim) → the picked ones, relative to ~, one per line.
+# A picked symlink into a dotfiles repo (stow, a bare checkout) also offers that repo's folder,
+# since rc files there source their neighbours.
+DOTFILE_CANDIDATES=".bashrc .bash_aliases .inputrc .dircolors .zshrc .zshenv .p10k.zsh .oh-my-zsh
+  .zsh_plugins.txt .zimrc .zim .config/starship.toml .fzf.bash .fzf.zsh .fzf .tmux.conf .config/tmux
+  .tmux .vimrc .vim .editorconfig .config/bat .config/direnv"
+w_dotfiles() {
+  local have=() picks=() f t top tops=()
+  for f in $DOTFILE_CANDIDATES; do [ -e "$HOME/$f" ] && have+=("$f"); done
+  [ ${#have[@]} -gt 0 ] || return 0
+  mapfile -t picks < <(w_multi "Your config to bring into the containers (read-only; Claude's Bash tool loads your rc file too):" "${have[@]}")
+  for f in "${picks[@]}"; do
+    t="$(readlink -f "$HOME/$f")"
+    [[ $t == "$HOME"/* ]] && [ "$t" != "$HOME/$f" ] || continue
+    top="${t#"$HOME"/}"; top="${top%%/*}"
+    [[ " ${picks[*]} ${tops[*]} " == *" $top "* ]] || dotfile_secret "$HOME/$top" || tops+=("$top")
+  done
+  for top in "${tops[@]}"; do
+    w_yn "Your config links into $top/ in your home. Bring that folder too?" Y && picks+=("$top")
+  done
+  for f in "${picks[@]}"; do
+    [ -f "$HOME/$f" ] && grep -qsIE '(TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|ACCESS_KEY)[A-Za-z0-9_]*=' "$HOME/$f" \
+      && w_note "$f seems to set a secret: anything in it is readable by Claude; move secrets to ENV_FILE"
+  done
+  printf '%s\n' "${picks[@]}"
+}
+
 wizard_global() {
   w_say "Machine settings → $GLOBAL_CONF"
   docker info >/dev/null 2>&1 || die "docker is not reachable: install Docker and add yourself to the docker group (or use rootless Docker)"
@@ -152,6 +180,10 @@ wizard_global() {
     "separate from"*) home=devbox ;; "separate for"*) home=container ;; *) home=host ;;
   esac
 
+  local shell dots=()
+  shell="$(w_pick "Your shell in the containers:" "$([ "${SHELL##*/}" = zsh ] && echo 2 || echo 1)" bash zsh)"
+  mapfile -t dots < <(w_dotfiles)
+
   mkdir -p "$(dirname "$GLOBAL_CONF")"
   {
     echo "# devbox machine settings (devbox init). Projects override these in .devbox.conf."
@@ -159,9 +191,11 @@ wizard_global() {
     echo "FIREWALL=$fw"
     printf 'CLAUDE_ARGS=%q\n' "$args"
     echo "CLAUDE_HOME=$home"
+    echo "LOGIN_SHELL=$shell"
+    w_array DOTFILES "${dots[@]}"
   } > "$GLOBAL_CONF"
   # shellcheck disable=SC2034  # globals of devbox, used by tg_setup / up right after
-  GPUS="$gpus" FIREWALL="$fw" CLAUDE_ARGS="$args" CLAUDE_HOME="$home"
+  GPUS="$gpus" FIREWALL="$fw" CLAUDE_ARGS="$args" CLAUDE_HOME="$home" LOGIN_SHELL="$shell" DOTFILES=("${dots[@]}")
   w_note "saved $GLOBAL_CONF"
 
   if ! docker image inspect "$IMAGE" >/dev/null 2>&1 && w_yn "Build the devbox image now (a few minutes)?" Y; then build; fi

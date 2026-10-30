@@ -167,6 +167,7 @@ Escape vectors that remain, and the mitigation for each:
 Other things worth adding:
 - **Caches**: the named volume `devbox-cache-<user>` → `~/.cache` (pip, torch hub, huggingface) survives container restarts. Mount big model caches ro from the host if they're already there.
 - **git-lfs** is in the image, and `~/.gitconfig` is mounted ro for identity.
+- **Your shell** (`LOGIN_SHELL=bash|zsh`, `DOTFILES`): rc files and their folders (oh-my-zsh, tpm, a stow repo) are mounted ro at the same path, only into Claude's container (not jobs or env setup, which run non-interactive shells). Read-only because rc files run on the host later; a list of credential and history paths (also behind symlinks) is refused, since Claude reads whatever is mounted. `profile.sh` runs before your rc file in every shell (`/etc/bash.bashrc`, `/etc/zsh/zprofile`, `/etc/zsh/zshrc`), sets `CONDA_AUTO_ACTIVATE_BASE=false` so a `conda init` block keeps the project env, and makes a login bash read `~/.bashrc` when no `~/.profile` is mounted (`$HOME` is otherwise empty). The image carries generic tools rc files init (zsh + plugins, starship, fzf, zoxide, direnv, bat, ripgrep, fd); per-user extras go in a thin image on top.
 - **Ports** only on `127.0.0.1` (tensorboard/jupyter).
 - **Time zone/locale** are passed through, so log timestamps match the host.
 - **Project files**: add `.devbox/` and `.devbox.conf` to `.gitignore` (`inputs/samples/` is excluded automatically).

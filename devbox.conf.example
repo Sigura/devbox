@@ -35,6 +35,11 @@ FIREWALL=1                      # 1: IP allowlist; proxy: hostname allowlist via
 # A leading dot also allows subdomains: .hf.co
 ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com generativelanguage.googleapis.com"
 
+# Your shell and its config (usually in ~/.config/devbox/default.conf; devbox init offers what it finds).
+# Read-only at the same path; relative to ~; missing ones are skipped. Your rc file runs for Claude's Bash tool too.
+# LOGIN_SHELL=zsh                # bash (default) | zsh
+# DOTFILES=( .zshrc .p10k.zsh .oh-my-zsh .inputrc .tmux.conf .vimrc .config/starship.toml )
+
 # VS Code / Cursor extensions for the container (devbox init picks them from your editor; devbox ide import FILE)
 # IDE_EXTENSIONS="ms-python.python ms-python.vscode-pylance ms-toolsai.jupyter eamodio.gitlens"
 # CONTAINER_NAME=ps          # default: the project folder name

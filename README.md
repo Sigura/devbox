@@ -74,7 +74,7 @@ The first `devbox up` asks, with numbered menus where Enter takes the recommende
 | Per project (run in the project, or `devbox -n <container> …` from anywhere) | |
 |---|---|
 | `devbox up [--continue\|--resume ID] [--samples DIR[:N] …]` | create or start the container; Claude runs in tmux |
-| `devbox attach` / `sh` / `code` | tmux / login shell with conda / VS Code attached |
+| `devbox attach` / `sh` / `code` | tmux / login shell (`LOGIN_SHELL`) with conda / VS Code attached |
 | `devbox run -- CMD…` | long job in a new tmux window, log in `.devbox/logs/` |
 | `devbox job [--gpus G] -- CMD…` | full run in its own container (same env/mounts/GPU, no Claude), log in `.devbox/logs/`; `--gpus` for this job only |
 | `devbox jobs` | this project's jobs: state or exit code, start, run time, GPUs, log |
@@ -111,12 +111,44 @@ The container name is the project folder name (plus `-<session>` with `-s`). Eve
 
 ## Security in one paragraph
 The container sees only its mounts. It has no `~/.ssh`, no `~/.aws`, no docker socket, and no
-push credentials. Network egress is allowlisted, and there are no capabilities after start-up. What
+push credentials; your `DOTFILES` come in read-only, and credential folders are refused. Network egress is allowlisted, and there are no capabilities after start-up. What
 remains is shown in the [design doc](docs/design.md#4-security-model-and-what-you-may-have-missed):
 project files that you later run on the host, shared `~/.claude`, and VS Code Dev Containers
 forwarding your git credentials by default (turn that off, see
 [VS Code](docs/design.md#36-vs-code)). **Patient data:** anything Claude reads goes to the API, so
 sample from anonymised datasets.
+
+## Your shell and dotfiles (`LOGIN_SHELL`, `DOTFILES`)
+By default the container's shell is plain bash with an empty `$HOME`: your `~/.bashrc`, aliases and
+prompt stay on the host. To bring them, list them in `~/.config/devbox/default.conf` (`devbox init`
+offers the ones it finds) and `devbox restart`:
+
+```bash
+LOGIN_SHELL=zsh                 # bash | zsh: tmux windows, devbox sh, VS Code terminals, Claude's Bash tool
+DOTFILES=( .zshrc .p10k.zsh .oh-my-zsh .inputrc .tmux.conf .tmux .vimrc .config/starship.toml )
+```
+
+- Each entry is relative to `~` (or absolute) and mounted **read-only at the same path**, so the
+  container can't change what later runs on the host. Missing entries are skipped, so one list
+  fits every machine.
+- **Your rc file runs for Claude too**, as on the host: Claude Code loads it into its Bash tool. Wrap
+  what Claude shouldn't get in `if [ -z "$CLAUDECODE" ]; then … fi`.
+- **Secrets:** Claude can read anything you mount. Keep tokens out of rc files (use `ENV_FILE`).
+  `~/.ssh`, `~/.aws`, `~/.config/gh`, `~/.config` as a whole, `~/.claude`, devbox's own state and
+  shell history are refused, also through a symlink.
+- **Dotfiles repos** (stow, chezmoi, yadm, a bare repo): a symlinked `~/.zshrc` works; if it sources
+  files next to its target, add that folder too (`devbox init` offers it). chezmoi and yadm write real
+  files into `~`, so nothing extra is needed.
+- **In the image** for what rc files usually init: zsh with zsh-autosuggestions and
+  zsh-syntax-highlighting (`/usr/share/zsh-*`), bash-completion, starship, fzf (new enough for
+  `fzf --bash` / `fzf --zsh`), zoxide, direnv, bat, ripgrep, fd, vim. oh-my-zsh, powerlevel10k,
+  antidote, zim and tpm are plain folders: bring them in `DOTFILES`.
+- **Host-only lines** in your rc file run in the container too. A `conda init` block works (conda is
+  at the same path) and doesn't switch away from the project env; lines for tools the image lacks
+  (nvm, pyenv, atuin, eza, neovim) fail with "command not found" unless they are guarded with
+  `command -v`. Tools you need daily go in a thin `FROM devbox-claude:latest` image (design doc 3.5).
+- The `[devbox]` prompt marker is replaced by your theme's prompt; starship shows the container
+  through its `container` module.
 
 ## Editors (VS Code and Cursor)
 Attach with `devbox code`, or *Dev Containers: Attach to Running Container…* in VS Code or Cursor

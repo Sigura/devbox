@@ -2,7 +2,9 @@
 # Runs as the user: starts tmux session "claude" with tg-claude.sh in window 0 and keeps the
 # container alive while tmux lives. When claude exits for good, the window drops to a shell.
 set -euo pipefail
-export HOME="${HOME:-/home/$DEVBOX_USER}" USER="$DEVBOX_USER" SHELL=/bin/bash
+export HOME="${HOME:-/home/$DEVBOX_USER}" USER="$DEVBOX_USER"
+# Your login shell (LOGIN_SHELL) for tmux windows and Claude's Bash tool
+SHELL="$(getent passwd "$(id -u)" | cut -d: -f7)"; export SHELL="${SHELL:-/bin/bash}"
 set +u; . /etc/profile.d/devbox.sh; set -u  # conda scripts are not nounset-safe
 cd "$DEVBOX_PROJECT"
 
@@ -18,6 +20,6 @@ rules="${DEVBOX_RULES:-/etc/devbox/CLAUDE.md}"
 [ -z "${DEVBOX_IDE_EXTENSIONS:-}" ] || { devbox-ide-sync --watch >/dev/null 2>&1 & }
 
 tmux new-session -d -s claude -n claude -c "$DEVBOX_PROJECT" \
-  "tg-claude.sh $(printf '%q ' "${args[@]}"); echo 'claude stopped; this is a shell'; exec bash -l"
+  "tg-claude.sh $(printf '%q ' "${args[@]}"); echo 'claude stopped; this is a shell'; exec $(printf '%q' "$SHELL") -l"
 
 while tmux has-session -t claude 2>/dev/null; do sleep 10; done

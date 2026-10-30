@@ -11,7 +11,7 @@
 #     SAMPLE OPTS: --samples DIR[:N] (repeatable)   N random entries of DIR -> inputs/samples/<DIR name>
 #                  --samples-n N  --samples-glob '*.txp'  --samples-seed S  --samples-copy  --samples-refresh
 #   devbox [-s NAME] attach                         attach to tmux (detach: C-b d)
-#   devbox [-s NAME] sh                             login shell with conda env
+#   devbox [-s NAME] sh                             login shell (LOGIN_SHELL) with conda env
 #   devbox [-s NAME] code                           open VS Code attached to the container (Dev Containers)
 #   devbox [-s NAME] run -- CMD...                  long job in a new tmux window, log in .devbox/logs
 #   devbox [-s NAME] job [--gpus G] -- CMD...       full run in its own container: same env/mounts/GPU, no Claude;
@@ -120,9 +120,13 @@ SAMPLES_ANONYMIZE=""     # command run on the host per sample with IN OUT as $1 
 IDE_EXTENSIONS=""        # VS Code / Cursor extension IDs for the containers (+ the project's .vscode/extensions.json)
 JOB_NOTIFY=auto          # auto: a finished `devbox job` posts exit code, run time and log tail to the
                          # project's Telegram topic (when Telegram is set up); off
+LOGIN_SHELL=bash         # bash | zsh: your shell in Claude's container (tmux, devbox sh, VS Code, Claude's Bash tool)
+DOTFILES=()              # your shell/editor config, read-only at the same path: paths relative to ~ (or absolute),
+                         # e.g. (.bashrc .inputrc .tmux.conf .oh-my-zsh); missing ones are skipped
 # shellcheck disable=SC1090
 for f in "$HOME/.config/devbox/default.conf" "$PROJECT/.devbox.conf"; do [ -f "$f" ] && . "$f"; done
 case "$FIREWALL" in 0|1|proxy) ;; *) die "FIREWALL must be 0, 1 or proxy" ;; esac
+case "$LOGIN_SHELL" in bash|zsh) ;; *) die "LOGIN_SHELL must be bash or zsh" ;; esac
 [ -n "$BASE" ] || BASE="$(. /etc/os-release; echo "${ID}:${VERSION_ID}")"
 IMAGE="${IMAGE:-$IMAGE_REPO:latest}"
 
@@ -554,6 +558,30 @@ box_args() {
   return 0
 }
 
+# DOTFILES: your shell and editor config, read-only at the same path, so the container can't change
+# what later runs on the host. Credentials, history and devbox's own state never go in, whatever the
+# list (or a symlink in it) says. Missing entries are skipped: one list in default.conf fits every machine.
+dotfile_secret() {
+  case "${1#"$HOME"/}" in
+    ""|"$HOME"|.config|.local|.local/share|.ssh|.ssh/*|.aws|.aws/*|.gnupg|.gnupg/*|.docker|.docker/*|.kube|.kube/*|\
+    .netrc|.git-credentials|.pgpass|.config/gh|.config/gh/*|.config/gcloud|.config/gcloud/*|.azure|.azure/*|\
+    .config/devbox|.config/devbox/*|.devbox|.devbox/*|.claude|.claude/*|.claude-devbox|.claude-devbox/*|\
+    .local/share/keyrings*|.local/share/atuin*|*history*|*histfile*) return 0 ;;
+  esac
+  return 1
+}
+dotfile_mounts() {
+  local f p
+  for f in "${DOTFILES[@]}"; do
+    if [[ $f == /* ]]; then p="${f%/}"; else p="$HOME/${f%/}"; fi
+    if dotfile_secret "$p" || dotfile_secret "$(readlink -f "$p")"; then
+      die "DOTFILES: $f holds credentials, history or devbox state; it stays out of the container"
+    fi
+    [ -e "$p" ] && a+=(-v "$p:$p:ro")
+  done
+  return 0
+}
+
 # ENV_SETUP builds CONDA_ENV in a one-off container (same image, mounts and allowlist, no Claude),
 # so the project's install scripts never run on the host, and the env still works on the host
 # because it lives at the same path. Its folder is devbox's: marked with .devbox-env, and
@@ -806,13 +834,14 @@ up() {
 
   local a=(run -d --name "$NAME" --hostname "$NAME" --label devbox=1 --label devbox.session="$SESSION"
     -e CLAUDE_CONFIG_DIR="$HOME/.claude" -e DEVBOX_CONDA_ENV="$CONDA_ENV"
-    -e DEVBOX_TG_BOT="$TG_BOT" -e DEVBOX_CLAUDE_ARGS="$CLAUDE_ARGS" -e DEVBOX_RESUME="$resume"
+    -e DEVBOX_TG_BOT="$TG_BOT" -e DEVBOX_CLAUDE_ARGS="$CLAUDE_ARGS" -e DEVBOX_RESUME="$resume" -e DEVBOX_SHELL="$LOGIN_SHELL"
     -v "devbox-vscode-$(id -un):$HOME/.vscode-server" -v "devbox-cursor-$(id -un):$HOME/.cursor-server"
     -e DEVBOX_IDE_EXTENSIONS="$(ide_wanted | paste -sd' ' -)" --label devcontainer.metadata="$(ide_metadata)"
     --mount "type=bind,src=$LIVE_DIR,dst=/mnt/devbox,bind-propagation=rslave")
   box_args claude "$NAME"
   local p; for p in "${PORTS[@]}"; do a+=(-p "$p"); done
   claude_mounts
+  dotfile_mounts
 
   if tg_wanted; then tg_up; a+=(-e TG_DAEMON_EXTERNAL=1); fi
   case "$CLAUDE_RULES" in
@@ -896,7 +925,7 @@ case "$cmd" in
   stop)    docker stop "$NAME" >/dev/null && echo "devbox: stopped $NAME (devbox up to start)" ;;
   up)      up "$@" ;;
   attach)  need; exec docker exec -it "$NAME" tmux attach -t claude ;;
-  sh)      need; exec docker exec -it -w "$PROJECT" "$NAME" bash -l "$@" ;;
+  sh)      need; exec docker exec -it -w "$PROJECT" "$NAME" sh -c 's="${DEVBOX_SHELL:-bash}"; command -v "$s" >/dev/null || s=bash; exec "$s" -l "$@"' sh "$@" ;;
   code)    # attached-container URI: hex of {"containerName":"/<name>"} + folder (same path inside)
     need; command -v code >/dev/null || die "no 'code' CLI here; in VS Code: Dev Containers: Attach to Running Container… → $NAME"
     hex="$(printf '{"containerName":"/%s"}' "$NAME" | od -An -tx1 | tr -d ' \n')"
@@ -931,6 +960,6 @@ case "$cmd" in
   config)
     # shellcheck disable=SC2090  # names, not expansions
     declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT CONDA_ENV CONDA_MODE ENV_SETUP GPUS FIREWALL TG_BOT TG_DAEMON TG_NAME CLAUDE_RULES CLAUDE_HOME \
-             CLAUDE_ARGS ALLOW_DOMAINS IDE_EXTENSIONS JOB_NOTIFY RO_MOUNTS RW_MOUNTS PORTS SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
+             CLAUDE_ARGS ALLOW_DOMAINS IDE_EXTENSIONS JOB_NOTIFY LOGIN_SHELL DOTFILES RO_MOUNTS RW_MOUNTS PORTS SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
   *)       awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 1 ;;
 esac
