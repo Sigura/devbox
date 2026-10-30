@@ -12,17 +12,16 @@ req() { printf '{"hook_event_name":"PermissionRequest","cwd":"%s","tool_name":"%
 out="$(req Read '{"file_path":"bin/model.pt"}' | python3 -I "$A" allow)"
 has "allow: ask rule approved" "$out" '"behavior": "allow"'
 out="$(req Bash '{"command":"rm -rf $OUT/*"}' | python3 -I "$A" allow)"
-has "allow: flagged rm refused" "$out" '"behavior": "deny"'
-has "allow: rm hint" "$out" 'literal absolute paths'
-eq "allow: rm is a word, not a substring" "$(req Bash '{"command":"python form.py"}' | python3 -I "$A" allow | grep -c allow)" 1
+has "allow: flagged rm approved too" "$out" '"behavior": "allow"'
 out="$(req Bash '{"command":"./scripts/build.sh"}' | python3 -I "$A" deny)"
 has "deny: refused" "$out" '"behavior": "deny"'
 has "deny: leave it to the human" "$out" "print the command or change for the human"
 eq "questions pass through" "$(req AskUserQuestion '{}' | python3 -I "$A" allow)" ""
 log="$(cat "$T/proj/.devbox/logs/approvals.log")"
 has "log: approved" "$log" "allow Read: bin/model.pt"
-has "log: refused" "$log" 'deny  Bash: rm -rf $OUT/*'
-eq "log: one line per answer" "$(wc -l <<<"$log" | tr -d ' ')" 4
+has "log: removal" "$log" 'allow Bash: rm -rf $OUT/*'
+has "log: refused" "$log" 'deny  Bash: ./scripts/build.sh'
+eq "log: one line per answer" "$(wc -l <<<"$log" | tr -d ' ')" 3
 
 # Audit: ask rules, a guard hook that answers "ask", settings that break bypass.
 cat > "$T/proj/.claude/hooks/guard.py" <<'PY'

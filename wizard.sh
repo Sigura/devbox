@@ -174,7 +174,7 @@ wizard_global() {
   local appr=""
   if [ "$args" = --dangerously-skip-permissions ]; then
     case "$(w_pick "Even then, some actions still ask (a project's ask rules, guard hooks, risky rm), and nobody may be at the prompt:" 1 \
-        "approve them and log it; risky rm is refused (recommended)" \
+        "approve them all and log it (recommended)" \
         "refuse them and log it; Claude leaves them to you" \
         "wait for me (devbox attach)")" in
       approve*) appr=allow ;; refuse*) appr=deny ;; *) appr=ask ;;

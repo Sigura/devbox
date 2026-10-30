@@ -123,7 +123,7 @@ IDE_EXTENSIONS=""        # VS Code / Cursor extension IDs for the containers (+ 
 JOB_NOTIFY=auto          # auto: a finished `devbox job` posts exit code, run time and log tail to the
                          # project's Telegram topic (when Telegram is set up); off
 APPROVALS=auto           # prompts Claude Code still shows (ask rules, hooks answering "ask", flagged rm):
-                         # allow: approved (flagged rm refused); deny: refused; ask: wait for you;
+                         # allow: approved (flagged rm too); deny: refused; ask: wait for you;
                          # auto: allow with --dangerously-skip-permissions, else ask. Logged in .devbox/logs/approvals.log
 LOGIN_SHELL=bash         # bash | zsh: your shell in Claude's container (tmux, devbox sh, VS Code, Claude's Bash tool)
 DOTFILES=()              # your shell/editor config, read-only at the same path: paths relative to ~ (or absolute),
@@ -580,7 +580,7 @@ approvals_audit() {
   mode="$(approvals)"; mapfile -t files < <(claude_settings_files)
   echo "Claude: ${CLAUDE_ARGS:-(default mode)}"
   case "$mode" in
-    allow) echo "Approvals: allow: devbox approves what Claude Code still asks (flagged rm: refused), logged" ;;
+    allow) echo "Approvals: allow: devbox approves what Claude Code still asks, logged" ;;
     deny)  echo "Approvals: deny: devbox refuses what Claude Code still asks, logged" ;;
     ask)   echo "Approvals: ask: prompts wait for you (devbox attach / Telegram)" ;;
   esac

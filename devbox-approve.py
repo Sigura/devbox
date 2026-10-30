@@ -7,8 +7,8 @@
 
 Even with --dangerously-skip-permissions, Claude Code still asks for `permissions.ask` rules, for
 a PreToolUse hook that answers "ask", and for removals its rm check flags. In a container those
-prompts wait for nobody. `allow` approves them, except such removals (refused, with a hint to use
-literal paths: the project is mounted writable); `deny` refuses all, telling Claude to leave the
+prompts wait for nobody. `allow` approves them all (removals too: the container only reaches
+what is mounted, and the project is in git); `deny` refuses all, telling Claude to leave the
 action to the human. Questions for you (AskUserQuestion, ExitPlanMode) pass through to Telegram.
 """
 import json
@@ -18,7 +18,6 @@ import sys
 import time
 
 QUESTIONS = {"AskUserQuestion", "ExitPlanMode"}
-RM = re.compile(r"(^|[\s;&|(`])(sudo\s+)?(rm|rmdir)\s")
 
 
 def log(decision, data):
@@ -39,15 +38,10 @@ def hook(mode):
     data = json.load(sys.stdin)
     if data.get("tool_name") in QUESTIONS:
         return 0  # a question for the human: Claude Code / the Telegram bridge handle it
-    cmd = (data.get("tool_input") or {}).get("command") or ""
     if mode == "deny":
         decision, msg = "deny", ("devbox: this needs a human's approval and nobody approves in this container. "
                                  "Don't retry it or work around it: print the command or change for the human, "
                                  "then go on with the rest.")
-    elif data.get("tool_name") == "Bash" and RM.search(cmd):
-        decision, msg = "deny", ("devbox: removals that Claude Code flags as dangerous are refused in this "
-                                 "container. Use literal absolute paths, or ${VAR:?} instead of $VAR, or leave "
-                                 "the removal to the human.")
     else:
         decision, msg = "allow", ""
     log(decision, data)

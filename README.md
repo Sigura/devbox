@@ -128,7 +128,7 @@ that prompt, so Claude would sit there until you attach. devbox answers instead:
 | `APPROVALS` | What happens to those prompts |
 |---|---|
 | `auto` (default) | `allow` with `--dangerously-skip-permissions` (the wizard's "never ask"), else `ask` |
-| `allow` | approved; an `rm` Claude Code flags is refused with a hint (literal paths, `${VAR:?}`) |
+| `allow` | approved, flagged `rm` included (the container reaches only its mounts; the project is in git) |
 | `deny` | refused; Claude is told to print the command for you and go on |
 | `ask` | they wait for you (`devbox attach`), as before |
 
