@@ -1922,6 +1922,8 @@ case "$cmd" in
   up)      up ;;
   attach)  need   # a container just started gets its tmux session in a moment
            for _ in $(seq 30); do ux "$NAME" tmux has-session -t claude 2>/dev/null && break; sleep 1; done
+           ux "$NAME" tmux has-session -t claude 2>/dev/null \
+             || die "no tmux session in $NAME after 30 s: devbox logs shows why; devbox restart starts it again (Claude continues)"
            ux -it "$NAME" tmux attach -t claude ;;
   approvals) approvals_audit ;;
   doctor)  doctor ;;
