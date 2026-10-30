@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# devbox doctor against a stub docker, curl and nvidia-smi: each check's ok/FAIL line and its fix.
+. "$(dirname "$0")/lib.sh"
+echo "test_doctor"
+
+mkdir -p "$T/bin" "$T/proj" "$T/conda"; (cd "$T/proj" && git init -q)
+export STUB_LOG="$T/docker.log" STUB_INPUTS="" STUB_CREATED=2026-10-29T10:00:00Z STUB_DENIED="" STUB_BOX="" STUB_OWNER="" STUB_ENV=""
+cat > "$T/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "docker $*" >> "$STUB_LOG"
+last="${*: -1}"
+case "$1 ${2:-}" in
+  "version "*) [ -z "$STUB_DENIED" ] || { echo "permission denied while trying to connect to the Docker daemon socket" >&2; exit 1; }
+               echo 27.0 ;;
+  "image inspect")
+    case "$*" in
+      *devbox.inputs*) echo "${STUB_INPUTS:-<no value>}" ;;
+      *Created*)       echo "$STUB_CREATED" ;;
+      *'{{.Id}}'*)     echo sha:new ;;
+    esac ;;
+  "inspect "*)
+    [ -n "$STUB_BOX" ] && [ "$last" = proj ] || exit 1
+    case "$*" in
+      *devbox.project*) echo "$STUB_OWNER" ;;
+      *'{{.Image}}'*)   echo sha:old ;;
+      *Config.Env*)     printf '%s\n' HOME=/x $STUB_ENV ;;
+    esac ;;
+esac
+exit 0
+STUB
+printf '#!/bin/sh\necho %s\n' "'{\"ok\":true,\"result\":{\"username\":\"testbot\",\"has_topics_enabled\":true}}'" > "$T/bin/curl"
+printf '#!/bin/sh\nexit 1\n' > "$T/bin/nvidia-smi"   # no GPU, whatever this machine has
+chmod +x "$T/bin/"*; export PATH="$T/bin:$PATH"
+cd "$T/proj" || exit 1
+printf 'GPUS=none\nCONDA_ROOT=%s\nCONDA_ENV=base\n' "$T/conda" > .devbox.conf
+
+# The image a build labels with its inputs matches this checkout.
+"$DEVBOX" build >/dev/null
+STUB_INPUTS="$(sed -n 's/.*--label devbox.inputs=\([0-9a-f]*\) .*/\1/p' "$STUB_LOG")"
+eq "build labels inputs" "${#STUB_INPUTS}" 16
+out="$("$DEVBOX" doctor 2>&1)" && fail "no login: exit 1" || ok "no login: exit 1"
+has "docker version" "$out" "ok   docker 27.0"
+has "image matches" "$out" "ok   image devbox-claude:latest matches"
+has "project settings" "$out" "ok   project settings: .devbox.conf"
+has "login missing" "$out" "FAIL Claude login: none for containers (CLAUDE_HOME=devbox): devbox login"
+has "telegram optional" "$out" "Telegram: not set up (optional)"
+has "conda" "$out" "ok   conda: $T/conda"
+eq "GPUS=none: no GPU check" "$(grep -c GPUs <<<"$out" || true)" 0
+
+mkdir -p "$HOME/.config/devbox"; echo 'CLAUDE_CODE_OAUTH_TOKEN=x' > "$HOME/.config/devbox/claude.env"
+out="$("$DEVBOX" doctor 2>&1)" && ok "all good: exit 0" || fail "all good: exit 0: $out"
+has "login token" "$out" "ok   Claude login: token from devbox login"
+has "all good" "$out" "Nothing blocks devbox up."
+
+# Another checkout's image: upgrade. An unlabelled one is judged by the last commit to its files.
+out="$(STUB_INPUTS=0000000000000000 "$DEVBOX" doctor 2>&1 || true)"
+has "image differs" "$out" "built from other Dockerfile/scripts"
+has "image differs: fix" "$out" "devbox upgrade"
+out="$(STUB_INPUTS="" STUB_CREATED=2000-01-01T00:00:00Z "$DEVBOX" doctor 2>&1 || true)"
+has "unlabelled old image" "$out" "older than the last change to its files"
+out="$(STUB_INPUTS="" STUB_CREATED=2999-01-01T00:00:00Z "$DEVBOX" doctor 2>&1 || true)"
+has "unlabelled new image" "$out" "ok   image devbox-claude:latest built after the last change"
+
+out="$(STUB_DENIED=1 "$DEVBOX" doctor 2>&1 || true)"
+has "docker denied" "$out" "FAIL docker: permission denied"
+has "docker denied: fix" "$out" "log out and back in"
+eq "docker denied: no image check" "$(grep -c 'image ' <<<"$out" || true)" 0
+
+# The container: a name taken by another project; this project's on an old image and firewall mode.
+out="$(STUB_BOX=1 STUB_OWNER=/elsewhere "$DEVBOX" doctor 2>&1 || true)"
+has "name taken" "$out" "FAIL container name proj is taken by /elsewhere"
+out="$(STUB_BOX=1 STUB_OWNER="$T/proj" STUB_ENV=DEVBOX_FIREWALL=proxy "$DEVBOX" doctor 2>&1 || true)"
+has "old image" "$out" "proj runs an older image: devbox restart"
+has "firewall drift" "$out" "proj runs with FIREWALL=proxy: devbox restart applies FIREWALL=1"
+
+# Telegram set up: tg check's lines, indented.
+mkdir -p "$HOME/.claude/channels/telegram"
+echo 'TELEGRAM_BOT_TOKEN=1:x' > "$HOME/.claude/channels/telegram/.env"
+echo '{"allowFrom":["42"]}' > "$HOME/.claude/channels/telegram/access.json"
+out="$("$DEVBOX" doctor 2>&1)" && fail "tg unpatched: exit 1" || ok "tg unpatched: exit 1"
+has "tg bot" "$out" "    ok   bot @testbot, topics on"
+has "tg paired" "$out" "    ok   1 paired chat(s)"
+has "tg patch" "$out" "    FAIL plugin not patched"
+rm -r "$HOME/.claude/channels/telegram"
+
+# Project settings: env, mounts, secrets file, GPUs.
+cat >> .devbox.conf <<EOF
+CONDA_ENV=nope
+RO_MOUNTS=("$T/gone")
+ENV_FILE="$T/secrets.env"
+GPUS=all
+FIREWALL=proxy
+EOF
+out="$("$DEVBOX" doctor 2>&1 || true)"
+has "env missing" "$out" "FAIL env $T/conda/envs/nope missing"
+has "mount missing" "$out" "FAIL mount $T/gone missing"
+has "env file missing" "$out" "FAIL ENV_FILE $T/secrets.env missing"
+has "no GPU" "$out" "FAIL GPUs: GPUS=all but nvidia-smi finds none"
+has "proxy not running" "$out" "FIREWALL=proxy, devbox-proxy not running: devbox up starts it"
+printf 'CONDA_ENV=%s\nENV_SETUP=true\nRO_MOUNTS=()\nENV_FILE=\nGPUS=none\n' "$T/envs/proj/env" >> .devbox.conf
+has "env not built yet" "$("$DEVBOX" doctor 2>&1)" "env $T/envs/proj/env not built yet: devbox up"
+
+# Outside a project: machine checks only, no container name needed.
+out="$(cd / && "$DEVBOX" doctor 2>&1)" && ok "from /: exit 0" || fail "from /: exit 0: $out"
+eq "from /: no project checks" "$(grep -c 'conda\|project settings' <<<"$out" || true)" 0
+done_

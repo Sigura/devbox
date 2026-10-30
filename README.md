@@ -72,7 +72,8 @@ The first `devbox up` asks, with numbered menus where Enter takes the recommende
 setup walks you through both and checks each. Then you press Start in your bot's chat and confirm
 your name in the terminal. Details and fixes: [telegram/README.md](telegram/README.md).
 
-`devbox init` runs the menus again. Both files are plain bash, and
+Something not working, or a new machine? `devbox doctor` checks what a first run needs and says how to fix
+each problem. `devbox init` runs the menus again. Both files are plain bash, and
 [`devbox.conf.example`](devbox.conf.example) lists every setting.
 
 ## Commands
@@ -90,6 +91,7 @@ your name in the terminal. Details and fixes: [telegram/README.md](telegram/READ
 | `devbox mount SRC [rw]` / `umount NAME` | live-mount a folder at `/mnt/devbox/<name>` (sudo) |
 | `devbox ide list` / `import FILE\|code\|cursor` / `sync` | editor extensions for the container: show / add from a shared list or your editor's / install now |
 | `devbox restart` / `stop` / `down` | recreate with `--continue` / stop / remove (history stays in `~/.claude`) |
+| `devbox doctor` | what a first run needs, one line each: Docker access, image vs this checkout, Claude login, Telegram (`tg check`), firewall/proxy, conda env, mounts, GPUs. Each FAIL names its fix; exit 1 if any |
 | `devbox help` | every command, with its options |
 
 | Fleet | |

@@ -5,6 +5,8 @@
 #
 #   devbox init                                     menus for machine + project settings (first `up` runs it)
 #   devbox login                                    long-lived Claude login for containers (claude setup-token)
+#   devbox doctor                                   what a first run needs: docker, image vs this checkout, Claude login,
+#                                                   Telegram, network, conda env, mounts, GPUs; each FAIL says the fix
 #   devbox [-s NAME] up [--continue|--resume ID] [SAMPLE OPTS]
 #                                                   create/start the container, claude runs in tmux
 #   devbox samples DIR[:N] [SAMPLE OPTS]            only (re)fill the samples, no container
@@ -152,7 +154,7 @@ IMAGE="${IMAGE:-$IMAGE_REPO:latest}"
 # Container name = project folder name (+ -session); CONTAINER_NAME in .devbox.conf overrides it.
 NAME="${CONTAINER_NAME:-$(basename "$PROJECT")}${SESSION:+-$SESSION}"
 NAME="$(printf '%s' "$NAME" | tr -c 'a-zA-Z0-9_.-' '-' | sed 's/^[^a-zA-Z0-9]*//')"
-case "$cmd" in build|upgrade|ls|stats|images|prune|tg|login|net) ;;   # fleet commands work from any dir
+case "$cmd" in build|upgrade|ls|stats|images|prune|tg|login|net|doctor) ;;   # fleet commands work from any dir
   *) [ -n "$NAME" ] || die "can't make a container name from $PROJECT; set CONTAINER_NAME" ;; esac
 LIVE_DIR="$HOME/.devbox/mounts/$NAME"
 
@@ -167,11 +169,16 @@ mine() {
   [ "$owner" = "$PROJECT" ] || die "container '$NAME' belongs to ${owner:-something that is not a devbox}; set CONTAINER_NAME in $PROJECT/.devbox.conf or use -s NAME"
 }
 
+# The image's build inputs: the Dockerfile and what it COPYs. Their hash is a label on the image, so
+# `devbox doctor` can tell whether the image matches this checkout without comparing clocks.
+image_files() { echo Dockerfile; awk '/^COPY/ {for (i = 2; i < NF; i++) if ($i !~ /^--/) print $i}' "$DEVBOX_DIR/Dockerfile"; }
+image_inputs() { (cd "$DEVBOX_DIR" && image_files | xargs sha256sum) | sha256sum | cut -c1-16; }
+
 build() {
   local tag; tag="$IMAGE_REPO:$(date +%Y%m%d-%H%M)"
   docker build --build-arg BASE="$BASE" \
     ${CLAUDE_VERSION:+--build-arg CLAUDE_VERSION="$CLAUDE_VERSION"} \
-    --label devbox.image=1 -t "$tag" -t "$IMAGE" "$@" "$DEVBOX_DIR"
+    --label devbox.image=1 --label devbox.inputs="$(image_inputs)" -t "$tag" -t "$IMAGE" "$@" "$DEVBOX_DIR"
   echo "devbox: built $tag (= $IMAGE)"
 }
 
@@ -892,6 +899,119 @@ git_signing_note() {
   echo "        (unsigned commits in containers only) and devbox restart."
 }
 
+# --- doctor: what a first run needs, one line each, with the fix ---------------------------------
+D_RC=0
+d_ok()   { echo "  ok   $*"; }
+d_fail() { echo "  FAIL $*"; D_RC=1; }
+d_note() { echo "  --   $*"; }
+in_docker_group() { id -nG | tr ' ' '\n' | grep -qx docker; }
+
+# An image without the devbox.inputs label (built before doctor): built after the last commit to its files?
+image_by_date() {
+  local built made files=(); mapfile -t files < <(image_files)
+  built="$(date -d "$(docker image inspect -f '{{.Created}}' "$IMAGE")" +%s)"
+  made="$(git -C "$DEVBOX_DIR" log -1 --format=%ct -- "${files[@]}" 2>/dev/null || true)"
+  if [ -z "$made" ]; then d_note "image $IMAGE: can't tell whether it matches $DEVBOX_DIR (not a git clone): devbox upgrade to be sure"
+  elif [ "$made" -gt "$built" ]; then
+    d_fail "image $IMAGE is older than the last change to its files ($(git -C "$DEVBOX_DIR" log -1 --format='%cs %h %s' -- "${files[@]}")): devbox upgrade"
+  else d_ok "image $IMAGE built after the last change to its files"; fi
+}
+
+doctor() {
+  local docker=1 v have want owner envp m d n
+  echo "devbox doctor${NAME:+ for $NAME} ($PROJECT):"
+  if [ -f "$HOME/.config/devbox/default.conf" ]; then d_ok "machine settings: ~/.config/devbox/default.conf"
+  else d_note "no ~/.config/devbox/default.conf yet: the first devbox up asks (or devbox init)"; fi
+  if [ -n "$NAME" ]; then
+    if [ -f "$PROJECT/.devbox.conf" ]; then d_ok "project settings: .devbox.conf"
+    else d_note "no .devbox.conf yet: the first devbox up here asks (or devbox init)"; fi
+  fi
+
+  if ! command -v docker >/dev/null; then docker=0; d_fail "docker: not installed (README: Requirements)"
+  elif v="$(docker version -f '{{.Server.Version}}' 2>&1)"; then
+    d_ok "docker $v ($(if in_docker_group; then echo "you're in the docker group"; elif [ "$(id -u)" = 0 ]; then echo root; else echo "rootless or socket access"; fi))"
+  else
+    docker=0
+    if [[ $v != *"permission denied"* ]]; then d_fail "docker: daemon not reachable: $(grep -m1 . <<<"$v" || true)"
+    elif in_docker_group; then d_fail "docker: permission denied though you're in the docker group: log out and back in (or newgrp docker)"
+    else d_fail "docker: permission denied: sudo usermod -aG docker $(id -un), then log out and back in"; fi
+  fi
+
+  if [ $docker = 1 ]; then
+    if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then d_note "image $IMAGE not built yet: devbox build (devbox up builds it too)"
+    else
+      have="$(docker image inspect -f '{{index .Config.Labels "devbox.inputs"}}' "$IMAGE")"; want="$(image_inputs)"
+      if [ "$have" = "$want" ]; then d_ok "image $IMAGE matches $DEVBOX_DIR"
+      elif [ -z "$have" ] || [ "$have" = "<no value>" ]; then image_by_date
+      else d_fail "image $IMAGE was built from other Dockerfile/scripts than $DEVBOX_DIR has now: devbox upgrade"; fi
+    fi
+    if [ -n "$NAME" ] && exists; then
+      owner="$(label "$NAME" devbox.project)"
+      if [ "$owner" != "$PROJECT" ]; then
+        d_fail "container name $NAME is taken by ${owner:-a container that is not a devbox}: CONTAINER_NAME in .devbox.conf, or -s NAME"
+      else
+        [ "$(docker inspect -f '{{.Image}}' "$NAME")" = "$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null)" ] \
+          || d_note "$NAME runs an older image: devbox restart moves it to $IMAGE"
+        have="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$NAME" | sed -n 's/^DEVBOX_FIREWALL=//p')"
+        [ "${have:-0}" = "$FIREWALL" ] || d_note "$NAME runs with FIREWALL=${have:-0}: devbox restart applies FIREWALL=$FIREWALL"
+      fi
+    fi
+  fi
+
+  # Claude login: containers don't see the host's login unless CLAUDE_HOME=host.
+  if [ -n "$ENV_FILE" ] && grep -qs '^ANTHROPIC_API_KEY=.' "$ENV_FILE"; then d_ok "Claude: ANTHROPIC_API_KEY in $ENV_FILE"
+  elif [ "$CLAUDE_HOME" = host ]; then
+    if [ -s "$HOME/.claude/.credentials.json" ]; then d_ok "Claude login: ~/.claude (CLAUDE_HOME=host)"
+    else d_fail "Claude login: none in ~/.claude (CLAUDE_HOME=host): run claude on the host and /login"; fi
+  elif grep -qs '^CLAUDE_CODE_OAUTH_TOKEN=.' "$CLAUDE_LOGIN_ENV"; then d_ok "Claude login: token from devbox login ($CLAUDE_LOGIN_ENV)"
+  elif [ -s "$(claude_home)/.credentials.json" ]; then d_ok "Claude login: logged in inside a container ($(claude_home))"
+  else d_fail "Claude login: none for containers (CLAUDE_HOME=$CLAUDE_HOME): devbox login"; fi
+
+  if [ -f "$TG_STATE/.env" ] || [ -n "$TG_BOT" ]; then
+    tg_check | sed 's/^/  /' || D_RC=1
+  elif [ "$TG_DAEMON" = off ]; then d_note "Telegram: off (TG_DAEMON=off)"
+  else d_note "Telegram: not set up (optional): devbox tg setup"; fi
+
+  case "$FIREWALL" in
+    0)     d_note "network: FIREWALL=0, egress open; Claude runs with ${CLAUDE_ARGS:-default permissions}" ;;
+    1)     d_ok "network: FIREWALL=1, IP allowlist (allowlist.txt${ALLOW_DOMAINS:+ + ALLOW_DOMAINS}), resolved at container start" ;;
+    proxy) if [ $docker = 1 ] && proxy_running; then d_ok "network: FIREWALL=proxy, $PROXY_NAME running (devbox net denied: what it refused)"
+           else d_note "network: FIREWALL=proxy, $PROXY_NAME not running: devbox up starts it"; fi ;;
+  esac
+  if [ "$FIREWALL" != 0 ]; then
+    for d in $ALLOW_DOMAINS; do
+      [ "$FIREWALL" = proxy ] && [[ $d == .* ]] && continue   # a suffix for the proxy, not a host
+      timeout 5 getent hosts "${d#.}" >/dev/null 2>&1 || d_note "ALLOW_DOMAINS: ${d#.} doesn't resolve here (a typo?)"
+    done
+  fi
+
+  [ -n "$NAME" ] || { [ $D_RC = 0 ] && echo "Machine checks pass; run devbox doctor in a project for the rest."; return $D_RC; }
+  envp="$(env_prefix)"
+  if [ -d "$CONDA_ROOT" ]; then d_ok "conda: $CONDA_ROOT (mounted read-only)"
+  else d_note "conda: no $CONDA_ROOT (CONDA_ROOT in .devbox.conf if conda lives elsewhere)"; fi
+  if [ -n "$ENV_SETUP" ]; then
+    if [ ! -d "$envp" ]; then d_note "env $envp not built yet: devbox up (or devbox setup) builds it with ENV_SETUP"
+    elif env_current; then d_ok "env $envp, built by ENV_SETUP, deps unchanged"
+    else d_note "env $envp: $(env_files) changed since it was built: devbox setup (up/restart do it too)"; fi
+  elif [ "$CONDA_ENV" = base ]; then d_ok "env: conda base"
+  elif [ -d "$envp" ]; then d_ok "env $envp (CONDA_MODE=$CONDA_MODE)"
+  else d_fail "env $envp missing: CONDA_ENV in .devbox.conf, or ENV_SETUP to build one (devbox init)"; fi
+  for m in "${RO_MOUNTS[@]}" "${RW_MOUNTS[@]}"; do
+    [ -e "$m" ] || d_fail "mount $m missing (RO_MOUNTS/RW_MOUNTS in .devbox.conf): devbox up stops on it"
+  done
+  [ -z "$ENV_FILE" ] || [ -f "$ENV_FILE" ] || d_fail "ENV_FILE $ENV_FILE missing: devbox up stops on it"
+  if [ "$GPUS" != none ]; then
+    if ! n="$(nvidia-smi -L 2>/dev/null | grep -c '^GPU')"; then d_fail "GPUs: GPUS=$GPUS but nvidia-smi finds none: GPUS=none in .devbox.conf, or install the driver"
+    elif [ $docker = 1 ] && ! command -v nvidia-ctk >/dev/null && ! command -v nvidia-container-cli >/dev/null \
+         && ! docker info -f '{{json .Runtimes}}' 2>/dev/null | grep -q nvidia; then
+      d_fail "GPUs: $n, but no nvidia-container-toolkit for docker (README: Requirements)"
+    else d_ok "GPUs: $n (GPUS=$GPUS)"; fi
+  fi
+
+  if [ $D_RC = 0 ]; then echo "Nothing blocks devbox up."; else echo "Fix the FAIL lines, then run devbox doctor again."; fi
+  return $D_RC
+}
+
 up() {
   parse_opts "$@"; [ ${#REST[@]} -eq 0 ] || die "up: unexpected ${REST[*]}"
   fill_samples
@@ -934,11 +1054,11 @@ up() {
 }
 
 case "$cmd" in
-  build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net|ide|approvals|_job-notify|up|attach|sh|code|run|\
+  build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net|ide|approvals|doctor|_job-notify|up|attach|sh|code|run|\
   job|jobs|setup|restart|stop|down|logs|mount|umount) ;;
   *) usage >&2; die "unknown command '$cmd' (devbox help lists them)" ;;
 esac
-case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net|ide|approvals|_job-notify) ;; *) mine ;; esac
+case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net|ide|approvals|doctor|_job-notify) ;; *) mine ;; esac
 
 # First run on a terminal: menus instead of flags, then start over with the new settings.
 if [ "$cmd" = up ] && [ -t 0 ] && [ -t 1 ] && { [ ! -f "$HOME/.config/devbox/default.conf" ] || [ ! -f "$PROJECT/.devbox.conf" ]; }; then
@@ -1009,6 +1129,7 @@ case "$cmd" in
   up)      up "$@" ;;
   attach)  need; exec docker exec -it "$NAME" tmux attach -t claude ;;
   approvals) approvals_audit ;;
+  doctor)  doctor ;;
   sh)      need; exec docker exec -it -w "$PROJECT" "$NAME" sh -c 's="${DEVBOX_SHELL:-bash}"; command -v "$s" >/dev/null || s=bash; exec "$s" -l "$@"' sh "$@" ;;
   code)    # attached-container URI: hex of {"containerName":"/<name>"} + folder (same path inside)
     need; command -v code >/dev/null || die "no 'code' CLI here; in VS Code: Dev Containers: Attach to Running Container… → $NAME"

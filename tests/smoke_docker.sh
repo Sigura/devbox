@@ -45,6 +45,10 @@ for _ in $(seq 60); do ux tmux has-session -t claude 2>/dev/null && break; sleep
 if ux tmux has-session -t claude 2>/dev/null; then ok "tmux session up"; else
   fail "tmux session up"; docker logs "$NAME"; done_; fi
 
+out="$("$DEVBOX" doctor 2>&1 || true)"
+has "doctor: docker reachable" "$out" "ok   docker "
+grep -q '^  ok   image devbox-claude:latest \(matches\|built after\)' <<<"$out" && ok "doctor: image current" || fail "doctor: image current: $out"
+eq "doctor: container as configured" "$(grep -c 'runs with FIREWALL\|is taken by' <<<"$out" || true)" 0
 eq "container runs as host user" "$(ux id -un)" "$(id -un)"
 eq "tmux server runs as host user" "$(docker exec "$NAME" ps -eo uid=,comm= | awk '$2 ~ /^tmux/ {print $1}' | sort -u)" "$(id -u)"
 eq "HOME owned by user" "$(docker exec "$NAME" stat -c %u "$HOME")" "$(id -u)"
