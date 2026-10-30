@@ -68,15 +68,16 @@ out="$(printf '\n\n' | bash "$ROOT/telegram/tg-setup.sh" 2>&1)" || fail "re-run 
 eq "re-run: one install only" "$(grep -c 'plugin install' "$STUB_DIR/claude.log")" 1
 eq "re-run: settings unchanged" "$(cat "$HOME/.claude/settings.json")" "$before"
 has "re-run: hooks already there" "$out" "already there"
-# Pair another (y), but the account that writes is paired already: says so and stops waiting.
+eq "re-run: no waiting" "$(grep -c "waiting up to" <<<"$out" || true)" 0
+# Pair another (n to keeping them), but the account that writes is paired already: says so and stops waiting.
 rm -f "$STUB_DIR/sent"
-out="$(printf '\ny\n' | bash "$ROOT/telegram/tg-setup.sh" 2>&1)" || fail "re-pair exit: $out"
+out="$(printf '\nn\n' | bash "$ROOT/telegram/tg-setup.sh" 2>&1)" || fail "re-pair exit: $out"
 has "paired account: stops waiting" "$out" "Ada (@ada) is paired already; stopped waiting"
 has "waiting: Ctrl-C explained" "$out" "Ctrl-C stops waiting; setup goes on"
 eq "paired account: not added twice" "$(jq -c .allowFrom "$STATE/access.json")" '["555"]'
 has "paired account: setup finished" "$out" "already there"
 # Ctrl-C while waiting ends only the wait: setup finishes (hooks step, exit 0).
-out="$(printf '\ny\n' | STUB_SLOW=1 timeout --preserve-status -s INT 3 bash "$ROOT/telegram/tg-setup.sh" 2>&1)" && ok "Ctrl-C: setup exits 0" || fail "Ctrl-C: setup exits 0: $out"
+out="$(printf '\nn\n' | STUB_SLOW=1 timeout --preserve-status -s INT 3 bash "$ROOT/telegram/tg-setup.sh" 2>&1)" && ok "Ctrl-C: setup exits 0" || fail "Ctrl-C: setup exits 0: $out"
 has "Ctrl-C: says so" "$out" "stopped waiting"
 has "Ctrl-C: hooks step still runs" "$out" "already there"
 eq "Ctrl-C: no timeout message" "$(grep -c 'timed out' <<<"$out" || true)" 0
