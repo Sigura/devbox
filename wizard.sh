@@ -344,8 +344,8 @@ wizard_project() {
   if w_flag conda_env || w_flag env_setup; then
     env="${ANS[conda_env]:-new}"
     [ "$env" != new ] || { env="$path"; setup="${ANS[env_setup]:-$(w_setup_guess)}"; }
-  elif command -v conda >/dev/null; then
-    mapfile -t envs < <(conda env list 2>/dev/null | awk '!/^#/ && NF && $1 !~ /^\// {print $1}')
+  elif [ -n "$CONDA_BIN" ]; then
+    mapfile -t envs < <("$CONDA_BIN" env list 2>/dev/null | awk '!/^#/ && NF && $1 !~ /^\// {print $1}')
     def=0; for i in "${!envs[@]}"; do [ "${envs[$i]}" = "${CONDA_DEFAULT_ENV:-}" ] && def=$((i + 1)); done
     # No active env to reuse, but the project lists its deps: building its own env is the better default.
     [ "$def" -gt 0 ] || { if [ -n "$deps" ]; then def=$((${#envs[@]} + 1)); else def=1; fi; }
@@ -360,6 +360,12 @@ wizard_project() {
         else setup="$(w_setup_guess)"; fi
       fi
     fi
+  elif [[ " $deps " == *" environment.y"* ]]; then
+    w_note "The project has an environment.yaml, but no conda was found on this machine (on PATH, \$CONDA_EXE,"
+    # shellcheck disable=SC2088  # literal ~ in a message
+    w_note "~/miniforge3, ~/miniconda3, ~/anaconda3, /opt/conda, ...). The env is built with the host's conda:"
+    w_note "install Miniforge (github.com/conda-forge/miniforge) and run devbox init again, or put"
+    w_note "CONDA_ROOT=<your conda folder> in $GLOBAL_CONF. For now the container uses system Python."
   else
     w_note "no conda found: the container uses system Python"
   fi

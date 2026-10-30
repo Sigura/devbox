@@ -200,7 +200,19 @@ PROJECT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 
 # --- config: defaults < ~/.config/devbox/default.conf < <project>/.devbox.conf ----------------
 GLOBAL_CONF="$HOME/.config/devbox/default.conf"
-CONDA_ROOT="${CONDA_ROOT:-$(conda info --base 2>/dev/null || echo "$HOME/miniconda3")}"
+# The host's conda: on PATH, or where `conda init` points ($CONDA_EXE; in zsh and fish `conda` is a
+# shell function this bash script can't see), or a usual install folder.
+CONDA_DIRS="$HOME/miniforge3 $HOME/miniconda3 $HOME/anaconda3 $HOME/mambaforge $HOME/miniconda $HOME/anaconda
+  /opt/conda /opt/miniforge3 /opt/miniconda3 /opt/anaconda3"
+conda_root_guess() {
+  local c d
+  for c in "$(command -v conda 2>/dev/null)" "${CONDA_EXE:-}"; do
+    [ -n "$c" ] && [ -x "$c" ] && d="$("$c" info --base 2>/dev/null)" && [ -n "$d" ] && { echo "$d"; return; }
+  done
+  for d in $CONDA_DIRS; do [ -x "$d/bin/conda" ] && { echo "$d"; return; }; done
+  echo "$HOME/miniconda3"
+}
+CONDA_ROOT="${CONDA_ROOT:-$(conda_root_guess)}"
 CONDA_ENV="${CONDA_DEFAULT_ENV:-base}"   # env name under $CONDA_ROOT/envs, or an absolute path (prefix env)
 CONDA_MODE=ro            # ro: Claude can't break the env; rw: env dir writable (pip install)
 ENV_SETUP=""             # command that builds CONDA_ENV (a path) in a one-off container, e.g.
@@ -254,6 +266,8 @@ ROLE_TEMPLATES=( "ml=git@github.com:smile2impress/ml2danlapko-agent-template.git
 # shellcheck disable=SC1090
 for f in "$GLOBAL_CONF" "$PROJECT/.devbox.conf"; do [ -f "$f" ] && . "$f"; done
 case "$FIREWALL" in 0|1|proxy) ;; *) die "FIREWALL must be 0, 1 or proxy" ;; esac
+CONDA_BIN="$CONDA_ROOT/bin/conda"   # empty: no conda on this machine
+[ -x "$CONDA_BIN" ] || CONDA_BIN="$(command -v conda 2>/dev/null || true)"
 # Never ask by default: the container is the safety net. With open egress, Claude would send data
 # anywhere unasked, so FIREWALL=0 keeps asking before commands unless CLAUDE_ARGS says otherwise.
 if [ -z "${CLAUDE_ARGS+x}" ]; then
@@ -1296,6 +1310,8 @@ doctor() {
   [ -n "$NAME" ] || { [ $D_RC = 0 ] && echo "Machine checks pass; run devbox doctor in a project for the rest."; return $D_RC; }
   envp="$(env_prefix)"
   if [ -d "$CONDA_ROOT" ]; then d_ok "conda: $CONDA_ROOT (mounted read-only)"
+  elif [[ " $(env_files) " == *" environment.y"* ]]; then
+    d_fail "conda: none found, but the project has $(cd "$PROJECT" && ls environment.y*ml | head -1): install Miniforge (github.com/conda-forge/miniforge), or CONDA_ROOT=<your conda folder> in ~/.config/devbox/default.conf"
   else d_note "conda: no $CONDA_ROOT (CONDA_ROOT in .devbox.conf if conda lives elsewhere)"; fi
   if [ -n "$ENV_SETUP" ]; then
     if [ ! -d "$envp" ]; then d_note "env $envp not built yet: devbox up (or devbox setup) builds it with ENV_SETUP"

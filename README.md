@@ -277,6 +277,12 @@ URL. Press `c` to copy it, open it in the profile you want, and paste the code t
 Claude's prompt. Both ways stay open until one finishes, so ignore or close the first tab.
 
 ## Project env (conda or uv)
+The image has no conda of its own: conda envs use, and are built with, the host's conda. devbox
+finds it on `PATH`, at `$CONDA_EXE` (set by `conda init`; in zsh and fish `conda` is a shell
+function that scripts don't see), or in the usual folders (`~/miniforge3`, `~/miniconda3`,
+`~/anaconda3`, `/opt/conda`, …). Elsewhere: `CONDA_ROOT=<folder>` in `~/.config/devbox/default.conf`.
+`devbox doctor` fails when a project has an `environment.yaml` and no conda was found.
+
 Two ways to give the container a Python env:
 - **Reuse a host env** (`CONDA_ENV=perfectsmile`): `$CONDA_ROOT` is mounted read-only at its path.
   Nothing to build, but the env must already exist on this machine.
