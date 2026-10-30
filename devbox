@@ -1157,6 +1157,9 @@ conda_install() {
   mkdir -p "$STATE_DIR"; echo "$url" > "$STATE_DIR/$CONDA_VOL.installed"
   echo "devbox: devbox's conda ready (volume $CONDA_VOL)" >&2
 }
+# docker exec as you: the image has no USER, so a bare exec is root (in the bounding set: NET_ADMIN,
+# CHOWN) and can't write your ~/.claude (no DAC_OVERRIDE) or see your tmux socket.
+ux() { docker exec -u "$(id -u):$(id -g)" "$@"; }
 # jq on the host, or the image's.
 json_query() { if command -v jq >/dev/null; then jq -r "$@"; else docker run --rm -i --entrypoint jq "$IMAGE" -r "$@"; fi; }
 
@@ -1893,7 +1896,7 @@ case "$cmd" in
                 echo "devbox: restarting $NAME so it gets them (Claude continues)"
                 exec "$SELF" ${SESSION:+-s "$SESSION"} restart
               fi ;;
-      sync)   need; docker exec "$NAME" devbox-ide-sync && echo "devbox: synced; log: ~/.cache/devbox-ide-sync.log in the container" ;;
+      sync)   need; ux "$NAME" devbox-ide-sync && echo "devbox: synced; log: ~/.cache/devbox-ide-sync.log in the container" ;;
       *)      die "ide list|import FILE|code|cursor|sync" ;;
     esac ;;
   ls)      ls_boxes ;;
@@ -1918,11 +1921,11 @@ case "$cmd" in
   stop)    docker stop "$NAME" >/dev/null && echo "devbox: stopped $NAME (devbox up to start)" ;;
   up)      up ;;
   attach)  need   # a container just started gets its tmux session in a moment
-           for _ in $(seq 30); do docker exec "$NAME" tmux has-session -t claude 2>/dev/null && break; sleep 1; done
-           exec docker exec -it "$NAME" tmux attach -t claude ;;
+           for _ in $(seq 30); do ux "$NAME" tmux has-session -t claude 2>/dev/null && break; sleep 1; done
+           ux -it "$NAME" tmux attach -t claude ;;
   approvals) approvals_audit ;;
   doctor)  doctor ;;
-  sh)      need; exec docker exec -it -w "$PROJECT" "$NAME" sh -c 's="${DEVBOX_SHELL:-bash}"; command -v "$s" >/dev/null || s=bash; exec "$s" -l "$@"' sh "$@" ;;
+  sh)      need; ux -it -w "$PROJECT" "$NAME" sh -c 's="${DEVBOX_SHELL:-bash}"; command -v "$s" >/dev/null || s=bash; exec "$s" -l "$@"' sh "$@" ;;
   code)    # attached-container URI: hex of {"containerName":"/<name>"} + folder (same path inside)
     need; command -v code >/dev/null || die "no 'code' CLI here; in VS Code: Dev Containers: Attach to Running Container… → $NAME"
     hex="$(printf '{"containerName":"/%s"}' "$NAME" | od -An -tx1 | tr -d ' \n')"
@@ -1931,7 +1934,7 @@ case "$cmd" in
     need; [ "${1:-}" = -- ] && shift; [ $# -gt 0 ] || die "run -- CMD..."
     ts="$(date +%Y%m%d-%H%M%S)"; log="$PROJECT/.devbox/logs/job-$ts.log"; mkdir -p "$(dirname "$log")"
     # bash runs it directly (several args: tmux doesn't go through LOGIN_SHELL, which may be fish)
-    docker exec "$NAME" tmux new-window -d -n "job-$ts" -c "$PROJECT" \
+    ux "$NAME" tmux new-window -d -n "job-$ts" -c "$PROJECT" \
       bash -c "bash -lc $(printf '%q' "$(printf '%q ' "$@") 2>&1 | tee $(printf '%q' "$log")"); exec bash -l"
     echo "devbox: job-$ts started, log: $log" ;;
   restart) docker rm -f "$NAME" >/dev/null 2>&1 || true; RESUME="${RESUME:---continue}"; up ;;

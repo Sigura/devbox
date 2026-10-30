@@ -91,6 +91,8 @@ has "up: stopped box on old image remade" "$out" "beta-exp was made with an olde
 grep -q '^docker rm -f beta-exp' "$STUB_LOG" && ok "up: old box removed" || fail "up: old box removed"
 : > "$STUB_LOG"; out="$(cd "$T/beta" && "$DEVBOX" -s exp attach 2>&1 </dev/null || true)"
 has "attach: starts a stopped box" "$out" "beta-exp is not running; starting it"
+# as you, not the image's root: root can't write ~/.claude (EACCES) or see your tmux socket
+has "attach: tmux as your uid" "$(cat "$STUB_LOG")" "docker exec -u $(id -u):$(id -g) -it beta-exp tmux attach -t claude"
 : > "$STUB_LOG"; out="$("$DEVBOX" -n alpha up 2>&1 </dev/null || true)"
 eq "up: a running box is not remade" "$(grep -c '^docker rm' "$STUB_LOG" || true)" 0
 done_

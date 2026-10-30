@@ -79,5 +79,5 @@ has "run: command for bash -c" "$(cat "$STUB_LOG")" " -c $T/proj bash -c bash -l
 # devbox sh: the container's login shell, extra args passed on.
 export STUB_RUNNING="$T/proj"; : > "$STUB_LOG"
 "$DEVBOX" sh -c true >/dev/null 2>&1 || true
-has "sh runs the login shell" "$(cat "$STUB_LOG")" "docker exec -it -w $T/proj proj sh -c s=\"\${DEVBOX_SHELL:-bash}\"; command -v \"\$s\" >/dev/null || s=bash; exec \"\$s\" -l \"\$@\" sh -c true"
+has "sh runs the login shell" "$(cat "$STUB_LOG")" "docker exec -u $(id -u):$(id -g) -it -w $T/proj proj sh -c s=\"\${DEVBOX_SHELL:-bash}\"; command -v \"\$s\" >/dev/null || s=bash; exec \"\$s\" -l \"\$@\" sh -c true"
 done_
