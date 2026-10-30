@@ -1502,6 +1502,29 @@ d_ssh() {
 }
 
 # CPU, memory, and the disk Docker keeps images and devbox's volumes on.
+# Docker versions: clients newer than the daemon here (a laptop's, through a docker context) stop at
+# "client version X is too new. Maximum supported API version is Y": Docker 29 clients (API 1.52)
+# don't step down below API 1.44 (Docker 25). And docker-ce built for another release than this OS
+# means Docker's apt repository was left behind by an OS upgrade, so apt never upgrades Docker.
+# DEVBOX_OS_RELEASE: tests.
+DOCKER_MIN_API=1.44
+d_docker_versions() {
+  local api pkg built os ctx
+  api="$(docker version -f '{{.Server.APIVersion}}' 2>/dev/null || true)"
+  if [ -n "$api" ] && [ "$(printf '%s\n' "$api" "$DOCKER_MIN_API" | sort -V | head -1)" != "$DOCKER_MIN_API" ]; then
+    d_note "docker API $api here: current Docker clients (29+, e.g. a laptop's through a docker context) refuse it (\"client version … is too new\"): upgrade Docker here (README: Docker versions)"
+  elif [ -n "$api" ]; then
+    ctx="$(hostname -s)"
+    d_info "docker API $api here (a laptop's client against it: docker --context $ctx version there; README: Docker versions)"
+  fi
+  pkg="$(dpkg-query -W -f '${Version}' docker-ce 2>/dev/null || true)"
+  os="$(sed -n 's/^VERSION_CODENAME=//p' "${DEVBOX_OS_RELEASE:-/etc/os-release}" 2>/dev/null | tr -d '"' || true)"
+  built="${pkg##*[-~]}"
+  if [ -n "$pkg" ] && [ -n "$os" ] && [[ $pkg == *ubuntu* || $pkg == *debian* ]] && [ "$built" != "$os" ]; then
+    d_note "docker-ce $pkg is built for $built, this is $os: Docker's apt repository still points at $built (an OS upgrade?), so apt never upgrades Docker: point it at $os (README: Docker versions)"
+  fi
+}
+
 d_resources() {
   local mt ma load root free size
   mt="$(awk '/^MemTotal:/ {printf "%.0f", $2 / 1048576}' /proc/meminfo 2>/dev/null)"
@@ -1636,6 +1659,7 @@ doctor() {
   if docker_check; then
     d_ok "docker $DOCKER_V ($(if in_docker_group; then echo "you're in the docker group"; elif [ "$(id -u)" = 0 ]; then echo root; else echo "rootless or socket access"; fi))"
   else docker=0; d_fail "$DOCKER_ERR"; fi
+  [ $docker = 0 ] || d_docker_versions
 
   if [ $docker = 1 ]; then
     if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then d_note "image $IMAGE not built yet: devbox up builds it"

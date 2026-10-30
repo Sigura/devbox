@@ -13,7 +13,7 @@ case "$1 ${2:-}" in
   "info "*)    echo "${STUB_OS:-Ubuntu 24.04}" ;;
   "run "*)     [ -z "$STUB_NOIPSET" ] || exit 1 ;;
   "version "*) [ -z "$STUB_DENIED" ] || { echo "permission denied while trying to connect to the Docker daemon socket" >&2; exit 1; }
-               echo 27.0 ;;
+               case "$*" in *APIVersion*) echo "${STUB_API:-1.47}" ;; *) echo 27.0 ;; esac ;;
   "image inspect")
     case "$*" in
       *devbox.inputs*) echo "${STUB_INPUTS:-<no value>}" ;;
@@ -48,6 +48,7 @@ STUB_INPUTS="$(sed -n 's/.*--label devbox.inputs=\([0-9a-f]*\) .*/\1/p' "$STUB_L
 eq "build labels inputs" "${#STUB_INPUTS}" 16
 out="$("$DEVBOX" doctor 2>&1)" && fail "no login: exit 1" || ok "no login: exit 1"
 has "docker version" "$out" "ok   docker 27.0"
+has "docker API: laptop check" "$out" "info docker API 1.47 here (a laptop's client against it: docker --context "
 has "image matches" "$out" "ok   image devbox-claude:latest matches"
 has "project settings" "$out" "ok   project settings: .devbox.conf"
 has "login missing" "$out" "FAIL Claude login: none for containers (CLAUDE_HOME=devbox): devbox login"
@@ -70,6 +71,15 @@ out="$(STUB_INPUTS="" STUB_CREATED=2000-01-01T00:00:00Z "$DEVBOX" doctor 2>&1 ||
 has "unlabelled old image" "$out" "older than the last change to its files"
 out="$(STUB_INPUTS="" STUB_CREATED=2999-01-01T00:00:00Z "$DEVBOX" doctor 2>&1 || true)"
 has "unlabelled new image" "$out" "ok   image devbox-claude:latest built after the last change"
+
+# Docker too old for current clients; docker-ce from another release's repository (left by an OS upgrade).
+printf '#!/bin/sh\n[ -n "$STUB_PKG" ] && echo "$STUB_PKG" || exit 1\n' > "$T/bin/dpkg-query"; chmod +x "$T/bin/dpkg-query"
+printf 'VERSION_CODENAME=noble\n' > "$T/os-release"
+out="$(STUB_API=1.41 STUB_PKG='5:20.10.17~3-0~ubuntu-focal' DEVBOX_OS_RELEASE="$T/os-release" "$DEVBOX" doctor 2>&1 || true)"
+has "docker API too old" "$out" "--   docker API 1.41 here: current Docker clients (29+"
+has "docker-ce for another release" "$out" "docker-ce 5:20.10.17~3-0~ubuntu-focal is built for focal, this is noble"
+out="$(STUB_API=1.56 STUB_PKG='5:29.9.2-1~ubuntu.24.04~noble' DEVBOX_OS_RELEASE="$T/os-release" "$DEVBOX" doctor 2>&1 || true)"
+eq "docker current: no notes" "$(grep -cE 'built for|refuse it' <<<"$out" || true)" 0
 
 out="$(STUB_DENIED=1 "$DEVBOX" doctor 2>&1 || true)"
 has "docker denied" "$out" "FAIL docker: permission denied"

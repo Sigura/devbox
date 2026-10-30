@@ -45,6 +45,8 @@ from VS Code.
 - A Linux workstation with Docker (your user in the `docker` group, or rootless Docker), or
   Windows with WSL2: see [Windows and WSL2](#windows-and-wsl2).
 - [nvidia-container-toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/) for GPUs.
+- To reach the containers from a laptop's Docker client, Docker 25 or newer on the workstation
+  ([Docker versions](#docker-versions-workstation-and-laptop)).
 - No conda needed: devbox installs its own when a project needs one ([Project env](#project-env-conda-or-uv)).
   Your conda, if you have one, isn't used or changed.
 - A Claude login in `~/.claude`. Claude Code itself doesn't need to be installed on the host: the
@@ -113,7 +115,7 @@ are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every set
 | `devbox mount SRC [rw]` / `umount NAME` | live-mount a folder at `/mnt/devbox/<name>` (sudo) |
 | `devbox ide list` / `import FILE\|code\|cursor` / `sync` | editor extensions for the container: show / add from a shared list or your editor's / install now |
 | `devbox restart [--rebuild] [setup flags]` / `stop` / `down` | recreate with `--continue`, so changed settings apply / stop / remove (history stays in `~/.claude`) |
-| `devbox doctor` | what a first run needs, one line each: Docker access, image vs this checkout, Claude login, Telegram (`tg check`), firewall/proxy, conda env, mounts, GPUs. Each FAIL names its fix; exit 1 if any. `info` lines: the sshd port for VS Code Remote-SSH, the `docker context create` line for VS Code on a laptop, the `ssh -t … devbox attach` line for a terminal on another machine, what to check when Telegram channels are refused, CPUs/load/memory, free disk where Docker keeps images and volumes, each GPU's memory and load and which devbox containers have it, which host GPU is `cuda:N` in the containers (and, while running, what the container sees), the container's and jobs' CPU and memory, forwarded ports (or one taken on the host), the project's Telegram topic and job notices, every devbox container running or stopped (this project's in bold) |
+| `devbox doctor` | what a first run needs, one line each: Docker access, image vs this checkout, Claude login, Telegram (`tg check`), firewall/proxy, conda env, mounts, GPUs. Each FAIL names its fix; exit 1 if any. `info` lines: the sshd port for VS Code Remote-SSH, the `docker context create` line for VS Code on a laptop, Docker's API version (and a warning when it's too old for current clients, or when `docker-ce` comes from another Ubuntu release's repository), the `ssh -t … devbox attach` line for a terminal on another machine, what to check when Telegram channels are refused, CPUs/load/memory, free disk where Docker keeps images and volumes, each GPU's memory and load and which devbox containers have it, which host GPU is `cuda:N` in the containers (and, while running, what the container sees), the container's and jobs' CPU and memory, forwarded ports (or one taken on the host), the project's Telegram topic and job notices, every devbox container running or stopped (this project's in bold) |
 | `devbox help` / `help CMD` / `CMD --help` | every command, with its options / just the lines about CMD |
 | `devbox --version` | this checkout's commit, and whether the image was built from it |
 
@@ -263,7 +265,8 @@ container and no port to open. You SSH to the host, on its usual port, and reach
   marks the active one. `docker context use` is global for your user; to target the workstation
   without switching, use `docker --context workstation ps` for one command, or
   `export DOCKER_CONTEXT=workstation` in one shell. `devbox doctor` on the workstation prints the
-  `docker context create` line for it.
+  `docker context create` line for it. `client version … is too new`: the workstation's Docker is
+  older than the laptop's client ([Docker versions](#docker-versions-workstation-and-laptop)).
 - **VS Code, the other way:** *Remote-SSH: Connect to Host…* → `you@workstation`, then in that
   window's integrated terminal `cd` to the project and run `devbox code` (or *Dev Containers: Attach
   to Running Container…*). The `code` command exists only in VS Code's own terminal, not in a plain
@@ -536,6 +539,36 @@ devbox up --data /mnt/ml2datasets/diseases --port 6006   # lists grow: one more 
 3. **[`devbox-rules.md`](devbox-rules.md)**, the container defaults. These apply only where the two
    above say nothing. Use `CLAUDE_RULES=none` or `CLAUDE_RULES=/path/to/rules.md` in
    `.devbox.conf` to replace them.
+
+## Docker versions (workstation and laptop)
+With a Docker context, your laptop's Docker client talks to the workstation's Docker daemon, so the
+two have to be close enough in version. A client newer than the daemon can handle stops with:
+```
+Error response from daemon: client version 1.52 is too new. Maximum supported API version is 1.41
+```
+Docker 29 clients don't step down below API 1.44 (Docker 25). `devbox doctor` on the workstation
+shows its API version and warns when it's older than that. To compare both ends, run on the laptop:
+```bash
+docker --context workstation version --format '{{.Client.Version}} (API {{.Client.APIVersion}}) → {{.Server.Version}} (API {{.Server.APIVersion}})'
+```
+**Fix: upgrade Docker on the workstation** (the containers stop while Docker restarts; images, volumes
+and `~/.claude` stay; `devbox up` afterwards). On Ubuntu, from Docker's apt repository:
+1. `doctor` also warns when `docker-ce` is built for another Ubuntu release than the one running
+   (`…~ubuntu-focal` on 24.04 "noble"): an OS upgrade left Docker's repository behind, so apt never
+   offered a newer Docker. Remove the old entry (`grep -rn download.docker.com /etc/apt/sources.list
+   /etc/apt/sources.list.d/`) and add the current one as in
+   [Docker's install guide](https://docs.docker.com/engine/install/ubuntu/).
+2. `sudo apt-get update && sudo apt-get install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin`
+   (remove Ubuntu's `docker-compose-v2` and the retired `docker-scan-plugin` first if you have them).
+3. GPUs: `sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker`.
+4. `devbox doctor`, then `devbox up` in each project.
+
+**Stopgap on the laptop**, when the workstation can't be upgraded yet: pin the client's API to the
+daemon's, for example `DOCKER_API_VERSION=1.41 docker --context workstation ps`. VS Code started
+from the desktop doesn't see your shell's variables, so give Dev Containers a wrapper:
+`printf '#!/bin/sh\nDOCKER_API_VERSION=1.41 exec /usr/bin/docker "$@"\n' > ~/bin/docker-ws && chmod +x ~/bin/docker-ws`,
+then `"dev.containers.dockerPath": "/home/you/bin/docker-ws"` in your user settings. A client may
+refuse a version that old; then install an older Docker client on the laptop.
 
 ## Windows and WSL2
 devbox runs inside a WSL2 distro (Ubuntu) as on Linux; `devbox doctor` checks the points below.
