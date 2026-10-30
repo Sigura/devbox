@@ -282,15 +282,17 @@ wizard_project() {
   mapfile -t rw < <(w_paths "Writable folder for outputs, e.g. full dataset builds")
 
   local samples="" sglob='*' sseed="" sanon=""
-  if w_yn "Fill inputs/samples with random samples from a dataset to develop on?" N; then
+  if w_yn "Fill inputs/samples with samples from a dataset to develop on?" N; then
     local sdir n last=""
     [ ${#ro[@]} -eq 0 ] || last="${ro[${#ro[@]}-1]}"
     sdir="$(w_ask "Dataset folder" "$last")"; sdir="${sdir/#\~/$HOME}"
     if [ -d "$sdir" ]; then
-      n="$(w_num "How many samples" 100)"
+      while n="$(w_ask "How many random samples (Enter for all)")"; [ -n "$n" ] && ! [[ $n =~ ^[0-9]+$ && $n -gt 0 ]]; do
+        w_note "enter a whole number, e.g. 100, or Enter for all"
+      done
       sglob="$(w_ask "Which entries count as a sample (glob)" '*')"
       sseed="$(w_ask "Seed, so everyone gets the same pick (Enter for random)")"
-      samples="$(readlink -f "$sdir"):$n"
+      samples="$(readlink -f "$sdir")${n:+:$n}"
       w_note "Anything Claude reads goes to the API. Patient data must be anonymised first."
       if [[ $(readlink -f "$sdir")/ != "$PROJECT"/* ]] \
          && [[ "$(w_pick "How should Claude see these samples?" 1 \

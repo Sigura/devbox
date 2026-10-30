@@ -60,7 +60,7 @@ ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com
 # APPROVALS=allow               # what still asks (ask rules, guard hooks, flagged rm): allow | deny | ask
 #                               # default auto = allow with --dangerously-skip-permissions; see devbox approvals
 
-# Random samples to develop on: N top-level entries of each DIR -> inputs/samples/<DIR name>/
+# Samples to develop on: the top-level entries of each DIR (DIR:N: N random ones) -> inputs/samples/<DIR name>/
 # (symlinks; DIR is mounted ro automatically). Kept across restarts; `devbox up --samples-refresh` re-picks.
 # Real patient data: point this at an anonymised dataset, see README 3.2.
 SAMPLES=( /mnt/ml2datasets/anonymised/txp:100 )

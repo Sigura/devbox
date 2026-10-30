@@ -45,7 +45,7 @@ answers=(
   1          # data: ds1
   "$T/extra" ""            # another ro folder, done
   "$T/out new" y ""        # writable folder (created), done
-  y "$T/data/ds1" 5 '*.txp' 7   # samples
+  y "$T/data/ds1" abc 5 '*.txp' 7   # samples (abc: asked again)
   1 'cp -r "$1" "$2"'            # anonymised copies, with this command
   6006       # port
   ""         # no secrets file
@@ -103,7 +103,7 @@ answers=(
   ""         # build command: the suggested one
   ""         # read-only
   "" "" "" ""   # siblings, data, another ro, writable: none
-  n          # samples: no
+  y "$T/data/ds1" "" "" "" 2   # samples: Enter = all entries, any name, no seed, links
   ""         # port
   ""         # secrets
   all        # suggested domains: Gemini and S3
@@ -118,6 +118,7 @@ has "bucket suggested" "$out" "S3 buckets ml2datasets"
 ( f0=$FAILS; . "$p/.devbox.conf"
   eq "env path" "$CONDA_ENV" "$HOME/.devbox/envs/smile/env"
   eq "env read-only" "$CONDA_MODE" ro
+  eq "samples: all entries" "${SAMPLES[*]}" "$T/data/ds1"
   eq "build command" "$ENV_SETUP" 'conda env create -p "$DEVBOX_ENV" -f environment.yaml && "$DEVBOX_ENV/bin/pip" install -r requirements-dev.txt'
   eq "domains" "$ALLOW_DOMAINS" "generativelanguage.googleapis.com s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com"
   exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))

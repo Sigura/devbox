@@ -10,7 +10,7 @@
 #   devbox [-s NAME] up [--continue|--resume ID] [SAMPLE OPTS]
 #                                                   create/start the container, claude runs in tmux
 #   devbox samples DIR[:N] [SAMPLE OPTS]            only (re)fill the samples, no container
-#     SAMPLE OPTS: --samples DIR[:N] (repeatable)   N random entries of DIR -> inputs/samples/<DIR name>
+#     SAMPLE OPTS: --samples DIR[:N] (repeatable)   all entries of DIR (N given: N random ones) -> inputs/samples/<DIR name>
 #                  --samples-n N  --samples-glob '*.txp'  --samples-seed S  --samples-copy  --samples-refresh
 #   devbox [-s NAME] attach                         attach to tmux (detach: C-b d)
 #   devbox [-s NAME] sh                             login shell (LOGIN_SHELL) with conda env
@@ -191,7 +191,7 @@ PROTECT_PLUGINS=1        # also ~/.claude/plugins ro; set 0 if a plugin must wri
 PLUGINS_RW="telegram@claude-plugins-official"   # get a private writable copy per container (bun install writes)
 BASE=""
 SAMPLES=()               # "DIR[:N]" entries, e.g. "/mnt/ml2datasets/segm:100"
-SAMPLES_N=100            # default N
+SAMPLES_N=""             # default N; empty: all entries
 SAMPLES_GLOB='*'         # what counts as one sample at the top of DIR: '*.txp', 'case_*', ...
 SAMPLES_DEST=inputs/samples   # relative to the project; kept out of git via .git/info/exclude
 SAMPLES_SEED=""          # empty: random; set it for a reproducible pick
@@ -341,7 +341,7 @@ prune() {
   fi
 }
 
-# Fills $SAMPLES_DEST/<DIR name>/ with N random top-level entries of DIR and writes SAMPLES.txt
+# Fills $SAMPLES_DEST/<DIR name>/ with the top-level entries of DIR (N random ones when N is set) and writes SAMPLES.txt
 # (source, seed, picked names) so the pick can be reproduced and the full run can find the dataset.
 # Deterministic byte stream for shuf, so a seed reproduces the same pick (mawk's srand ignores seeds).
 seeded() { openssl enc -aes-256-ctr -pass pass:"$1" -nosalt </dev/zero 2>/dev/null || yes "$1"; }
@@ -357,10 +357,13 @@ sample() {
   else
     [ -e "$dest" ] && [ ! -f "$dest/SAMPLES.txt" ] && [ -n "$(ls -A "$dest")" ] \
       && die "samples: $dest exists and was not made by devbox; refusing to overwrite"
-    seed="${SAMPLES_SEED:-$((RANDOM * 32768 + RANDOM))}"
     local all=(); mapfile -t all < <(find "$src" -mindepth 1 -maxdepth 1 -name "$SAMPLES_GLOB" ! -name '.*' -printf '%f\n' | LC_ALL=C sort)
     total=${#all[@]}; [ "$total" -gt 0 ] || die "samples: nothing matches '$SAMPLES_GLOB' in $src"
-    local picks=(); mapfile -t picks < <(printf '%s\n' "${all[@]}" | shuf -n "$n" --random-source=<(seeded "$seed"))
+    local picks=("${all[@]}")
+    if [ -n "$n" ]; then
+      seed="${SAMPLES_SEED:-$((RANDOM * 32768 + RANDOM))}"
+      mapfile -t picks < <(printf '%s\n' "${all[@]}" | shuf -n "$n" --random-source=<(seeded "$seed"))
+    else seed=-; fi
     local mode=symlink
     if [ -n "$SAMPLES_ANONYMIZE" ]; then mode=anonymized; elif [ "$SAMPLES_COPY" = 1 ]; then mode=copy; fi
     rm -rf "$dest"; mkdir -p "$dest"
@@ -417,7 +420,7 @@ parse_opts() {
     esac
     shift
   done
-  [[ $SAMPLES_N == +([0-9]) ]] || die "--samples-n needs a number"
+  [[ -z $SAMPLES_N || $SAMPLES_N == +([0-9]) ]] || die "--samples-n needs a number"
 }
 
 fill_samples() { local s; for s in "${SAMPLES[@]}"; do sample "$s"; done; }

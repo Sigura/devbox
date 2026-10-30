@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# devbox samples: random pick, reproducible seed, keep/refresh, copy mode, git exclude, guards.
+# devbox samples: all entries by default, random pick, reproducible seed, keep/refresh, copy mode, git exclude, guards.
 . "$(dirname "$0")/lib.sh"
 echo "test_samples"
 
@@ -18,6 +18,12 @@ eq "glob filters" "$(grep -vc '\.txp$' <<<"$first")" 0
 has "keeps pick" "$("$DEVBOX" samples "$T/ds:5")" "keeping 5"
 "$DEVBOX" samples "$T/ds:5" --samples-glob '*.txp' --samples-seed 42 --samples-refresh >/dev/null
 eq "seed reproduces" "$(picked)" "$first"
+
+"$DEVBOX" samples "$T/ds" --samples-refresh >/dev/null
+eq "no N takes all (no dotfiles)" "$(picked | wc -l)" 502
+eq "no N: no seed" "$(grep -c '^# seed: -  mode: symlink' inputs/samples/ds/SAMPLES.txt)" 1
+"$DEVBOX" samples "$T/ds" --samples-n 7 --samples-refresh >/dev/null
+eq "--samples-n reduces" "$(picked | wc -l)" 7
 
 "$DEVBOX" samples "$T/ds:1000" --samples-refresh >/dev/null
 eq "N > total takes all (no dotfiles)" "$(picked | wc -l)" 502

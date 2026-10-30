@@ -23,7 +23,8 @@ from VS Code.
   in every container: use samples, print full runs instead of starting them, don't push, don't
   work around the sandbox. The project's and your own CLAUDE.md take precedence.
 - **Develop on samples, run at full size.**
-  - `--samples DIR:100` symlinks a reproducible random sample of a dataset, kept out of git.
+  - `--samples DIR` symlinks a dataset's entries into the project, kept out of git; `DIR:100`
+    takes a reproducible random sample of 100 instead.
   - `devbox job -- …` starts the full run in its own container (same env, mounts and GPU, no
     Claude), with logs; `--gpus device=1` picks its GPU. `devbox jobs` lists them, and when one
     ends its exit code, run time and last log lines arrive in the project's Telegram topic.
@@ -63,7 +64,7 @@ The first `devbox up` asks, with numbered menus where Enter takes the recommende
   account: you message the bot and confirm in the terminal.
 - **Project, once per repo** (`.devbox.conf`, kept out of git): conda env (an existing one, or a
   new one built from the project's files), sibling repos and data folders to mount read-only,
-  writable output folders, random samples, a port to forward, a secrets file, and extra domains
+  writable output folders, dataset samples, a port to forward, a secrets file, and extra domains
   for the network allowlist (it suggests S3 buckets, the Gemini API and Hugging Face when the
   project's code uses them).
 
@@ -87,7 +88,7 @@ each problem. `devbox init` runs the menus again. Both files are plain bash, and
 | `devbox jobs` | this project's jobs: state or exit code, start, run time, GPUs, log |
 | `devbox job logs [-f] [ID]` / `job stop ID` | a job's log (`-f` follows it until the job ends) / stop it; ID = name or timestamp suffix, none = the newest |
 | `devbox setup [--force]` | build the project env with `ENV_SETUP` (`up` and `job` do it when the deps change) |
-| `devbox samples DIR[:N]` | only (re)fill `inputs/samples/<DIR>`; `--samples-refresh` re-picks |
+| `devbox samples DIR[:N]` | only (re)fill `inputs/samples/<DIR>`: all entries, or N random ones; `--samples-refresh` re-picks |
 | `devbox mount SRC [rw]` / `umount NAME` | live-mount a folder at `/mnt/devbox/<name>` (sudo) |
 | `devbox ide list` / `import FILE\|code\|cursor` / `sync` | editor extensions for the container: show / add from a shared list or your editor's / install now |
 | `devbox restart` / `stop` / `down` | recreate with `--continue` / stop / remove (history stays in `~/.claude`) |
