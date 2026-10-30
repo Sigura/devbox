@@ -125,7 +125,7 @@ w_domains() {
 # relative to ~, one per line. `w_dotfiles ask` asks; all, none or a list (--dotfiles) don't.
 # A picked symlink into a dotfiles repo (stow, a bare checkout) also brings that repo's folder
 # (asked in the menu), since rc files there source their neighbours.
-DOTFILE_CANDIDATES=".bashrc .bash_aliases .inputrc .dircolors .zshrc .zshenv .p10k.zsh .oh-my-zsh
+DOTFILE_CANDIDATES=".bashrc .bash_aliases .inputrc .dircolors .zshrc .zshenv .p10k.zsh powerlevel10k .oh-my-zsh
   .zsh_plugins.txt .zimrc .zim .config/starship.toml .fzf.bash .fzf.zsh .fzf .tmux.conf .config/tmux
   .tmux .vimrc .vim .editorconfig .config/bat .config/direnv .config/fish .config/nvim .config/eza
   .config/atuin"

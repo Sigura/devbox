@@ -23,7 +23,9 @@ cd "$T/proj" || exit 1
 
 # A stow-style setup: ~/.zshrc links into ~/dotfiles; ~/.oh-my-zsh is a folder.
 mkdir -p "$HOME/dotfiles/zsh" "$HOME/.oh-my-zsh/custom" "$T/elsewhere"
-echo 'source ~/.oh-my-zsh/oh-my-zsh.sh' > "$HOME/dotfiles/zsh/.zshrc"; ln -s "$HOME/dotfiles/zsh/.zshrc" "$HOME/.zshrc"
+printf '%s\n' 'source ~/.oh-my-zsh/oh-my-zsh.sh' 'source ~/powerlevel10k/powerlevel10k.zsh-theme' \
+  '[[ ! -f ~/.p10k.zsh ]] || source ~/.p10k.zsh' '. "$HOME/nope/env"' > "$HOME/dotfiles/zsh/.zshrc"
+mkdir -p "$HOME/powerlevel10k"; touch "$HOME/powerlevel10k/powerlevel10k.zsh-theme" "$HOME/.p10k.zsh"; ln -s "$HOME/dotfiles/zsh/.zshrc" "$HOME/.zshrc"
 touch "$HOME/.inputrc" "$T/elsewhere/prompt.toml"
 mkdir -p "$HOME/.config/git"; touch "$HOME/.gitconfig" "$HOME/.config/git/config"
 cat > .devbox.conf <<EOF
@@ -44,6 +46,11 @@ has "git identity: ~/.gitconfig" "$run" "-v $HOME/.gitconfig:$HOME/.gitconfig:ro
 has "git identity: XDG config" "$run" "-v $HOME/.config/git/config:$HOME/.config/git/config:ro"
 eq "missing one skipped" "$(grep -c tmux.conf <<<"$run" || true)" 0
 eq "no dotfiles writable" "$(grep -oE -- "-v $HOME/[^ ]*" <<<"$run" | grep -E 'zshrc|inputrc|oh-my-zsh|dotfiles' | grep -vc ':ro$' || true)" 0
+# What the rc file sources but DOTFILES doesn't mount: named, with the fix (missing ones aren't).
+has "unmounted: theme folder" "$out" "DOTFILES: .zshrc sources ~/powerlevel10k, which isn't mounted"
+has "unmounted: file" "$out" "sources ~/.p10k.zsh, which isn't mounted"
+eq "unmounted: mounted ones not named" "$(grep -c 'sources ~/.oh-my-zsh' <<<"$out" || true)" 0
+eq "unmounted: missing on the host not named" "$(grep -c 'sources ~/nope' <<<"$out" || true)" 0
 has "config shows them" "$("$DEVBOX" config)" "declare -- LOGIN_SHELL=\"zsh\""
 
 # Credentials and history never go in, also through a symlink.

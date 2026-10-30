@@ -1101,6 +1101,33 @@ dotfile_mounts() {
   return 0
 }
 
+# What the DOTFILES rc files source from your home (source ~/X, . "$HOME/X") that exists here but isn't
+# mounted, so the shell in the container fails there (powerlevel10k cloned to ~/powerlevel10k, ~/.p10k.zsh):
+# "rcfile topfolder" lines, one per folder or file under ~.
+dotfile_unmounted() {
+  local f p ref top e ok seen=" "
+  for f in "${DOTFILES[@]}"; do
+    if [[ $f == /* ]]; then p="${f%/}"; else p="$HOME/${f%/}"; fi
+    [ -f "$p" ] || continue
+    while read -r ref; do
+      [ -n "$ref" ] && [ -e "$HOME/$ref" ] || continue
+      top="${ref%%/*}"; ok=0
+      for e in "${DOTFILES[@]}"; do
+        e="${e%/}"; e="${e#"$HOME"/}"
+        if [ "$ref" = "$e" ] || [[ $ref == "$e"/* ]]; then ok=1; break; fi
+      done
+      [ "$ok" = 1 ] || dotfile_secret "$HOME/$top" || [[ $seen == *" $top "* ]] || { seen+="$top "; echo "$f $top"; }
+    done < <(grep -oE '(^|[;&|[:space:]])(source|\.)[[:space:]]+["'\'']?(~|\$HOME|\$\{HOME\})/[^[:space:]"'\'';)]+' "$p" 2>/dev/null \
+               | sed -E 's#.*(~|\$HOME|\$\{HOME\})/##')
+  done
+}
+dotfile_unmounted_note() {
+  local f top
+  while read -r f top; do
+    echo "devbox: DOTFILES: $f sources ~/$top, which isn't mounted, so the shell in the container fails there: add $top to DOTFILES (then devbox restart)" >&2
+  done < <(dotfile_unmounted)
+}
+
 # ENV_SETUP builds CONDA_ENV in a one-off container (same image, mounts and allowlist, no Claude),
 # so the project's install scripts never run on the host. The env lives in a docker volume of its
 # own, mounted at the env's folder in the project's containers: nothing is installed on the host.
@@ -1678,6 +1705,9 @@ doctor() {
   fi
 
   d_ssh
+  local df dt; while read -r df dt; do
+    d_note "DOTFILES: $df sources ~/$dt, which isn't mounted, so the shell in the container fails there: add $dt to DOTFILES (then devbox restart)"
+  done < <(dotfile_unmounted)
   d_resources "$docker"
 
   [ -n "$NAME" ] || { d_gpus "$docker"; [ $D_RC = 0 ] && echo "Machine checks pass; run devbox doctor in a project for the rest."; return $D_RC; }
@@ -1790,6 +1820,7 @@ up() {
     echo "devbox: TG_BOT=$TG_BOT isn't set up yet, so this project has no Telegram: devbox tg setup (it offers your existing pairing)" >&2
   fi
   git_signing_note
+  dotfile_unmounted_note
   case "$CLAUDE_RULES" in
     default) ;;
     none) a+=(-e DEVBOX_RULES=none) ;;

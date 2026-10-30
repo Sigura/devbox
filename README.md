@@ -221,7 +221,9 @@ DOTFILES=( .zshrc .p10k.zsh .oh-my-zsh .inputrc .tmux.conf .tmux .vimrc .config/
   `fzf --bash` / `fzf --zsh`), zoxide, direnv, bat, ripgrep, fd, vim, neovim, eza and atuin (the last
   three from their latest GitHub releases at build time; pin with `--build-arg NVIM_VERSION=v…`,
   `EZA_VERSION`, `ATUIN_VERSION`). oh-my-zsh, powerlevel10k, antidote, zim and tpm are plain
-  folders: bring them in `DOTFILES`.
+  folders: bring them in `DOTFILES` (powerlevel10k cloned by hand is `~/powerlevel10k`, next to
+  `.p10k.zsh`). `devbox up` and `devbox doctor` name what your rc files source from `~` that isn't
+  mounted (`no such file or directory` in the container's shell).
 - **neovim and atuin keep their data in the container**: plugins that lazy.nvim or packer install go to
   `~/.local/share/nvim` and are fetched again after a restart (GitHub is on the allowlist), and a
   lockfile in the read-only `~/.config/nvim` isn't updated. atuin starts with an empty history: your
