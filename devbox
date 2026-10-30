@@ -3,6 +3,7 @@
 # One image for everything; one container per project, named after the project folder (+ -session).
 # Paths inside == paths on the host, so conda envs, symlinks and Claude's per-project history (~/.claude/projects/<path>) work unchanged.
 #
+#   devbox                                          in a project: devbox up; in devbox's own clone: the first steps
 #   devbox init [SETUP OPTS]                        menus for machine + project settings (first `up` runs it)
 #   devbox login                                    long-lived Claude login for containers (claude setup-token)
 #   devbox doctor                                   what a first run needs: docker, image vs this checkout, Claude login,
@@ -153,6 +154,27 @@ confirm() {
   local a; read -r -p "$1 [y/N] " a || a=""
   [[ $a == [Yy]* ]] || { echo "devbox: nothing done" >&2; return 1; }
 }
+
+# `devbox` alone in its own clone: the first steps instead of a container for devbox itself
+# (`devbox up` there still starts one).
+first_steps() {
+  local on_path="" here; here="$(dirname "$SELF")"
+  [ "$(readlink -f "$(command -v devbox 2>/dev/null || true)" 2>/dev/null)" = "$SELF" ] && on_path="  (done)"
+  cat <<STEPS
+devbox: this is devbox's own folder. devbox runs Claude for a project from that project's folder:
+
+  1. devbox on your PATH, once:  ln -s $here/devbox ~/.local/bin/devbox$on_path
+  2. check this machine:         devbox doctor
+  3. go to a project:            cd ~/ml2diseases      (an empty folder starts a new project)
+  4. start it:                   devbox up --data /mnt/ml2datasets/<dataset>
+                                 (the first time: a few questions; devbox up --help lists the flags
+                                 that answer them, -y takes the recommended answers)
+  5. Claude in tmux:             devbox attach         (detach: C-b d)
+
+devbox help lists every command. To run Claude on devbox itself: devbox up
+STEPS
+}
+if [ $# -eq 0 ] && [ "$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)" = "$DEVBOX_DIR" ]; then first_steps; exit 0; fi
 
 SESSION=""
 case "${1:-}" in

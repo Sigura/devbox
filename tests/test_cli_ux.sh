@@ -24,6 +24,13 @@ chmod +x "$T/bin/docker"; export PATH="$T/bin:$PATH"
 unset CONDA_DEFAULT_ENV
 cd "$T/proj" || exit 1
 
+# `devbox` alone in its own clone: the first steps, nothing started; with a command it runs as usual.
+: > "$STUB_LOG"; out="$(cd "$ROOT" && "$DEVBOX")" && ok "clone, no args: exits 0" || fail "clone, no args: exits 0"
+has "clone, no args: first steps" "$out" "1. devbox on your PATH, once:  ln -s $ROOT/devbox ~/.local/bin/devbox"
+has "clone, no args: how to start" "$out" "devbox up --data"
+eq "clone, no args: nothing started" "$(cat "$STUB_LOG")" ""
+has "clone, a command: as usual" "$(cd "$ROOT" && "$DEVBOX" help)" "devbox [-s NAME] up"
+
 # Help for one command, without touching Docker or starting anything.
 : > "$STUB_LOG"; out="$("$DEVBOX" up --help)" && ok "up --help exits 0" || fail "up --help exits 0"
 has "up --help: its line" "$out" "up [--continue|--resume ID]"

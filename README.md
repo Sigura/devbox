@@ -53,6 +53,8 @@ from VS Code.
 git clone git@github.com:smile2impress/ml2claude-devbox.git ~/ml2claude-devbox
 ln -s ~/ml2claude-devbox/devbox ~/.local/bin/devbox
 ```
+`devbox` with no command in this clone prints these first steps and exits (`devbox up` there runs
+Claude on devbox itself). In a project, `devbox` alone is `devbox up`.
 ```bash
 cd ~/ml2perfect-smile
 devbox up --data /mnt/ml2datasets/diseases   # first time: a few menus; data folders as flags
@@ -91,6 +93,7 @@ are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every set
 | Per project (run in the project, or `devbox -n <container> …` from anywhere) | |
 |---|---|
 | `devbox up [--continue\|--resume ID] [--role ROLE] [--samples DIR[:N] …] [setup flags]` | create or start the container; Claude runs in tmux. An empty folder first gets the role's agent template (default `ml`, see [Roles](#roles-agent-templates-for-new-projects)). [Setup flags](#setup-flags-and-changing-answers-later) answer the first-run questions, or change a saved answer |
+| `devbox` | in a project: `devbox up`; in devbox's own clone: the first steps, nothing started |
 | `devbox init [setup flags]` | the first-run questions again; the current settings are the defaults (`--advanced` asks every one) |
 | `devbox approvals` | what still makes Claude ask in the container, how `APPROVALS` answers it, the last answers |
 | `devbox attach` / `sh` / `code` | tmux / login shell (`LOGIN_SHELL`) with conda / VS Code attached |
