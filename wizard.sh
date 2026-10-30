@@ -171,6 +171,15 @@ wizard_global() {
       [ "$fw" != 0 ] || w_yn "Without the allowlist, Claude could send data anywhere unasked. Still never ask?" N \
         || args="--permission-mode acceptEdits" ;;
   esac
+  local appr=""
+  if [ "$args" = --dangerously-skip-permissions ]; then
+    case "$(w_pick "Even then, some actions still ask (a project's ask rules, guard hooks, risky rm), and nobody may be at the prompt:" 1 \
+        "approve them and log it; risky rm is refused (recommended)" \
+        "refuse them and log it; Claude leaves them to you" \
+        "wait for me (devbox attach)")" in
+      approve*) appr=allow ;; refuse*) appr=deny ;; *) appr=ask ;;
+    esac
+  fi
 
   local home
   case "$(w_pick "Claude's history, sessions and login inside containers:" 1 \
@@ -190,12 +199,13 @@ wizard_global() {
     echo "GPUS=$gpus"
     echo "FIREWALL=$fw"
     printf 'CLAUDE_ARGS=%q\n' "$args"
+    [ -z "$appr" ] || echo "APPROVALS=$appr"
     echo "CLAUDE_HOME=$home"
     echo "LOGIN_SHELL=$shell"
     w_array DOTFILES "${dots[@]}"
   } > "$GLOBAL_CONF"
   # shellcheck disable=SC2034  # globals of devbox, used by tg_setup / up right after
-  GPUS="$gpus" FIREWALL="$fw" CLAUDE_ARGS="$args" CLAUDE_HOME="$home" LOGIN_SHELL="$shell" DOTFILES=("${dots[@]}")
+  GPUS="$gpus" FIREWALL="$fw" CLAUDE_ARGS="$args" CLAUDE_HOME="$home" APPROVALS="${appr:-auto}" LOGIN_SHELL="$shell" DOTFILES=("${dots[@]}")
   w_note "saved $GLOBAL_CONF"
 
   if ! docker image inspect "$IMAGE" >/dev/null 2>&1 && w_yn "Build the devbox image now (a few minutes)?" Y; then build; fi

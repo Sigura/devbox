@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# APPROVALS: the PermissionRequest hook (devbox-approve allow|deny), the settings audit and what
+# `devbox up` passes to the container. Against a stub docker; Claude Code itself is not run.
+. "$(dirname "$0")/lib.sh"
+echo "test_approvals"
+
+A="$ROOT/devbox-approve.py"
+mkdir -p "$T/bin" "$T/proj/.claude/hooks"; (cd "$T/proj" && git init -q)
+export DEVBOX_PROJECT="$T/proj"
+req() { printf '{"hook_event_name":"PermissionRequest","cwd":"%s","tool_name":"%s","tool_input":%s}' "$T/proj" "$1" "$2"; }
+
+out="$(req Read '{"file_path":"bin/model.pt"}' | python3 -I "$A" allow)"
+has "allow: ask rule approved" "$out" '"behavior": "allow"'
+out="$(req Bash '{"command":"rm -rf $OUT/*"}' | python3 -I "$A" allow)"
+has "allow: flagged rm refused" "$out" '"behavior": "deny"'
+has "allow: rm hint" "$out" 'literal absolute paths'
+eq "allow: rm is a word, not a substring" "$(req Bash '{"command":"python form.py"}' | python3 -I "$A" allow | grep -c allow)" 1
+out="$(req Bash '{"command":"./scripts/build.sh"}' | python3 -I "$A" deny)"
+has "deny: refused" "$out" '"behavior": "deny"'
+has "deny: leave it to the human" "$out" "print the command or change for the human"
+eq "questions pass through" "$(req AskUserQuestion '{}' | python3 -I "$A" allow)" ""
+log="$(cat "$T/proj/.devbox/logs/approvals.log")"
+has "log: approved" "$log" "allow Read: bin/model.pt"
+has "log: refused" "$log" 'deny  Bash: rm -rf $OUT/*'
+eq "log: one line per answer" "$(wc -l <<<"$log" | tr -d ' ')" 4
+
+# Audit: ask rules, a guard hook that answers "ask", settings that break bypass.
+cat > "$T/proj/.claude/hooks/guard.py" <<'PY'
+print('{"hookSpecificOutput": {"permissionDecision": "ask"}}')
+PY
+cat > "$T/proj/.claude/settings.json" <<'JSON'
+{"permissions": {"ask": ["Bash(./scripts/build.sh:*)"], "deny": ["Bash(aws s3 rm:*)"]},
+ "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard.py"}]}],
+           "Stop": [{"hooks": [{"type": "command", "command": "make check"}]}]}}
+JSON
+echo '{"permissions": {"disableBypassPermissionsMode": "disable"}}' > "$T/user.json"
+rc=0; out="$(python3 -I "$A" audit "$T/proj/.claude/settings.json" "$T/missing.json")" || rc=$?
+has "audit: ask rules" "$out" "ask rules: Bash(./scripts/build.sh:*)"
+has "audit: guard hook" "$out" 'guard.py'"' can answer \"ask\""
+eq "audit: deny rules and Stop hooks don't prompt" "$(grep -cE 'aws s3|make check' <<<"$out" || true)" 0
+eq "audit: nothing blocking" "$rc" 0
+rc=0; out="$(python3 -I "$A" audit "$T/user.json")" || rc=$?
+has "audit: bypass disabled" "$out" "refuses --dangerously-skip-permissions"
+eq "audit: blocking exits 1" "$rc" 1
+
+# devbox: auto follows bypass mode; the container gets the mode.
+cat > "$T/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "docker $*" >> "$STUB_LOG"
+case "$1 ${2:-}" in "inspect "*) exit 1 ;; esac
+exit 0
+STUB
+chmod +x "$T/bin/docker"; export PATH="$T/bin:$PATH" STUB_LOG="$T/docker.log"
+cd "$T/proj" || exit 1
+upmode() {
+  printf 'GPUS=none\nFIREWALL=0\n%s\n' "$1" > .devbox.conf; : > "$STUB_LOG"
+  "$DEVBOX" up >/dev/null 2>&1 || true
+  grep -- '^docker run -d --name proj ' "$STUB_LOG" | grep -oE 'DEVBOX_(APPROVALS|BYPASS)=[a-z0-9]+' | paste -sd' ' -
+}
+eq "auto + bypass: allow" "$(upmode 'CLAUDE_ARGS=--dangerously-skip-permissions')" "DEVBOX_APPROVALS=allow DEVBOX_BYPASS=1"
+eq "auto + acceptEdits: ask" "$(upmode 'CLAUDE_ARGS="--permission-mode acceptEdits"')" "DEVBOX_APPROVALS=ask DEVBOX_BYPASS=0"
+eq "explicit deny" "$(upmode 'APPROVALS=deny')" "DEVBOX_APPROVALS=deny DEVBOX_BYPASS=0"
+has "bad value refused" "$(upmode 'APPROVALS=yes'; "$DEVBOX" config 2>&1 || true)" "APPROVALS must be auto, allow, deny or ask"
+printf 'CLAUDE_ARGS=--dangerously-skip-permissions\n' > .devbox.conf
+out="$("$DEVBOX" approvals 2>&1)"
+has "approvals: mode" "$out" "Approvals: allow"
+has "approvals: project rules listed" "$out" "ask rules: Bash(./scripts/build.sh:*)"
+has "approvals: last answers" "$out" "deny  Bash: ./scripts/build.sh"
+done_

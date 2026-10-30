@@ -74,6 +74,7 @@ The first `devbox up` asks, with numbered menus where Enter takes the recommende
 | Per project (run in the project, or `devbox -n <container> …` from anywhere) | |
 |---|---|
 | `devbox up [--continue\|--resume ID] [--samples DIR[:N] …]` | create or start the container; Claude runs in tmux |
+| `devbox approvals` | what still makes Claude ask in the container, how `APPROVALS` answers it, the last answers |
 | `devbox attach` / `sh` / `code` | tmux / login shell (`LOGIN_SHELL`) with conda / VS Code attached |
 | `devbox run -- CMD…` | long job in a new tmux window, log in `.devbox/logs/` |
 | `devbox job [--gpus G] -- CMD…` | full run in its own container (same env/mounts/GPU, no Claude), log in `.devbox/logs/`; `--gpus` for this job only |
@@ -117,6 +118,33 @@ project files that you later run on the host, shared `~/.claude`, and VS Code De
 forwarding your git credentials by default (turn that off, see
 [VS Code](docs/design.md#36-vs-code)). **Patient data:** anything Claude reads goes to the API, so
 sample from anonymised datasets.
+
+## Approvals: nothing waits for you (`APPROVALS`)
+`--dangerously-skip-permissions` doesn't silence every prompt. Claude Code still asks for a
+settings file's `permissions.ask` rules (ml2perfect-smile has 30), for a PreToolUse hook that answers
+`"ask"` (its `guard_bash.py`), and for `rm` commands its own check flags. In a container nobody is at
+that prompt, so Claude would sit there until you attach. devbox answers instead:
+
+| `APPROVALS` | What happens to those prompts |
+|---|---|
+| `auto` (default) | `allow` with `--dangerously-skip-permissions` (the wizard's "never ask"), else `ask` |
+| `allow` | approved; an `rm` Claude Code flags is refused with a hint (literal paths, `${VAR:?}`) |
+| `deny` | refused; Claude is told to print the command for you and go on |
+| `ask` | they wait for you (`devbox attach`), as before |
+
+- Every answer goes to `.devbox/logs/approvals.log`, so you see what would have asked.
+- `deny` rules and hooks that block (exit 2) still apply: those are refusals, not prompts.
+  AskUserQuestion still reaches you on Telegram.
+- `devbox approvals` lists what makes Claude ask in the settings the container loads (your
+  `~/.claude/settings.json`, the project's `.claude/settings*.json`): ask rules, hooks that can
+  answer "ask", `disableBypassPermissionsMode` (the flag is then refused), `disableAllHooks` (turns the
+  answering off), plus the last answers.
+- With `--permission-mode acceptEdits`, every command outside the allow rules is a prompt; use the
+  wizard's "never ask" (needs the network allowlist) to be prompt-free.
+- How: entrypoint.sh writes `/etc/claude-code/managed-settings.json` (root-owned, so Claude can't
+  change it) with a `PermissionRequest` hook (`devbox-approve.py`) and, in bypass mode,
+  `skipDangerousModePermissionPrompt`, so the one-time bypass consent dialog doesn't stop a fresh
+  container either.
 
 ## Your shell and dotfiles (`LOGIN_SHELL`, `DOTFILES`)
 By default the container's shell is plain bash with an empty `$HOME`: your `~/.bashrc`, aliases and

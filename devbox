@@ -21,6 +21,8 @@
 #                                                   timestamp suffix, none = newest. A finished job posts to Telegram
 #   devbox [-s NAME] setup [--force]                build the project env with ENV_SETUP (up/job run it when deps change)
 #   devbox ide list | import FILE|code|cursor | sync   VS Code / Cursor extensions for the containers
+#   devbox approvals                                what still makes Claude ask in the container, and how
+#                                                   APPROVALS answers it; the last answers
 #   devbox [-s NAME] restart                        recreate (picks up config/mount changes) + --continue
 #   devbox [-s NAME] mount SRC [rw]                 live-mount SRC at /mnt/devbox/<name> (needs sudo)
 #   devbox [-s NAME] umount NAME
@@ -120,6 +122,9 @@ SAMPLES_ANONYMIZE=""     # command run on the host per sample with IN OUT as $1 
 IDE_EXTENSIONS=""        # VS Code / Cursor extension IDs for the containers (+ the project's .vscode/extensions.json)
 JOB_NOTIFY=auto          # auto: a finished `devbox job` posts exit code, run time and log tail to the
                          # project's Telegram topic (when Telegram is set up); off
+APPROVALS=auto           # prompts Claude Code still shows (ask rules, hooks answering "ask", flagged rm):
+                         # allow: approved (flagged rm refused); deny: refused; ask: wait for you;
+                         # auto: allow with --dangerously-skip-permissions, else ask. Logged in .devbox/logs/approvals.log
 LOGIN_SHELL=bash         # bash | zsh: your shell in Claude's container (tmux, devbox sh, VS Code, Claude's Bash tool)
 DOTFILES=()              # your shell/editor config, read-only at the same path: paths relative to ~ (or absolute),
                          # e.g. (.bashrc .inputrc .tmux.conf .oh-my-zsh); missing ones are skipped
@@ -127,6 +132,7 @@ DOTFILES=()              # your shell/editor config, read-only at the same path:
 for f in "$HOME/.config/devbox/default.conf" "$PROJECT/.devbox.conf"; do [ -f "$f" ] && . "$f"; done
 case "$FIREWALL" in 0|1|proxy) ;; *) die "FIREWALL must be 0, 1 or proxy" ;; esac
 case "$LOGIN_SHELL" in bash|zsh) ;; *) die "LOGIN_SHELL must be bash or zsh" ;; esac
+case "$APPROVALS" in auto|allow|deny|ask) ;; *) die "APPROVALS must be auto, allow, deny or ask" ;; esac
 [ -n "$BASE" ] || BASE="$(. /etc/os-release; echo "${ID}:${VERSION_ID}")"
 IMAGE="${IMAGE:-$IMAGE_REPO:latest}"
 
@@ -558,6 +564,42 @@ box_args() {
   return 0
 }
 
+# Bypass mode from CLAUDE_ARGS, and what answers the prompts Claude Code still shows (APPROVALS).
+bypass() { [[ " $CLAUDE_ARGS " == *" --dangerously-skip-permissions "* || " $CLAUDE_ARGS " == *bypassPermissions* ]]; }
+approvals() {
+  if [ "$APPROVALS" != auto ]; then echo "$APPROVALS"; elif bypass; then echo allow; else echo ask; fi
+}
+# The settings files Claude's container loads, for `devbox approvals`.
+claude_settings_files() {
+  echo "$HOME/.claude/settings.json"
+  echo "$PROJECT/.claude/settings.json"
+  echo "$PROJECT/.claude/settings.local.json"
+}
+approvals_audit() {
+  local mode files=() rc=0 out
+  mode="$(approvals)"; mapfile -t files < <(claude_settings_files)
+  echo "Claude: ${CLAUDE_ARGS:-(default mode)}"
+  case "$mode" in
+    allow) echo "Approvals: allow: devbox approves what Claude Code still asks (flagged rm: refused), logged" ;;
+    deny)  echo "Approvals: deny: devbox refuses what Claude Code still asks, logged" ;;
+    ask)   echo "Approvals: ask: prompts wait for you (devbox attach / Telegram)" ;;
+  esac
+  bypass || echo "  not bypass mode: every command${CLAUDE_ARGS:+ outside the allow rules} is a prompt, and writes to .git/.claude too"
+  echo "What makes Claude Code ask, in the settings the container loads:"
+  if command -v python3 >/dev/null; then out="$(python3 -I "$DEVBOX_DIR/devbox-approve.py" audit "${files[@]}")" || rc=1
+  else
+    local m=() f; for f in "${files[@]}"; do [ -e "$f" ] && m+=(-v "$f:$f:ro"); done
+    out="$(docker run --rm --entrypoint python3 -v "$PROJECT:$PROJECT:ro" "${m[@]}" "$IMAGE" -I /usr/local/bin/devbox-approve audit "${files[@]}")" || rc=1
+  fi
+  [ -z "$out" ] || sed 's/^/  /' <<<"$out"
+  echo "  (plus Claude Code's own: flagged rm, AskUserQuestion; enabled plugins' hooks are not checked)"
+  if [ -f "$PROJECT/.devbox/logs/approvals.log" ]; then
+    echo "Last answers (.devbox/logs/approvals.log):"; tail -n 10 "$PROJECT/.devbox/logs/approvals.log" | sed 's/^/  /'
+  fi
+  [ "$mode" = ask ] && echo "Set APPROVALS=allow (or deny) in .devbox.conf and devbox restart, so nothing waits for you."
+  return $rc
+}
+
 # DOTFILES: your shell and editor config, read-only at the same path, so the container can't change
 # what later runs on the host. Credentials, history and devbox's own state never go in, whatever the
 # list (or a symlink in it) says. Missing entries are skipped: one list in default.conf fits every machine.
@@ -835,6 +877,7 @@ up() {
   local a=(run -d --name "$NAME" --hostname "$NAME" --label devbox=1 --label devbox.session="$SESSION"
     -e CLAUDE_CONFIG_DIR="$HOME/.claude" -e DEVBOX_CONDA_ENV="$CONDA_ENV"
     -e DEVBOX_TG_BOT="$TG_BOT" -e DEVBOX_CLAUDE_ARGS="$CLAUDE_ARGS" -e DEVBOX_RESUME="$resume" -e DEVBOX_SHELL="$LOGIN_SHELL"
+    -e DEVBOX_APPROVALS="$(approvals)" -e DEVBOX_BYPASS="$(bypass && echo 1 || echo 0)"
     -v "devbox-vscode-$(id -un):$HOME/.vscode-server" -v "devbox-cursor-$(id -un):$HOME/.cursor-server"
     -e DEVBOX_IDE_EXTENSIONS="$(ide_wanted | paste -sd' ' -)" --label devcontainer.metadata="$(ide_metadata)"
     --mount "type=bind,src=$LIVE_DIR,dst=/mnt/devbox,bind-propagation=rslave")
@@ -855,7 +898,7 @@ up() {
   echo "devbox: started $NAME — devbox ${SESSION:+-s $SESSION }attach"
 }
 
-case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net|ide|_job-notify) ;; *) mine ;; esac
+case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net|ide|approvals|_job-notify) ;; *) mine ;; esac
 
 # First run on a terminal: menus instead of flags, then start over with the new settings.
 if [ "$cmd" = up ] && [ -t 0 ] && [ -t 1 ] && { [ ! -f "$HOME/.config/devbox/default.conf" ] || [ ! -f "$PROJECT/.devbox.conf" ]; }; then
@@ -925,6 +968,7 @@ case "$cmd" in
   stop)    docker stop "$NAME" >/dev/null && echo "devbox: stopped $NAME (devbox up to start)" ;;
   up)      up "$@" ;;
   attach)  need; exec docker exec -it "$NAME" tmux attach -t claude ;;
+  approvals) approvals_audit ;;
   sh)      need; exec docker exec -it -w "$PROJECT" "$NAME" sh -c 's="${DEVBOX_SHELL:-bash}"; command -v "$s" >/dev/null || s=bash; exec "$s" -l "$@"' sh "$@" ;;
   code)    # attached-container URI: hex of {"containerName":"/<name>"} + folder (same path inside)
     need; command -v code >/dev/null || die "no 'code' CLI here; in VS Code: Dev Containers: Attach to Running Container… → $NAME"
@@ -960,6 +1004,6 @@ case "$cmd" in
   config)
     # shellcheck disable=SC2090  # names, not expansions
     declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT CONDA_ENV CONDA_MODE ENV_SETUP GPUS FIREWALL TG_BOT TG_DAEMON TG_NAME CLAUDE_RULES CLAUDE_HOME \
-             CLAUDE_ARGS ALLOW_DOMAINS IDE_EXTENSIONS JOB_NOTIFY LOGIN_SHELL DOTFILES RO_MOUNTS RW_MOUNTS PORTS SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
+             CLAUDE_ARGS ALLOW_DOMAINS IDE_EXTENSIONS JOB_NOTIFY APPROVALS LOGIN_SHELL DOTFILES RO_MOUNTS RW_MOUNTS PORTS SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
   *)       awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$0"; exit 1 ;;
 esac

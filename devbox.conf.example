@@ -53,6 +53,8 @@ ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com
 #                               # container: one per container; host: share ~/.claude with the host
 # SAMPLES_ANONYMIZE='python scripts/anonymize.py "$1" "$2"'   # host-side, per sample: IN OUT
 CLAUDE_ARGS="--dangerously-skip-permissions"   # acceptable only with FIREWALL=1 and ro data
+# APPROVALS=allow               # what still asks (ask rules, guard hooks, flagged rm): allow | deny | ask
+#                               # default auto = allow with --dangerously-skip-permissions; see devbox approvals
 
 # Random samples to develop on: N top-level entries of each DIR -> inputs/samples/<DIR name>/
 # (symlinks; DIR is mounted ro automatically). Kept across restarts; `devbox up --samples-refresh` re-picks.

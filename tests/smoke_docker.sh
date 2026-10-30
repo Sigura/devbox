@@ -18,6 +18,7 @@ CLAUDE_ARGS=""
 TG_BOT=smoketest
 IDE_EXTENSIONS="eamodio.gitlens"
 LOGIN_SHELL=zsh
+APPROVALS=allow
 DOTFILES=( $T/smoke.rc .devbox-smoke-missing )
 EOF
 echo 'alias smoke=true' > "$T/smoke.rc"
@@ -78,6 +79,11 @@ for t in starship fzf zoxide direnv bat rg fd; do
   if ux sh -c "command -v $t" >/dev/null; then ok "$t in the image"; else fail "$t in the image"; fi
 done
 if ux fzf --zsh >/dev/null; then ok "fzf has --zsh"; else fail "fzf has --zsh"; fi
+
+# APPROVALS=allow: managed settings with devbox's PermissionRequest hook, out of Claude's reach.
+eq "approver in managed settings" "$(ux python3 -c 'import json; print(json.load(open("/etc/claude-code/managed-settings.json"))["hooks"]["PermissionRequest"][0]["hooks"][0]["command"])')" "/usr/local/bin/devbox-approve allow"
+eq "managed settings read-only for Claude" "$(ux sh -c 'echo {} > /etc/claude-code/managed-settings.json 2>/dev/null && echo rw || echo ro')" ro
+has "approver answers" "$(echo '{"tool_name":"Read","tool_input":{"file_path":"x"}}' | ux /usr/local/bin/devbox-approve allow)" '"behavior": "allow"'
 
 eq "no capabilities left" "$(ux sh -c 'grep CapEff /proc/self/status' | awk '{print $2}')" 0000000000000000
 

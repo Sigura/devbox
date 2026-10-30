@@ -24,6 +24,17 @@ for d in "$HOME" "$HOME/.cache" "$HOME/.vscode-server" "$HOME/.cursor-server"; d
   [ "$(stat -c %u "$d")" = "$DEVBOX_UID" ] || chown "$DEVBOX_UID:$DEVBOX_GID" "$d"
 done
 
+# APPROVALS: Claude Code still asks in bypass mode (ask rules, hooks answering "ask", flagged
+# removals) and nobody is at the prompt, so a PermissionRequest hook answers instead. Managed
+# settings: Claude Code reads them on top of yours and the project's, and Claude can't edit them.
+case "${DEVBOX_APPROVALS:-ask}" in
+  allow|deny)
+    printf '{%s"hooks": {"PermissionRequest": [{"hooks": [{"type": "command", "command": "/usr/local/bin/devbox-approve %s", "timeout": 10}]}]}}\n' \
+      "$([ "${DEVBOX_BYPASS:-0}" = 1 ] && echo '"skipDangerousModePermissionPrompt": true, ')" "$DEVBOX_APPROVALS" \
+      > /etc/claude-code/managed-settings.json ;;
+  *) rm -f /etc/claude-code/managed-settings.json ;;
+esac
+
 [ "${DEVBOX_FIREWALL:-0}" = 0 ] || /usr/local/bin/firewall.sh
 [ $# -gt 0 ] || set -- /usr/local/bin/session.sh
 exec setpriv --reuid="$DEVBOX_UID" --regid="$DEVBOX_GID" --init-groups --inh-caps=-all "$@"

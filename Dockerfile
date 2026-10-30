@@ -55,6 +55,7 @@ COPY entrypoint.sh session.sh firewall.sh telegram/scripts/tg-claude.sh /usr/loc
 COPY devbox-rules.md /etc/devbox/CLAUDE.md
 COPY allowlist.txt /etc/devbox/allowlist.txt
 COPY ide-sync.sh /usr/local/bin/devbox-ide-sync
+COPY devbox-approve.py /usr/local/bin/devbox-approve
 COPY proxy/devbox-proxy.mjs /usr/local/share/devbox/
 COPY telegram/tg-setup.sh /usr/local/bin/
 COPY telegram/settings.telegram.json /usr/local/share/devbox/
@@ -63,6 +64,9 @@ COPY profile.sh /etc/profile.d/devbox.sh
 # reads zprofile in login shells (Claude's Bash tool) and zshrc in interactive ones.
 RUN echo '. /etc/profile.d/devbox.sh' >> /etc/bash.bashrc \
     && for f in /etc/zsh/zprofile /etc/zsh/zshrc; do echo '. /etc/profile.d/devbox.sh' >> "$f"; done
+
+# Managed settings (APPROVALS): entrypoint.sh writes them as root, so Claude can't change them.
+RUN mkdir -p /etc/claude-code
 
 # Version is pinned by the image; rebuild to upgrade.
 ENV DISABLE_AUTOUPDATER=1

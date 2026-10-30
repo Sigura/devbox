@@ -31,6 +31,7 @@ answers=(
   3          # GPU 1
   ""         # allowlist: yes
   3          # never ask
+  ""         # what still asks: approve, logged
   ""         # Claude home: separate from the host (devbox)
   2          # shell: zsh
   all        # dotfiles: .bashrc .zshrc .tmux.conf
@@ -57,6 +58,7 @@ g="$HOME/.config/devbox/default.conf"
 has "gpu picked" "$(cat "$g")" 'GPUS="device=1"'
 has "allowlist on" "$(cat "$g")" "FIREWALL=1"
 has "never ask" "$(cat "$g")" "CLAUDE_ARGS=--dangerously-skip-permissions"
+has "approvals" "$(cat "$g")" "APPROVALS=allow"
 has "Claude home apart from host" "$(cat "$g")" "CLAUDE_HOME=devbox"
 has "login left for later" "$out" "later: devbox login"
 has "shell" "$(cat "$g")" "LOGIN_SHELL=zsh"
