@@ -54,9 +54,12 @@ eq "--gpus=none: no GPU" "$(run_line | grep -c -- '--gpus' || true)" 0
 : > "$STUB_LOG"; "$DEVBOX" job -- true >/dev/null 2>&1
 has "default GPUS without --gpus" "$(run_line)" "--gpus all "
 # Two jobs in the same second get different names (CI's smoke test starts them that fast).
+# A stub date pins the job's timestamp, so the clock can't move past the logs made for it.
 rm -f "$T"/st/*   # earlier jobs here may have started in this very second
-for d in 0 1 2; do touch ".devbox/logs/proj-job-$(date -d "+$d sec" +%Y%m%d-%H%M%S).log"; done
+printf '#!/bin/sh\n[ "$*" = +%%Y%%m%%d-%%H%%M%%S ] && echo 20200101-000000 || exec /bin/date "$@"\n' > "$T/bin/date"
+chmod +x "$T/bin/date"; touch .devbox/logs/proj-job-20200101-000000.log
 out="$("$DEVBOX" job -- true 2>&1)" || fail "job, same second: $out"
+rm "$T/bin/date"
 [[ $out =~ proj-job-[0-9]{8}-[0-9]{6}-[0-9]+\ started ]] && ok "same second: suffixed name" || fail "same second: suffixed name: $out"
 has "same second: logs -f ID with the suffix" "$out" "devbox job logs -f 20"
 rm -f .devbox/logs/*.log
