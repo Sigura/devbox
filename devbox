@@ -1458,6 +1458,8 @@ d_ssh() {
   host="$(hostname -f 2>/dev/null || hostname)"
   if [ ${#on[@]} -gt 0 ]; then
     d_ok "SSH for VS Code: sshd listens on port ${on[*]}: from another machine, Remote-SSH to $(id -un)@$host$([ "${on[0]}" = 22 ] || echo " -p ${on[0]}"), then devbox code (the containers have no sshd of their own)"
+    # ssh HOST 'CMD' runs a non-interactive shell: no ~/.zshrc, so ~/.local/bin may be off PATH.
+    d_info "terminal from another machine: ssh -t $(id -un)@$host$([ "${on[0]}" = 22 ] || echo " -p ${on[0]}") 'cd $PROJECT && $(command -v devbox 2>/dev/null || readlink -f "$0") attach'"
   else
     d_note "SSH: nothing listens on port ${ports// /, } (sshd_config): VS Code on another machine needs sshd here (Remote-SSH to this host, then devbox code); on this machine devbox code is enough"
   fi
@@ -1647,6 +1649,12 @@ doctor() {
 
   if [ -f "$TG_STATE/.env" ] || [ -n "$TG_BOT" ]; then
     tg_check | sed 's/^/  /' || D_RC=1
+    # Telegram rides on claude --channels, which Claude Code can refuse for the account.
+    d_info "Telegram: if Claude says \"Channels are not currently available\", try on the host: claude --channels plugin:telegram@claude-plugins-official."
+    d_info "  Refused there too: a claude.ai Team/Enterprise Owner enables Organization settings → Claude Code → Channels."
+    if [ "$CLAUDE_HOME" != host ] && grep -qs '^CLAUDE_CODE_OAUTH_TOKEN=.' "$CLAUDE_LOGIN_ENV"; then
+      d_info "  Works there: the devbox login token may not carry channels; /login in the container, then rm $CLAUDE_LOGIN_ENV and devbox restart"
+    fi
   elif [ "$TG_DAEMON" = off ]; then d_note "Telegram: off (TG_DAEMON=off)"
   else
     d_note "Telegram: not set up (optional). In @BotFather: /newbot, copy the token, turn on topics (Bot Settings → Threaded Mode);"

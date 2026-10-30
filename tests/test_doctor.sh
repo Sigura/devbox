@@ -151,6 +151,10 @@ has "containers: counts" "$out" "info containers: 1 running, 0 stopped (this pro
 has "containers: this project's" "$out" "running     proj"
 has "ssh: port for Remote-SSH" "$out" "ok   SSH for VS Code: sshd listens on port 2222: from another machine, Remote-SSH to $(id -un)@"
 has "ssh: -p" "$out" " -p 2222, then devbox code"
+has "ssh: terminal attach" "$out" "info terminal from another machine: ssh -t $(id -un)@"
+has "ssh: attach with devbox's path" "$out" " -p 2222 'cd $T/proj && "
+has "tg: channels check" "$out" "claude --channels plugin:telegram@claude-plugins-official"
+has "tg: token may lack channels" "$out" "Works there: the devbox login token may not carry channels"
 has "gpus: CUDA numbering" "$out" "info GPUS=\"device=1\": host GPU 1 = cuda:0 in the containers"
 has "gpu load" "$out" "info GPU 1: NVIDIA RTX A6000, 20000 / 49140 MiB used, 87% busy; devbox: proj"
 eq "gpu 0: no devbox user" "$(grep -c 'GPU 0:.*devbox:' <<<"$out" || true)" 0
