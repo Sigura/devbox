@@ -1938,7 +1938,14 @@ case "$cmd" in
   sh)      need; ux -it -w "$PROJECT" "$NAME" sh -c 's="${DEVBOX_SHELL:-bash}"; command -v "$s" >/dev/null || s=bash; exec "$s" -l "$@"' sh "$@" ;;
   code)    # attached-container URI: hex of {"containerName":"/<name>"} + folder (same path inside)
     need; command -v code >/dev/null || die "no 'code' CLI here; in VS Code: Dev Containers: Attach to Running Container… → $NAME"
+    # Over SSH, code is VS Code's remote CLI: it only works in the Remote-SSH window's own terminal
+    # (VSCODE_IPC_HOOK_CLI; not a plain ssh session, and not tmux started elsewhere).
+    if [ -n "${SSH_CONNECTION:-}" ] && [ ! -S "${VSCODE_IPC_HOOK_CLI:-}" ]; then
+      die "devbox code over SSH needs the integrated terminal of a VS Code Remote-SSH window to this host (not a plain ssh session or tmux); or there: Dev Containers: Attach to Running Container… → $NAME"
+    fi
     hex="$(printf '{"containerName":"/%s"}' "$NAME" | od -An -tx1 | tr -d ' \n')"
+    echo "devbox: opening $NAME:$PROJECT in a new VS Code window"
+    [ -z "${SSH_CONNECTION:-}" ] || echo "devbox: no window? in this one: Dev Containers: Attach to Running Container… → $NAME"
     exec code --folder-uri "vscode-remote://attached-container+$hex$PROJECT" ;;
   run)
     need; [ "${1:-}" = -- ] && shift; [ $# -gt 0 ] || die "run -- CMD..."

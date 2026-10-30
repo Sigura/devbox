@@ -80,4 +80,12 @@ has "run: command for bash -c" "$(cat "$STUB_LOG")" " -c $T/proj bash -c bash -l
 export STUB_RUNNING="$T/proj"; : > "$STUB_LOG"
 "$DEVBOX" sh -c true >/dev/null 2>&1 || true
 has "sh runs the login shell" "$(cat "$STUB_LOG")" "docker exec -u $(id -u):$(id -g) -it -w $T/proj proj sh -c s=\"\${DEVBOX_SHELL:-bash}\"; command -v \"\$s\" >/dev/null || s=bash; exec \"\$s\" -l \"\$@\" sh -c true"
+# devbox code: the attached-container URI; over SSH only from VS Code's own terminal (its CLI socket).
+printf '#!/bin/sh\necho "code $*" >> "$STUB_LOG"\n' > "$T/bin/code"; chmod +x "$T/bin/code"
+: > "$STUB_LOG"; out="$(SSH_CONNECTION="" "$DEVBOX" code 2>&1 || true)"
+has "code: says what it opens" "$out" "devbox: opening proj:$T/proj in a new VS Code window"
+has "code: attached-container URI" "$(cat "$STUB_LOG")" "code --folder-uri vscode-remote://attached-container+"
+: > "$STUB_LOG"; out="$(SSH_CONNECTION="1 2 3 22" VSCODE_IPC_HOOK_CLI="" "$DEVBOX" code 2>&1 || true)"
+has "code over plain ssh: explained" "$out" "needs the integrated terminal of a VS Code Remote-SSH window"
+eq "code over plain ssh: not run" "$(grep -c '^code ' "$STUB_LOG" || true)" 0
 done_
