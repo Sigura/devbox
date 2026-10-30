@@ -233,6 +233,11 @@ so one bot serves everyone). To log in once for every container, run **`devbox l
 `claude setup-token` and stores the long-lived token in `~/.config/devbox/claude.env` (mode 600).
 The first-run menus offer it.
 
+To log in with a browser profile other than your default (a company one, say): Claude opens your
+default browser (from a VS Code or Cursor terminal, the host's), and 3 seconds later shows the login
+URL. Press `c` to copy it, open it in the profile you want, and paste the code that page shows at
+Claude's prompt. Both ways stay open until one finishes, so ignore or close the first tab.
+
 ## Project env (conda or uv)
 Two ways to give the container a Python env:
 - **Reuse a host env** (`CONDA_ENV=perfectsmile`): `$CONDA_ROOT` is mounted read-only at its path.
