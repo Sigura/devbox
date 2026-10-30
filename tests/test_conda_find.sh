@@ -6,7 +6,21 @@
 echo "test_conda_find"
 
 mkdir -p "$T/bin" "$HOME/.config/devbox"
-printf '#!/usr/bin/env bash\ncase "$1 ${2:-}" in "image inspect") exit 0 ;; "inspect "*) exit 1 ;; esac\nexit 0\n' > "$T/bin/docker"
+export STUB_LOG="$T/docker.log"
+cat > "$T/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "docker $*" >> "$STUB_LOG"
+case "$1 ${2:-}" in
+  "image inspect") exit 0 ;;
+  "inspect "*) exit 1 ;;
+  "run --rm")
+    case "$*" in
+      *"-conda "*) d="${*: -1}"; mkdir -p "$d/bin"; printf '#!/bin/sh\n[ "$1" = info ] && echo %s\n' "$d" > "$d/bin/conda"; chmod +x "$d/bin/conda" ;;
+      *) for a in "$@"; do case "$a" in DEVBOX_ENV=*) mkdir -p "${a#DEVBOX_ENV=}/conda-meta" ;; esac; done ;;
+    esac ;;
+esac
+exit 0
+STUB
 chmod +x "$T/bin/docker"
 echo "GPUS=none" > "$HOME/.config/devbox/default.conf"
 export PATH="$T/bin:/usr/bin:/bin"   # no conda on PATH
@@ -47,6 +61,29 @@ if ! ls -d /opt/conda /opt/miniforge3 /opt/miniconda3 /opt/anaconda3 >/dev/null 
   proj p3; out="$(init)"
   has "no conda: says environment.yaml needs it" "$out" "The project has an environment.yaml, but no conda was found"
   has "no conda: the fix" "$out" "install Miniforge"
-  has "doctor: FAIL with the fix" "$("$DEVBOX" doctor 2>&1 || true)" "conda: none found, but the project has environment.yaml"
+  sed -i '/^ROLE=/d' .devbox.conf   # back to the default role, ml
+  has "role ml, doctor: installs it" "$("$DEVBOX" doctor 2>&1 || true)" "role ml: the next devbox up installs Miniforge"
+  echo ROLE=backend >> .devbox.conf
+  has "other role, doctor: FAIL with the fix" "$("$DEVBOX" doctor 2>&1 || true)" "conda: none found, but the project has environment.yaml"
+fi
+
+# Role ml (default), no conda: the menu builds the project's env without asking; the first up installs
+# Miniforge into ~/.devbox/conda in a container, then builds the env with it.
+if ! ls -d /opt/conda /opt/miniforge3 /opt/miniconda3 /opt/anaconda3 >/dev/null 2>&1; then
+  mkdir -p "$T/p4"; cd "$T/p4" || exit 1; git init -q; printf 'name: x\ndependencies:\n  - python=3.10\n' > environment.yaml
+  out="$("$DEVBOX" init -y </dev/null 2>&1)" || fail "init p4: $out"
+  has "ml: env without asking" "$out" "Role ml: a conda env for the project"
+  has "ml: says it installs conda" "$out" "devbox installs Miniforge into $HOME/.devbox/conda first"
+  : > "$STUB_LOG"; out="$("$DEVBOX" up </dev/null 2>&1)" || fail "up p4: $out"
+  has "ml: installs Miniforge" "$out" "installing Miniforge into $HOME/.devbox/conda"
+  has "ml: from its release, in a container" "$(grep -- '--name p4-conda ' "$STUB_LOG")" "conda-forge/miniforge latest"
+  has "ml: conda folder writable" "$(grep -- '--name p4-conda ' "$STUB_LOG")" "-v $HOME/.devbox/conda:$HOME/.devbox/conda "
+  has "ml: CONDA_ROOT saved for the machine" "$(cat "$HOME/.config/devbox/default.conf")" "CONDA_ROOT=$HOME/.devbox/conda"
+  has "ml: env built with the new conda" "$(grep -- '--name p4-setup ' "$STUB_LOG")" "-v $HOME/.devbox/conda:$HOME/.devbox/conda:ro"
+  eq "ml: install before env build" "$(grep -oE -- '--name p4-(conda|setup|[a-z]*) ' "$STUB_LOG" | head -2 | paste -sd' ')" "--name p4-conda  --name p4-setup "
+  # Another role: no install; says what to do.
+  rm -rf "$HOME/.devbox/conda" "$HOME/.devbox/envs/p4"; sed -i '/^CONDA_ROOT=/d' "$HOME/.config/devbox/default.conf"
+  out="$("$DEVBOX" up --role backend </dev/null 2>&1 || true)"
+  has "other role: no install, the fix" "$out" "ENV_SETUP needs conda and this machine has none"
 fi
 done_

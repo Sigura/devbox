@@ -36,7 +36,8 @@
 #       --login token|later                     Claude login: a long-lived token now / on first attach
 #       --telegram yes|no                       set up Telegram now
 #      project (.devbox.conf):
-#       --role ml|none|NAME                     agent template of an empty folder (default ml)
+#       --role ml|none|NAME                     agent template of an empty folder (default ml); ml also
+#                                               builds the project a conda env (installing conda if missing)
 #       --conda-env NAME|PATH|new               env in the container; new: built from the project's files
 #       --env-setup CMD                         the command that builds a new env (implies new)
 #       --conda-mode ro|rw                      can Claude install packages into the env
@@ -565,7 +566,7 @@ role_apply() {
 # --- setup answers given as flags after the first run ------------------------------------------
 # Each is saved in the file its menu question writes: the machine file for machine questions, unless
 # this project's .devbox.conf sets the key already (that one wins, so it is changed there).
-MACHINE_KEYS=" GPUS FIREWALL CLAUDE_ARGS APPROVALS CLAUDE_HOME LOGIN_SHELL DOTFILES "
+MACHINE_KEYS=" GPUS FIREWALL CLAUDE_ARGS APPROVALS CLAUDE_HOME LOGIN_SHELL DOTFILES CONDA_ROOT "
 conf_exclude() {  # .devbox.conf and .devbox/ stay out of git
   [ -d "$PROJECT/.git" ] || return 0
   local x="$PROJECT/.git/info/exclude" p; mkdir -p "$(dirname "$x")"
@@ -974,6 +975,30 @@ env_hash() {
 }
 env_current() { [ -z "$ENV_SETUP" ] || [ "$(cat "$(dirname "$(env_prefix)")/.devbox-setup" 2>/dev/null)" = "$(env_hash)" ]; }
 
+# Role ml on a machine without conda: Miniforge into ~/.devbox/conda, made by a one-off container
+# (same image and firewall as the env build; the installer never runs on the host) from its GitHub
+# release, checked against the sha256 GitHub publishes. CONDA_ROOT then points there (machine file).
+CONDA_INSTALL_DIR="$HOME/.devbox/conda"
+conda_install() {
+  local dir="$CONDA_INSTALL_DIR" log
+  if [ -e "$dir" ] && [ ! -f "$dir/.devbox-conda" ] && [ -n "$(ls -A "$dir")" ]; then
+    die "conda: $dir exists and was not made by devbox; set CONDA_ROOT to your conda instead"
+  fi
+  mkdir -p "$dir"; touch "$dir/.devbox-conda"
+  log="$PROJECT/.devbox/logs/conda-$(date +%Y%m%d-%H%M%S).log"; mkdir -p "$(dirname "$log")"
+  echo "devbox: no conda on this machine (role ml): installing Miniforge into $dir, log: $log" >&2
+  # box_args setup makes the env's folder writable: here $dir, with no other conda mounted
+  ( CONDA_ENV="$dir/base" CONDA_ROOT="$dir/none"
+    a=(run --rm --name "$NAME-conda" --hostname "$NAME-conda" --label devbox.setup=1)
+    box_args setup "$NAME-conda"
+    # shellcheck disable=SC2016  # expanded in the container
+    docker "${a[@]}" "$IMAGE" bash -lc 'set -eo pipefail; f="$(mktemp)"; /usr/local/share/devbox/gh-release.sh conda-forge/miniforge latest "^Miniforge3-Linux-$(uname -m)\.sh$" "$f"; bash "$f" -b -u -p "$1"; rm -f "$f"' _ "$dir"
+  ) 2>&1 | tee "$log" >&2 || { rm -rf "$dir"; die "conda install failed (log: $log)"; }
+  [ -x "$dir/bin/conda" ] || { rm -rf "$dir"; die "conda install made no $dir/bin/conda (log: $log)"; }
+  CONDA_ROOT="$dir" CONDA_BIN="$dir/bin/conda"
+  conf_put CONDA_ROOT "$(printf 'CONDA_ROOT=%q' "$dir")"
+}
+
 env_setup() {
   [ -n "$ENV_SETUP" ] || die "setup: set ENV_SETUP in .devbox.conf (devbox init asks for it)"
   local envp dir log others; envp="$(env_prefix)"; dir="$(dirname "$envp")"
@@ -985,6 +1010,10 @@ env_setup() {
   others="$(docker ps --filter label=devbox.project="$PROJECT" --format '{{.Names}}' | paste -sd' ' -)"
   [ -z "$others" ] || die "setup: $others use $envp; stop them first (devbox down)"
   need_image
+  if [[ $ENV_SETUP == *conda* ]] && [ -z "$CONDA_BIN" ]; then
+    [ "$ROLE" = ml ] || die "setup: ENV_SETUP needs conda and this machine has none: install Miniforge (github.com/conda-forge/miniforge), or CONDA_ROOT=<folder> in $GLOBAL_CONF (role ml installs it itself)"
+    conda_install
+  fi
   rm -rf "$envp" "$dir/.devbox-setup"; mkdir -p "$dir"; touch "$dir/.devbox-env"
   log="$PROJECT/.devbox/logs/setup-$(date +%Y%m%d-%H%M%S).log"; mkdir -p "$(dirname "$log")"
   echo "devbox: building $envp (ENV_SETUP; deps: $(env_files)), log: $log" >&2
@@ -1310,6 +1339,8 @@ doctor() {
   [ -n "$NAME" ] || { [ $D_RC = 0 ] && echo "Machine checks pass; run devbox doctor in a project for the rest."; return $D_RC; }
   envp="$(env_prefix)"
   if [ -d "$CONDA_ROOT" ]; then d_ok "conda: $CONDA_ROOT (mounted read-only)"
+  elif [[ " $(env_files) " == *" environment.y"* ]] && [ "$ROLE" = ml ]; then
+    d_note "conda: none on this machine; role ml: the next devbox up installs Miniforge into $CONDA_INSTALL_DIR"
   elif [[ " $(env_files) " == *" environment.y"* ]]; then
     d_fail "conda: none found, but the project has $(cd "$PROJECT" && ls environment.y*ml | head -1): install Miniforge (github.com/conda-forge/miniforge), or CONDA_ROOT=<your conda folder> in ~/.config/devbox/default.conf"
   else d_note "conda: no $CONDA_ROOT (CONDA_ROOT in .devbox.conf if conda lives elsewhere)"; fi

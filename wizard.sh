@@ -336,6 +336,7 @@ wizard_project() {
     role="$(w_pick "The folder is empty. Agent setup to start with (.claude/ hooks, skills, settings from the role's template):" "$rdef" "${roles[@]}")"
     ROLE="$role"
   fi
+  [ -z "$ROLE_GIVEN" ] || role="$ROLE"   # --role: kept, it also decides the conda env below
 
   local env="" cmode=ro envs=() def=1 i setup="" deps new path
   deps="$(env_files)"
@@ -344,6 +345,13 @@ wizard_project() {
   if w_flag conda_env || w_flag env_setup; then
     env="${ANS[conda_env]:-new}"
     [ "$env" != new ] || { env="$path"; setup="${ANS[env_setup]:-$(w_setup_guess)}"; }
+  elif [ "$ROLE" = ml ] && ! w_asks advanced; then
+    # Role ml: the project's own env, built on the first up (conda installed first if the machine has none).
+    env="$path"; setup="$(w_setup_guess)"
+    w_note "Role ml: a conda env for the project at $env, built on the first devbox up from: ${deps:-python + pip}"
+    w_note "  ($setup; --conda-env NAME reuses an existing env, --advanced asks)"
+    [ -n "$CONDA_BIN" ] || [[ $setup != *conda* ]] \
+      || w_note "  No conda on this machine: devbox installs Miniforge into $CONDA_INSTALL_DIR first."
   elif [ -n "$CONDA_BIN" ]; then
     mapfile -t envs < <("$CONDA_BIN" env list 2>/dev/null | awk '!/^#/ && NF && $1 !~ /^\// {print $1}')
     def=0; for i in "${!envs[@]}"; do [ "${envs[$i]}" = "${CONDA_DEFAULT_ENV:-}" ] && def=$((i + 1)); done

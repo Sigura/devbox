@@ -103,9 +103,7 @@ echo 'torch==2.5.1' > requirements.txt; echo '-r requirements.txt' > requirement
 printf 'import os\nKEY = os.environ["GEMINI_API_KEY"]\nSRC = "s3://ml2datasets/txp/"\n' > fetch.py
 git add -A
 answers=(
-  ""         # conda: Enter = the new project env (no active env, deps listed)
-  ""         # build command: the suggested one
-  ""         # read-only
+  ""         # (role ml: the project env without asking) read-only
   "" ""      # siblings, writable: none
   y "$T/data/ds1" "" "" "" 2   # samples: Enter = all entries, any name, no seed, links
   ""         # port
@@ -116,7 +114,8 @@ answers=(
   ""         # write: yes
 )
 out="$(printf '%s\n' n "${answers[@]}" | "$DEVBOX" init 2>&1)" || fail "init smile: $out"
-has "new env offered" "$out" "a new env for this project, built in a container from: environment.yaml requirements-dev.txt requirements.txt"
+has "role ml: own env, not asked" "$out" "Role ml: a conda env for the project at $HOME/.devbox/envs/smile/env, built on the first devbox up from: environment.yaml requirements-dev.txt requirements.txt"
+eq "role ml: no conda menu" "$(grep -c 'Conda env to use' <<<"$out" || true)" 0
 has "gemini suggested" "$out" "Gemini API: generativelanguage.googleapis.com"
 eq "folder with files: no role menu" "$(grep -c 'Agent setup' <<<"$out" || true)" 0
 has "bucket suggested" "$out" "S3 buckets ml2datasets"

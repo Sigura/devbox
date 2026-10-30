@@ -281,7 +281,17 @@ The image has no conda of its own: conda envs use, and are built with, the host'
 finds it on `PATH`, at `$CONDA_EXE` (set by `conda init`; in zsh and fish `conda` is a shell
 function that scripts don't see), or in the usual folders (`~/miniforge3`, `~/miniconda3`,
 `~/anaconda3`, `/opt/conda`, …). Elsewhere: `CONDA_ROOT=<folder>` in `~/.config/devbox/default.conf`.
-`devbox doctor` fails when a project has an `environment.yaml` and no conda was found.
+
+**Role `ml` (the default)** sets this up without asking:
+- The project gets its own env (`~/.devbox/envs/<project>/env`), built on the first `devbox up`
+  from `environment.yaml` (and `requirements*.txt`), or from `python` + `pip` when there is none.
+  `--conda-env NAME` reuses an existing env instead; `--advanced` shows the menu.
+- No conda on the machine: devbox installs Miniforge into `~/.devbox/conda` first, inside a one-off
+  container (same image and allowlist; the installer never runs on the host), from its GitHub
+  release checked against the published sha256. `CONDA_ROOT` then points there. Your shell rc
+  files are not touched; `~/.devbox/conda/bin/conda` works on the host too.
+- Other roles (`--role backend`, `none`) get the conda menu as before, and no install: devbox
+  says how to get conda, and `devbox doctor` fails, when a project has an `environment.yaml`.
 
 Two ways to give the container a Python env:
 - **Reuse a host env** (`CONDA_ENV=perfectsmile`): `$CONDA_ROOT` is mounted read-only at its path.
@@ -360,6 +370,8 @@ is `ml`, the ML template [ml2danlapko-agent-template](https://github.com/smile2i
 - `ROLE_TEMPLATES` maps roles to git URLs, e.g. in `~/.config/devbox/default.conf`:
   `ROLE_TEMPLATES+=( "backend=git@github.com:smile2impress/<backend-template>.git" )`.
 - A folder with files in it is never touched: an existing repo keeps its own setup.
+- Role `ml` also gives every project a conda env built on the first `up`, and installs conda if the
+  machine has none ([Project env](#project-env-conda-or-uv)). Other roles don't.
 - The template is cloned on the host with your git credentials (containers have none) and copied
   the way its `sync.sh` does: `claude/` → `.claude/`, `templates/settings.json` →
   `.claude/settings.json`, plus `.claude/template-version`. Per-repo files (`AGENTS.md`, `CLAUDE.md`,
@@ -386,8 +398,8 @@ same flags, one line each.
 | Build the image now | — (`-y`: yes; `up` builds it anyway) | yes | — |
 | Claude login for containers | `--login token\|later` | yes | `devbox login` |
 | Set up Telegram | `--telegram yes\|no` | yes | `devbox tg setup` |
-| Agent template of an empty folder | `--role ml\|none\|…` | yes, in an empty folder | `ROLE`, project |
-| Conda env | `--conda-env NAME\|PATH\|new` (new: built in a container from the project's files), `--env-setup CMD` (the build command; implies new) | yes | `CONDA_ENV`, `ENV_SETUP`, project |
+| Agent template of an empty folder; `ml` also means a conda env (and conda) | `--role ml\|none\|…` | yes, in an empty folder (default `ml`) | `ROLE`, project |
+| Conda env | `--conda-env NAME\|PATH\|new` (new: built in a container from the project's files), `--env-setup CMD` (the build command; implies new) | role `ml`: no, `new`; other roles: yes | `CONDA_ENV`, `ENV_SETUP`, project |
 | Can Claude install into it | `--conda-mode ro\|rw` | yes | `CONDA_MODE`, project |
 | Sibling repos (read-only) | `--siblings all\|none\|ml2cv,ml2txparser` | yes | `RO_MOUNTS`, project |
 | Data folders (read-only) | `--data DIR` (repeatable) | no menu: flag only | `RO_MOUNTS`, project |

@@ -5,6 +5,7 @@
 echo "test_env_job"
 
 mkdir -p "$T/bin" "$T/proj" "$T/conda" "$T/out"; (cd "$T/proj" && git init -q)
+mkdir -p "$T/conda/bin"; printf '#!/bin/sh\n' > "$T/conda/bin/conda"; chmod +x "$T/conda/bin/conda"   # the host's conda
 export STUB_LOG="$T/docker.log" STUB_RUNNING="" STUB_FAIL=""
 cat > "$T/bin/docker" <<'STUB'
 #!/usr/bin/env bash
