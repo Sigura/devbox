@@ -17,13 +17,13 @@ case "$*" in
 esac
 exit 0
 EOF
-# Fake Bot API: token "good" works; topics turn on at the 2nd getMe; one DM from user 555 arrives.
+# Fake Bot API: token "1:good" works; topics turn on at the 2nd getMe; one DM from user 555 arrives.
 cat > "$T/bin/curl" <<'EOF'
 #!/usr/bin/env bash
 url="${*: -1}"; method="${url##*/}"; token="${url%/*}"; token="${token##*/bot}"
 body=""; while [ $# -gt 0 ]; do [ "$1" = -d ] && body="$2"; shift; done
 echo "$method $body" >> "$STUB_DIR/api.log"
-[ "$token" = good ] || { echo '{"ok":false,"error_code":401,"description":"Unauthorized"}'; exit 0; }
+[ "$token" = 1:good ] || { echo '{"ok":false,"error_code":401,"description":"Unauthorized"}'; exit 0; }
 case "$method" in
   getMe)
     n=$(( $(cat "$STUB_DIR/getme" 2>/dev/null || echo 0) + 1 )); echo $n > "$STUB_DIR/getme"
@@ -42,12 +42,13 @@ printf '{\n  "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "mine.
 export TG_SETTINGS_SNIPPET="$ROOT/telegram/settings.telegram.json" TG_PAIR_TIMEOUT=20
 STATE="$HOME/.claude/channels/telegram"
 
-# token: bad, then good · topics: Enter · pair Ada: y · another: n · allowlist: Enter (Y) · hooks: Enter (Y)
-out="$(printf 'bad\ngood\n\ny\nn\n\n\n' | bash "$ROOT/telegram/tg-setup.sh" 2>&1)" || fail "setup exit: $out"
+# token: not a token, bad, then good · topics: Enter · pair Ada: y · another: n · allowlist: Enter (Y) · hooks: Enter (Y)
+out="$(printf 'nope\n1:bad\n1:good\n\ny\nn\n\n\n' | bash "$ROOT/telegram/tg-setup.sh" 2>&1)" || fail "setup exit: $out"
 has "plugin installed" "$(cat "$STUB_DIR/claude.log")" "plugin install telegram@claude-plugins-official"
 has "marketplace added" "$(cat "$STUB_DIR/claude.log")" "marketplace add anthropics/claude-plugins-official"
+has "non-token refused locally" "$out" "That isn't a bot token"
 has "bad token retried" "$out" "Telegram rejected that token (Unauthorized)"
-eq "token saved" "$(cat "$STATE/.env")" "TELEGRAM_BOT_TOKEN=good"
+eq "token saved" "$(cat "$STATE/.env")" "TELEGRAM_BOT_TOKEN=1:good"
 eq ".env private" "$(stat -c %a "$STATE/.env")" 600
 has "topics waited for" "$out" "Topics are off"
 eq "Ada paired" "$(jq -c .allowFrom "$STATE/access.json")" '["555"]'
@@ -66,4 +67,14 @@ out="$(printf '\n\n' | bash "$ROOT/telegram/tg-setup.sh" 2>&1)" || fail "re-run 
 eq "re-run: one install only" "$(grep -c 'plugin install' "$STUB_DIR/claude.log")" 1
 eq "re-run: settings unchanged" "$(cat "$HOME/.claude/settings.json")" "$before"
 has "re-run: hooks already there" "$out" "already there"
+# A second bot (TG_BOT=work): token pasted with quotes · copy the pairing: Enter (Y) · Start pressed:
+# Enter · pair another: Enter (N) · allowlist: Enter (Y). Hooks are there already.
+WORK="$HOME/.claude/channels/telegram-work"; : > "$STUB_DIR/api.log"
+out="$(printf '"1:good"\n\n\n\n\n' | TELEGRAM_STATE_DIR="$WORK" bash "$ROOT/telegram/tg-setup.sh" 2>&1)" || fail "second bot exit: $out"
+eq "second bot: quotes stripped" "$(cat "$WORK/.env")" "TELEGRAM_BOT_TOKEN=1:good"
+eq "second bot: Ada copied" "$(jq -c .allowFrom "$WORK/access.json")" '["555"]'
+has "second bot: told to press Start" "$out" "press Start"
+has "second bot: test message" "$out" "paired 555: it got a test message"
+eq "second bot: no polling for pairing" "$(grep -c '"timeout":25' "$STUB_DIR/api.log" || true)" 0
+eq "first bot untouched" "$(jq -c .allowFrom "$STATE/access.json")" '["555"]'
 done_

@@ -8,8 +8,11 @@ connect to the daemon, and the hooks in `hooks/telegram_bridge.py` forward tool 
 questions to Telegram.
 
 ## One-time setup
-**In @BotFather** (the only part devbox can't do for you)
-1. Send `/newbot`, pick a name and a username ending in `bot`, and copy the token.
+**In @BotFather** (the only part devbox can't do for you; setup prints these steps too)
+1. Open https://t.me/BotFather and send `/newbot`. Send a display name (anything, e.g. "Claude
+   workstation"), then a username ending in `bot` (e.g. `claude_<you>_bot`); BotFather says when one
+   is taken. Copy the token from its reply: digits, a colon and ~35 characters
+   (`123456789:AAE…`). Setup accepts it with stray quotes or spaces.
 2. **Turn on topics** in the bot's settings (Threaded Mode / topics in private chats). This is the
    one setting you can't skip: with topics off, no session receives anything. Setup checks it and
    waits for you if it's off.
@@ -28,6 +31,9 @@ questions to Telegram.
    account only after you confirm in the terminal. Then it sets the policy to "paired accounts only".
    This does the same as the plugin's `/telegram:access pair` without a Claude session. No other
    poller may run meanwhile, so setup stops the daemon container and starts it again afterwards.
+   For a second bot (`TG_BOT=name`) it first offers the accounts paired with your other bots, so
+   there's nothing to confirm. You still press Start in the new bot's chat (a bot can't write to you
+   before that), and setup sends each account a test message to check.
 6. Merges [`settings.telegram.json`](settings.telegram.json) into `~/.claude/settings.json`: the
    bridge hooks, the patch-keeping SessionStart hook, and reply permissions. It only adds what's
    missing and keeps a `.bak`.
@@ -38,6 +44,22 @@ token, topics, paired chats, patch and daemon.
 Use **one bot per machine**. Telegram allows only one poller per token, so if a colleague's
 workstation runs at the same time, it needs its own bot.
 
+## Troubleshooting
+Start with `devbox tg check` (`TG_BOT=name` in `.devbox.conf` checks that bot). `devbox tg setup`
+fixes most things, and re-running it is safe: done steps are skipped.
+
+| You see | Why, and what to do |
+|---|---|
+| `Telegram rejected that token (Unauthorized)` | The token is wrong or was revoked. BotFather: `/mybots` → your bot → API Token, copy it again. |
+| `Topics are off` | BotFather: `/mybots` → your bot → Bot Settings → topics (Threaded Mode). Not there? Update Telegram, or use BotFather's mini app. |
+| Setup waits, your message never shows | You wrote to another chat (BotFather, a group). Open `https://t.me/<your bot>` and press Start. |
+| `Another program is reading @bot's messages` (409) | One reader per token. Quit a host Claude session started with Telegram, stop a `devbox-tg-*` from another `TG_BOT` (`devbox tg status`, `devbox tg down`), or give the other workstation its own bot. |
+| No topic for a project | Topics appear when its Claude starts: `devbox up`, then `devbox attach` to see it's running. `devbox tg status` shows the daemon; `devbox tg logs` its log. |
+| `TG_BOT=name isn't set up yet` on `devbox up` | That project uses its own bot: `devbox tg setup` in the project. |
+| The bot doesn't answer you | Your account isn't paired (`devbox tg check` counts paired chats; `devbox tg setup` → "Pair another"), or that project's container isn't running (`devbox ls`). |
+| A colleague wants Telegram on their workstation | Their own bot (one reader per token) and their own `devbox tg setup`. |
+| Token leaked | BotFather: `/mybots` → your bot → API Token → Revoke, then `devbox tg setup`: the old token fails, so it asks for the new one. |
+
 ## In devbox
 - `devbox up` starts the daemon in its own small container (`devbox-tg`) if it isn't running. That
   container sees only `~/.claude/channels/telegram` and the scripts (read-only). It runs with
@@ -47,7 +69,8 @@ workstation runs at the same time, it needs its own bot.
 - Each project gets its own topic, named after the folder. A second session in the same folder gets
   `name (2)`. `/restart`, `/new` and `/resume` work inside containers through `tg-claude.sh`.
 - `TG_BOT=<name>` in `.devbox.conf` gives a project its own bot (`channels/telegram-<name>`, own
-  daemon container `devbox-tg-<name>`).
+  daemon container `devbox-tg-<name>`). Run `devbox tg setup` in that project for its token; until
+  then `devbox up` says the project has no Telegram.
 
 ## Job notices (posting from outside Claude)
 When a `devbox job` ends, `devbox` posts its exit code, run time and last log lines to the

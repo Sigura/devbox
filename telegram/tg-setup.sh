@@ -46,12 +46,22 @@ me=""; [ -z "$TOKEN" ] || me="$(tg getMe || true)"
 if [ -n "$TOKEN" ] && [ "$(jq -r .ok <<<"$me" 2>/dev/null)" = true ] \
    && yes_no "Keep bot @$(jq -r .result.username <<<"$me")?" Y; then :
 else
-  info "Create a bot: @BotFather → /newbot → pick a name and a username ending in 'bot' → copy the token."
+  info "Create a bot in Telegram (phone or desktop):"
+  info "  1. Open https://t.me/BotFather and send /newbot."
+  info "  2. Send a display name (anything, e.g. \"Claude $(hostname)\"), then a username ending in"
+  info "     'bot' (e.g. claude_$(id -un)_bot); BotFather says when a username is taken."
+  info "  3. Copy the token from its reply: digits, a colon, then ~35 characters (123456789:AAE…)."
+  info "  Lost a token? BotFather: /mybots → your bot → API Token. Leaked? Same place → Revoke."
+  info "  One bot per machine: a colleague's workstation needs its own bot."
   while :; do
-    read -r -s -p "  Bot token: " TOKEN; echo
+    read -r -s -p "  Bot token (hidden, paste and press Enter): " TOKEN; echo
+    TOKEN="$(tr -d " \t\r\"'" <<<"$TOKEN")"; TOKEN="${TOKEN#TELEGRAM_BOT_TOKEN=}"   # pasted with quotes or as KEY=value
+    if ! [[ $TOKEN =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]]; then
+      info "That isn't a bot token (expected 123456789:AAE…; nothing pasted?); try again."; continue
+    fi
     me="$(tg getMe || true)"
     [ "$(jq -r .ok <<<"$me" 2>/dev/null)" = true ] && break
-    info "Telegram rejected that token ($(jq -r '.description // "no answer"' <<<"$me" 2>/dev/null)); try again."
+    info "Telegram rejected that token ($(jq -r '.description // "no answer: network?"' <<<"$me" 2>/dev/null)); copy it again from BotFather."
   done
   (umask 077; printf 'TELEGRAM_BOT_TOKEN=%s\n' "$TOKEN" > "$STATE/.env")
 fi
@@ -60,7 +70,9 @@ info "bot @$BOT"
 
 say "4/6  Topics"
 until [ "$(jq -r .result.has_topics_enabled <<<"$me")" = true ]; do
-  info "Topics are off. In @BotFather: /mybots → @$BOT → Bot Settings → enable topics (Threaded Mode)."
+  info "Topics are off. Each project gets its own topic in your chat with @$BOT, so they must be on:"
+  info "  In @BotFather: /mybots → @$BOT → Bot Settings → enable topics (Threaded Mode)."
+  info "  Not in the menu? Update the Telegram app, or use BotFather's mini app (the Open button)."
   read -r -p "  Press Enter when done (s to skip) " a || a=s
   [ "$a" = s ] && { info "skipped: no session will receive messages until topics are on"; break; }
   me="$(tg getMe)"
@@ -71,15 +83,37 @@ say "5/6  Pair your Telegram account"
 ACCESS="$STATE/access.json"
 [ -f "$ACCESS" ] || echo '{"dmPolicy":"pairing","allowFrom":[],"groups":{},"pending":{}}' > "$ACCESS"
 paired="$(jq -r '.allowFrom | length' "$ACCESS")"
+# A second bot (TG_BOT=name): offer the accounts already paired with your other bots.
+if [ "$paired" -eq 0 ]; then
+  others="$(find "$CONFIG_DIR/channels" -mindepth 2 -maxdepth 2 -path '*/telegram*/access.json' ! -path "$ACCESS" -print0 2>/dev/null \
+    | xargs -0r jq -r '.allowFrom[]?' 2>/dev/null | sort -u | paste -sd' ' -)"
+  if [ -n "$others" ] && yes_no "Your other bot(s) have $(wc -w <<<"$others") paired account(s) ($others). Pair them with @$BOT too?" Y; then
+    jq --arg ids "$others" '.allowFrom = (.allowFrom + ($ids | split(" ")) | unique)' "$ACCESS" > "$ACCESS.tmp" && mv "$ACCESS.tmp" "$ACCESS"
+    paired="$(jq -r '.allowFrom | length' "$ACCESS")"
+    info "A bot can't write to you before you start it: open https://t.me/$BOT and press Start."
+    read -r -p "  Press Enter when done " _ || true
+    for id in $others; do
+      r="$(tg sendMessage "$(jq -nc --arg c "$id" --arg h "$(hostname)" '{chat_id:$c, text:("Paired with " + $h + ".")}')" || true)"
+      if [ "$(jq -r .ok <<<"$r" 2>/dev/null)" = true ]; then info "paired $id: it got a test message"
+      else info "paired $id, but Telegram says: $(jq -r '.description // "no answer"' <<<"$r" 2>/dev/null) (press Start in https://t.me/$BOT)"; fi
+    done
+  fi
+fi
 if [ "$paired" -eq 0 ] || yes_no "$paired account(s) paired. Pair another?" N; then
   # We read updates ourselves, so nothing else may poll this bot right now.
   last="$(tg getUpdates '{"offset":-1,"timeout":0}')"
   if [ "$(jq -r .error_code <<<"$last")" = 409 ]; then
-    info "Another program is polling @$BOT (a Claude session with Telegram?). Stop it, then re-run."; exit 1
+    info "Another program is reading @$BOT's messages, and Telegram allows only one. Likely:"
+    info "  - a Claude session on the host started with Telegram (--channels): quit it;"
+    info "  - another workstation using the same token: give it its own bot;"
+    info "  - a devbox-tg daemon from another TG_BOT setting: devbox tg status, then devbox tg down."
+    info "Then re-run: devbox tg setup"; exit 1
   fi
   offset=$(( $(jq -r '.result[-1].update_id // 0' <<<"$last") + 1 ))
   wait_s="${TG_PAIR_TIMEOUT:-300}"
-  info "Send any message to https://t.me/$BOT from your Telegram account (waiting up to $((wait_s / 60)) min)…"
+  info "Open https://t.me/$BOT in Telegram, press Start (or send any message) from the account that"
+  info "should drive Claude. Its name shows up here to confirm (waiting up to $((wait_s / 60)) min)…"
+  info "  Nothing shows up? Check you wrote to @$BOT itself (not BotFather, not a group)."
   deadline=$(( SECONDS + wait_s )) done_pairing=""
   while [ -z "$done_pairing" ] && [ $SECONDS -lt $deadline ]; do
     upd="$(tg getUpdates "{\"offset\":$offset,\"timeout\":25,\"allowed_updates\":[\"message\"]}" || echo '{}')"
@@ -101,7 +135,8 @@ if [ "$paired" -eq 0 ] || yes_no "$paired account(s) paired. Pair another?" N; t
     done 3< <(jq -c '.result[]?' <<<"$upd")
   done
   tg getUpdates "{\"offset\":$offset,\"timeout\":0}" >/dev/null || true   # acknowledge what we read
-  [ -n "$done_pairing" ] || [ "$(jq -r '.allowFrom | length' "$ACCESS")" -gt "$paired" ] || info "no account paired (timed out)"
+  [ -n "$done_pairing" ] || [ "$(jq -r '.allowFrom | length' "$ACCESS")" -gt "$paired" ] \
+    || info "no account paired (timed out); re-run devbox tg setup when you have Telegram at hand"
 fi
 if [ "$(jq -r .dmPolicy "$ACCESS")" != allowlist ] && [ "$(jq -r '.allowFrom | length' "$ACCESS")" -gt 0 ] \
    && yes_no "Only paired accounts may use the bot (recommended)?" Y; then
@@ -133,3 +168,6 @@ else
 fi
 
 say "Telegram is set up: @$BOT, $(jq -r '.allowFrom | length' "$ACCESS") paired account(s), policy $(jq -r .dmPolicy "$ACCESS")."
+info "Next: devbox up in a project. Its topic (named after the folder) appears in your chat with @$BOT;"
+info "write there to talk to that project's Claude. /new, /resume and /restart work in a topic."
+info "Something off? devbox tg check, then the Troubleshooting part of telegram/README.md."
