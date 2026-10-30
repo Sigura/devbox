@@ -1100,7 +1100,7 @@ conda_install() {
   local a=(run --rm --name "$NAME-conda" --hostname "$NAME-conda" --label devbox.setup=1)
   box_args conda "$NAME-conda"
   # shellcheck disable=SC2016  # expanded in the container
-  docker "${a[@]}" "$IMAGE" bash -lc 'set -eo pipefail; f="$(mktemp)"; curl -fsSL "$2" -o "$f"; echo "$3  $f" | sha256sum -c -; bash "$f" -b -u -p "$1"; rm -f "$f"; test -x "$1/bin/conda"' _ "$dir" "$url" "$sum" \
+  docker "${a[@]}" "$IMAGE" bash -lc 'set -eo pipefail; f="$(mktemp --suffix=.sh)"; curl -fsSL "$2" -o "$f"; echo "$3  $f" | sha256sum -c -; bash "$f" -b -u -p "$1"; rm -f "$f"; test -x "$1/bin/conda"' _ "$dir" "$url" "$sum" \
     2>&1 | tee "$log" >&2 || { docker volume rm "$CONDA_VOL" >/dev/null 2>&1; die "conda install failed (log: $log)"; }
   mkdir -p "$STATE_DIR"; echo "$url" > "$STATE_DIR/$CONDA_VOL.installed"
   echo "devbox: devbox's conda ready (volume $CONDA_VOL)" >&2

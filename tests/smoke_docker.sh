@@ -38,9 +38,9 @@ cleanup() {
   [ -z "$made_proxy" ] || docker rm -f devbox-proxy >/dev/null 2>&1
   rm -rf "$TG_STATE"; [ -z "$made_script" ] || rm -f "$TG_SCRIPT"
   for v in $(docker volume ls -q --filter label=devbox.project="$proj"); do
-    docker volume rm "$v" >/dev/null; rm -f "$HOME/.devbox/state/$v.setup"
+    docker volume rm "$v" >/dev/null || true; rm -f "$HOME/.devbox/state/$v.setup"
   done
-  [ -z "$made_conda" ] || { docker volume rm "$cvol" >/dev/null 2>&1; rm -f "$HOME/.devbox/state/$cvol.installed"; }   # only one this run made
+  [ -z "$made_conda" ] || { docker volume rm "$cvol" >/dev/null 2>&1 || true; rm -f "$HOME/.devbox/state/$cvol.installed"; }   # only one this run made
   rm -rf "$T"
 }
 trap cleanup EXIT

@@ -72,6 +72,7 @@ eq "install: no project env mounted" "$(grep -c 'devbox-env-' <<<"$inst" || true
 eq "install: no GPU" "$(grep -c -- '--gpus' <<<"$inst" || true)" 0
 has "install: the release's installer" "$inst" "releases/download/26.1.0-0/Miniforge3-Linux-$(uname -m).sh"
 has "install: checked against its digest" "$inst" "abc123"
+has "install: the installer keeps its .sh name (it refuses to run otherwise)" "$inst" "mktemp --suffix=.sh"
 has "lookup on the host, with the token" "$(cat "$CURL_LOG")" "Authorization: Bearer tok-secret"
 eq "token never in a container" "$(grep -c tok-secret "$STUB_LOG" || true)" 0
 eq "install, then build, then start" "$(grep -oE -- '--name p1(-conda|-setup)? ' "$STUB_LOG" | paste -sd'|')" "--name p1-conda |--name p1-setup |--name p1 "
