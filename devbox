@@ -17,7 +17,7 @@
 #                  --samples-n N  --samples-glob '*.txp'  --samples-seed S  --samples-copy  --samples-refresh
 #                  --samples-anonymize CMD
 #     SETUP OPTS: answers to the first-run questions, in words; a question with a flag isn't asked.
-#       Later, on up/restart, a flag changes the saved setting (restart applies it).
+#       Later, on up/restart, a flag changes the saved setting and remakes an existing container with it.
 #       -y                                      ask nothing: the recommended answer for the rest
 #       --advanced                              also ask network, permissions, Claude home, shell,
 #                                               dotfiles, editor extensions, more read-only folders
@@ -471,7 +471,9 @@ sample() {
     [[ $src/ == "$PROJECT"/* ]] && return 0
     for m in "${RO_MOUNTS[@]}" "${RW_MOUNTS[@]}"; do [[ $src/ == "$(readlink -f "$m")"/* ]] && return 0; done
     RO_MOUNTS+=("$src")
-    running && echo "devbox: samples: $src is not mounted in the running container — devbox restart" >&2
+    # The container gets it when it is made: one made without it needs remaking (up does that).
+    exists && ! docker inspect -f '{{range .Mounts}}{{println .Destination}}{{end}}' "$NAME" | grep -qxF "$src" \
+      && REMOUNT+=("$src")
   fi
   return 0
 }
@@ -545,6 +547,7 @@ parse_opts() {
 }
 answers_given() { [ ${#ANS[@]} -gt 0 ] || [ ${#A_DATA[@]} -gt 0 ] || [ ${#A_RW[@]} -gt 0 ] || [ ${#A_PORTS[@]} -gt 0 ]; }
 
+REMOUNT=()   # sample sources the existing container lacks
 fill_samples() { local s; for s in "${SAMPLES[@]}"; do sample "$s"; done; }
 
 # --- role templates: the agent setup an empty project starts with -----------------------------
@@ -622,8 +625,8 @@ save_answers() {
       mapfile -t dots < <(w_dotfiles "${ANS[dotfiles]}" 2>/dev/null)
       [ "${dots[*]}" = "${DOTFILES[*]}" ] || conf_put DOTFILES "$(w_array DOTFILES "${dots[@]}")"
     fi
-    [ "${ANS[login]:-}" != token ] || echo "devbox: --login only answers the first-run menu; a new Claude login: devbox login" >&2
-    [ "${ANS[telegram]:-}" != yes ] || echo "devbox: --telegram only answers the first-run menu; set it up with: devbox tg setup" >&2
+    [ "${ANS[login]:-}" != token ] || claude_login          # what devbox login does
+    [ "${ANS[telegram]:-}" != yes ] || tg_wanted || tg_setup  # what devbox tg setup does, unless done
   fi
   [[ " ${DEVBOX_ASKED:-} " != *" project "* ]] || { [ $CHANGED = 1 ]; return; }
   if [ "${ANS[conda_env]:-}" = new ] || { [ -n "${ANS[env_setup]+x}" ] && [ -z "${ANS[conda_env]+x}" ]; }; then
@@ -649,8 +652,10 @@ save_answers() {
   if [ -n "${ANS[ide]+x}" ]; then
     case "${ANS[ide]}" in
       none) v="" ;;
-      all|project) die "--ide ${ANS[ide]} picks from your editor in the menu (devbox init --advanced); later: devbox ide import code|cursor, or --ide ID,ID" ;;
-      *) v="$IDE_EXTENSIONS"; for d in ${ANS[ide]}; do [[ " $v " == *" $d "* ]] || v="${v:+$v }$d"; done ;;
+      *) v="$IDE_EXTENSIONS"   # all|project: from your editor, as the menu picks them
+         for d in $(case "${ANS[ide]}" in all|project) w_ide "${ANS[ide]}" ;; *) echo "${ANS[ide]}" ;; esac); do
+           [[ " $v " == *" $d "* ]] || v="${v:+$v }$d"
+         done ;;
     esac
     [ "$v" = "$IDE_EXTENSIONS" ] || conf_put IDE_EXTENSIONS "$(printf 'IDE_EXTENSIONS=%q' "$v")"
   fi
@@ -801,16 +806,20 @@ proxy_clients() {
 
 net_allow() {
   [ $# -gt 0 ] || die "net allow HOST..."
-  local h f conf="$PROJECT/.devbox.conf"
+  local h f conf="$PROJECT/.devbox.conf" added=0
   for h in "$@"; do
     [[ $h =~ ^\.?[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || die "net allow: '$h' is not a host name"
     [[ " $ALLOW_DOMAINS " == *" $h "* ]] && continue
-    echo "ALLOW_DOMAINS+=\" $h\"" >> "$conf"; ALLOW_DOMAINS+=" $h"
+    echo "ALLOW_DOMAINS+=\" $h\"" >> "$conf"; ALLOW_DOMAINS+=" $h"; added=1
     while read -r f; do echo "$h" >> "$f"; done < <(proxy_clients)
   done
   case "$FIREWALL" in
     proxy) echo "devbox: allowed $*: in effect now, kept in $conf" ;;
-    1)     echo "devbox: added $* to $conf; devbox restart applies it" ;;
+    1)     # the IP allowlist is resolved when a container starts: a running one is remade
+           if [ $added = 1 ] && running; then
+             echo "devbox: added $* to $conf; restarting $NAME so its allowlist has them (Claude continues)"
+             "$SELF" ${SESSION:+-s "$SESSION"} restart
+           else echo "devbox: added $* to $conf; in effect from the next devbox up"; fi ;;
     0)     echo "devbox: added $* to $conf (FIREWALL=0: nothing is blocked anyway)" ;;
   esac
 }
@@ -1398,6 +1407,10 @@ up() {
   exists || role_apply
   fill_samples
   local resume="$RESUME"
+  if exists && [ ${#REMOUNT[@]} -gt 0 ]; then
+    echo "devbox: $NAME has no mount for the samples in ${REMOUNT[*]}: restarting it with them (Claude continues)" >&2
+    docker rm -f "$NAME" >/dev/null; resume="${RESUME:---continue}"
+  fi
   if exists; then
     running || docker start "$NAME" >/dev/null
     env_current || echo "devbox: $(env_files) changed since the env was built — devbox restart re-runs ENV_SETUP" >&2
@@ -1469,7 +1482,10 @@ fi
 if { [ "$cmd" = up ] || [ "$cmd" = restart ]; } && answers_given; then
   . "$DEVBOX_DIR/wizard.sh"
   if save_answers; then
-    [ "$cmd" != up ] || ! exists || echo "devbox: $NAME exists already, so it runs as before: devbox ${SESSION:+-s $SESSION }restart applies the new settings" >&2
+    if [ "$cmd" = up ] && exists; then   # the settings are given to a container when it is made
+      echo "devbox: $NAME exists already, so restarting it to apply the new settings (Claude continues)" >&2
+      cmd=restart
+    fi
     DEVBOX_ASKED="machine project" exec "$SELF" ${SESSION:+-s "$SESSION"} "$cmd" "$@"
   fi
 fi
@@ -1532,7 +1548,11 @@ case "$cmd" in
               IDE_EXTENSIONS="$(printf '%s\n' $IDE_EXTENSIONS $new | awk 'NF && !seen[$0]++' | paste -sd' ' -)"
               { grep -v '^IDE_EXTENSIONS=' "$PROJECT/.devbox.conf" 2>/dev/null || true; printf 'IDE_EXTENSIONS=%q\n' "$IDE_EXTENSIONS"; } > "$PROJECT/.devbox.conf.new"
               mv "$PROJECT/.devbox.conf.new" "$PROJECT/.devbox.conf"
-              echo "devbox: $(wc -w <<<"$IDE_EXTENSIONS") extensions in .devbox.conf; devbox restart gives them to the container" ;;
+              echo "devbox: $(wc -w <<<"$IDE_EXTENSIONS") extensions in .devbox.conf"
+              if running; then   # the container gets the list when it is made
+                echo "devbox: restarting $NAME so it gets them (Claude continues)"
+                exec "$SELF" ${SESSION:+-s "$SESSION"} restart
+              fi ;;
       sync)   need; docker exec "$NAME" devbox-ide-sync && echo "devbox: synced; log: ~/.cache/devbox-ide-sync.log in the container" ;;
       *)      die "ide list|import FILE|code|cursor|sync" ;;
     esac ;;

@@ -7,14 +7,14 @@ echo "test_setup_flags"
 
 mkdir -p "$T/bin" "$T/ws/proj" "$T/ws/sib" "$T/data/diseases/case1"
 (cd "$T/ws/proj" && git init -q); (cd "$T/ws/sib" && git init -q)
-export STUB_LOG="$T/docker.log" STUB_EXISTS=""
+export STUB_LOG="$T/docker.log" STUB_EXISTS="" STUB_MOUNTS=""
 cat > "$T/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "docker $*" >> "$STUB_LOG"
 case "$1 ${2:-}" in
   "image inspect") exit 0 ;;
   "inspect -f") [ -n "$STUB_EXISTS" ] || exit 1
-    case "$3" in *devbox.project*) pwd ;; *) echo true ;; esac ;;
+    case "$3" in *devbox.project*) pwd ;; *.Mounts*) printf '%s\n' $STUB_MOUNTS ;; *) echo true ;; esac ;;
   "inspect "*) [ -n "$STUB_EXISTS" ] || exit 1 ;;
 esac
 exit 0
@@ -42,7 +42,8 @@ eq "unchanged: nothing saved" "$(grep -c saved <<<"$out" || true)" 0
 # A running container keeps its settings until restart; restart applies them.
 out="$(STUB_EXISTS=1 run up --claude-home container)"
 has "saved Claude home" "$(cat "$g")" "CLAUDE_HOME=container"
-has "up: restart applies it" "$out" "devbox restart applies the new settings"
+has "up: restarts to apply it" "$out" "exists already, so restarting it to apply the new settings"
+has "up: the container is remade" "$(cat "$STUB_LOG")" "docker rm -f proj"
 out="$(run restart --gpus device=1)" || fail "restart --gpus: $out"
 has "restart: saved" "$out" "saved GPUS='device=1'"
 has "restart: recreated with the GPU" "$(grep -- '--name proj ' "$STUB_LOG")" "--gpus device=1"
@@ -72,9 +73,33 @@ has "bad word: the choices" "$(run up --network 1)" "--network takes ip|proxy|op
 has "bad gpus" "$(run up --gpus lots)" "--gpus takes all, none, a count or device=0,1"
 has "missing data folder" "$(run up --data "$T/nope")" "--data: no folder"
 has "port number" "$(run up --port tb)" "--port takes a number"
-has "ide words need the menu" "$(run up --ide all)" "devbox ide import"
+printf '#!/bin/sh\necho ms-python.python\n' > "$T/bin/code"; chmod +x "$T/bin/code"   # your editor
+run up --ide all >/dev/null || true
+has "--ide all: from your editor" "$(cat .devbox.conf)" "IDE_EXTENSIONS=ms-python.python"
 has "samples takes no setup flags" "$(run samples "$T/data/diseases" --gpus all)" "setup options go with up, restart or init"
-has "login: its command" "$(run up --login token)" "devbox login"
+has "--login token: logs in" "$(run up --login token || true)" "claude setup-token opens a login link"
 has "up --help lists them" "$("$DEVBOX" up --help)" "--claude-home shared|container|host"
 has "init --help too" "$("$DEVBOX" init --help)" "SETUP OPTS"
+
+# up --samples from a dataset the container has no mount for: remade with it; mounted already: as is.
+mkdir -p "$T/ds2/a" "$T/ds2/b"
+out="$(STUB_EXISTS=1 run up --samples "$T/ds2" || true)"
+has "samples, no mount: restarts" "$out" "has no mount for the samples in $T/ds2: restarting it"
+has "samples, no mount: remade" "$(cat "$STUB_LOG")" "docker rm -f proj"
+out="$(STUB_EXISTS=1 STUB_MOUNTS="$T/ds2" run up --samples "$T/ds2" || true)"
+eq "samples, mounted: no restart" "$(grep -c 'docker rm' "$STUB_LOG" || true)" 0
+
+# net allow with the IP allowlist: a running container is remade so its list has the host; a host
+# already allowed changes nothing.
+echo FIREWALL=1 >> .devbox.conf
+out="$(STUB_EXISTS=1 run net allow x.example.org)"
+has "net allow, running: restarts" "$out" "restarting proj so its allowlist has them"
+has "net allow, running: remade" "$(cat "$STUB_LOG")" "docker rm -f proj"
+STUB_EXISTS=1 run net allow x.example.org >/dev/null
+eq "net allow, known host: no restart" "$(grep -c 'docker rm' "$STUB_LOG" || true)" 0
+# ide import while running: remade with the extensions.
+echo "ms-toolsai.jupyter" > "$T/exts.txt"
+out="$(STUB_EXISTS=1 run ide import "$T/exts.txt")"
+has "ide import, running: restarts" "$out" "restarting proj so it gets them"
+has "ide import, running: remade" "$(cat "$STUB_LOG")" "docker rm -f proj"
 done_

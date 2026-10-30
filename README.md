@@ -126,7 +126,7 @@ are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every set
 
 | Network ([details](#network-allowlist)) | |
 |---|---|
-| `devbox net allow HOST…` | add hosts to this project's `ALLOW_DOMAINS`; with the proxy, in effect at once |
+| `devbox net allow HOST…` | add hosts to this project's `ALLOW_DOMAINS`; with the proxy, in effect at once; with the IP allowlist, a running container is restarted with them (Claude continues) |
 | `devbox net denied` | hosts the proxy refused for this project, with counts |
 | `devbox net log [-f]` | every proxied request: time, ALLOW/DENY, container, host |
 | `devbox net up\|down\|status` | the proxy container (`devbox up` starts it when needed) |
@@ -243,8 +243,8 @@ installs it on attach. The same label sets `python.defaultInterpreterPath` to th
 env. `devbox-ide-sync` runs in the container after each attach and every 30 s. It installs whatever
 is still missing into each VS Code or Cursor server, which covers Cursor and anything the label
 didn't. Cursor installs from Open VSX, so Microsoft-only extensions (Pylance, C/C++) are skipped
-there and noted in `~/.cache/devbox-ide-sync.log`. A changed list applies on `devbox restart`;
-`devbox ide sync` installs at once.
+there and noted in `~/.cache/devbox-ide-sync.log`. `devbox ide import` restarts a running container
+so it gets the new list (Claude continues); `devbox ide sync` installs at once.
 
 ## Network allowlist
 `FIREWALL` in the machine or project settings (`devbox init` asks):
@@ -419,25 +419,27 @@ The first run with nothing asked:
 devbox up -y --gpus device=1 --data /mnt/ml2datasets/diseases --conda-env new --login later --telegram no
 ```
 
-**Changing an answer later.** Give the same flag to `devbox restart`, which saves the answer and
-recreates the container with it (Claude continues with `--continue`):
+**Changing an answer later.** Give the same flag to `devbox up` (or `devbox restart`). devbox saves
+the answer and, when the container exists already, remakes it with the new settings; Claude
+continues with `--continue`:
 ```bash
-devbox restart --gpus device=1          # another GPU
+devbox up --gpus device=1          # another GPU
 ```
 ```bash
-devbox restart --claude-home container  # the "history, sessions and login" answer
+devbox up --claude-home container  # the "history, sessions and login" answer
 ```
 ```bash
-devbox restart --data /mnt/ml2datasets/diseases --port 6006   # lists grow: one more mount, one more port
+devbox up --data /mnt/ml2datasets/diseases --port 6006   # lists grow: one more mount, one more port
 ```
 - The answer goes into the file its question writes: machine answers into
   `~/.config/devbox/default.conf` (every project, from its next restart), project answers into
   `.devbox.conf`. If the project's `.devbox.conf` already sets a machine key (say `GPUS=…` for
   this project only), it is changed there.
-- `devbox up --FLAG …` saves too, but a container that exists keeps running as it was until
-  `devbox restart`; it says so.
-- `--login` and `--telegram` answer only the first run. Later, use `devbox login` and `devbox tg setup`.
-  Editor extensions: `devbox ide import code|cursor`, or `--ide ID,ID`.
+- A flag that changes nothing saved (the same answer again) leaves a running container alone.
+- `--login token` logs in again (as `devbox login`), `--telegram yes` sets up Telegram if it isn't
+  yet (as `devbox tg setup`), `--ide all|project` adds extensions from your editor.
+- The same goes for `devbox up --samples DIR`: a container without a mount for DIR is remade with
+  one.
 - Removing a mount, port or domain: edit the file (plain bash), then `devbox restart`.
 - `devbox init` asks again, with your current settings as the defaults. It changes the machine part
   only if you say so, give a machine flag, or add `--advanced`. Then `devbox restart` to apply.
