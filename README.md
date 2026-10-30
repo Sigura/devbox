@@ -765,8 +765,7 @@ code from before a `devbox tg setup` (`devbox restart`).
 
 *`getUpdates 409: another poller holds the token`.* Telegram lets one program read a bot's messages.
 For a minute after the daemon restarts, it's the previous daemon's request still open at Telegram,
-and it clears by itself. Lasting 409s mean a second reader (`devbox tg check` and `doctor` warn about
-409s in the last 5 minutes once the daemon has been up for 2): a Claude with `--channels` outside
+and it clears by itself. Lasting 409s mean a second reader: a Claude with `--channels` outside
 devbox, another machine with the same bot, a `devbox-tg-*` for another `TG_BOT`. To be sure, stop
 the daemon (`docker stop devbox-tg`), wait 40 s, and call `getUpdates` yourself: a 409 then is
 someone else (the token shows up in `ps` for that second; don't do it on a shared machine).
