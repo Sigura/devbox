@@ -181,6 +181,9 @@ that prompt, so Claude would sit there until you attach. devbox answers instead:
   change it) with a `PermissionRequest` hook (`devbox-approve.py`) and, in bypass mode,
   `skipDangerousModePermissionPrompt`, so the one-time bypass consent dialog doesn't stop a fresh
   container either.
+- Claude's folder-trust question ("Yes, I trust this folder") doesn't stop it either: session.sh
+  marks the project folder trusted in the container's Claude config before Claude starts (that
+  path only; the container is the sandbox).
 
 ## Your shell and dotfiles (`LOGIN_SHELL`, `DOTFILES`)
 By default the container's shell is plain bash with an empty `$HOME`: your `~/.bashrc`, aliases and

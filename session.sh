@@ -21,6 +21,19 @@ rules="${DEVBOX_RULES:-/etc/devbox/CLAUDE.md}"
 
 # Claude Code's Bash tool needs bash or zsh: with fish, Claude gets bash (profile.sh, ~/.bashrc).
 claude_shell="$SHELL"; [ "${SHELL##*/}" != fish ] || claude_shell=/bin/bash
+# Claude's folder-trust question would stop a fresh container until you attach: the container is the
+# sandbox, so its project folder is trusted up front (only that path; written only when not yet set).
+trust_project() {
+  local cfg="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" tmp
+  [ -f "$cfg" ] || echo '{"hasCompletedOnboarding": true}' > "$cfg"
+  jq -e --arg p "$DEVBOX_PROJECT" '.projects[$p].hasTrustDialogAccepted == true' "$cfg" >/dev/null 2>&1 && return 0
+  tmp="$cfg.devbox.$$"
+  if jq --arg p "$DEVBOX_PROJECT" '.projects[$p].hasTrustDialogAccepted = true' "$cfg" > "$tmp" 2>/dev/null; then
+    chmod --reference="$cfg" "$tmp"; mv "$tmp" "$cfg"
+  else rm -f "$tmp"; fi   # unreadable JSON: leave it, Claude asks as before
+}
+trust_project || true
+
 # Window 0 runs under bash whatever the login shell (several args: tmux execs them directly).
 tmux new-session -d -s claude -n claude -c "$DEVBOX_PROJECT" bash -c \
   "SHELL=$(printf '%q' "$claude_shell") tg-claude.sh $(printf '%q ' "${args[@]}"); echo 'claude stopped; this is a shell'; exec $(printf '%q' "$SHELL") -l"
