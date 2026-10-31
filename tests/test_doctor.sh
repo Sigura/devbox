@@ -4,7 +4,7 @@
 echo "test_doctor"
 
 mkdir -p "$T/bin" "$T/proj" "$T/conda"; (cd "$T/proj" && git init -q)
-export STUB_LOG="$T/docker.log" STUB_INPUTS="" STUB_CREATED=2026-10-29T10:00:00Z STUB_DENIED="" STUB_BOX="" STUB_OWNER="" STUB_ENV=""
+export DEVBOX_NVIDIA_CONFIG="$T/no-nvidia-config.toml" STUB_LOG="$T/docker.log" STUB_INPUTS="" STUB_CREATED=2026-10-29T10:00:00Z STUB_DENIED="" STUB_BOX="" STUB_OWNER="" STUB_ENV=""
 cat > "$T/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "docker $*" >> "$STUB_LOG"
@@ -242,7 +242,15 @@ out="$(PATH="$T/d2:$PATH" STUB_CGROUP=systemd STUB_NVML=1 STUB_BOX=1 STUB_OWNER=
 has "gpu lost: fail" "$out" "FAIL GPUs: proj lost its GPU (nvidia-smi: Failed to initialize NVML: Unknown Error;"
 has "gpu lost: fix" "$out" "devbox restart gives it back"
 has "systemd cgroups: note" "$out" "--   GPUs: Docker uses the systemd cgroup driver"
-has "systemd cgroups: the fix" "$out" '"exec-opts": ["native.cgroupdriver=cgroupfs"]'
+has "systemd cgroups: the fix, top level" "$out" '"exec-opts": ["native.cgroupdriver=cgroupfs"] at the top level of /etc/docker/daemon.json'
+eq "toolkit config fine: no no-cgroups line" "$(grep -c 'no-cgroups' <<<"$out" || true)" 0
+# no-cgroups = true (a rootless-Docker setting) in the NVIDIA runtime's config: with Docker as root
+# no container can open its GPU (seen on a workstation: plain docker run --gpus failed the same way).
+printf '[nvidia-container-cli]\nldconfig = "@/sbin/ldconfig.real"\nno-cgroups = true\n' > "$T/nvidia-config.toml"
+out="$(PATH="$T/d2:$PATH" DEVBOX_NVIDIA_CONFIG="$T/nvidia-config.toml" STUB_NVML=1 STUB_BOX=1 STUB_OWNER="$T/proj" STUB_RUN=true "$DEVBOX" doctor 2>&1 || true)"
+has "no-cgroups: fail" "$out" "FAIL GPUs: no-cgroups = true in $T/nvidia-config.toml"
+has "no-cgroups: fix" "$out" "sudo sed -i 's/^no-cgroups = true/no-cgroups = false/' $T/nvidia-config.toml"
+eq "no-cgroups: restart not offered as the fix" "$(grep -c 'restart gives it back' <<<"$out" || true)" 0
 has "container usage" "$out" "info proj: CPU 12.5%, memory 1GiB / 16GiB"
 has "port forwarded" "$out" "info port: localhost:6006 → proj:6006"
 has "vs code attach" "$out" "Dev Containers: Attach to Running Container → proj"

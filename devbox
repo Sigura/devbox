@@ -1617,11 +1617,21 @@ d_gpus() {
   local q c reqs uses="" i name used total util uuid inside line
   q="$(nvidia-smi --query-gpu=index,name,memory.used,memory.total,utilization.gpu,uuid --format=csv,noheader,nounits 2>/dev/null)" || return 0
   d_info "GPUS=$GPUS: $(gpus_meaning)"
-  # GPUs given with --gpus go when runc updates the container behind the NVIDIA hook's back; with
-  # Docker's systemd cgroup driver a systemctl daemon-reload (apt upgrades run one) is enough
-  # (NVIDIA Container Toolkit docs, troubleshooting: "Failed to initialize NVML: Unknown Error").
-  [ "$GPUS" = none ] || [ "$(docker info -f '{{.CgroupDriver}}' 2>/dev/null)" != systemd ] \
-    || d_note "GPUs: Docker uses the systemd cgroup driver, so a systemctl daemon-reload (apt upgrades run one) takes running containers' GPUs away: \"exec-opts\": [\"native.cgroupdriver=cgroupfs\"] in /etc/docker/daemon.json, then sudo systemctl restart docker (README: FAQ)"
+  # Containers that see /dev/nvidia* but can't open them: nvidia-smi says "Failed to initialize NVML:
+  # Unknown Error". no-cgroups = true (meant for rootless Docker) makes NVIDIA's hook leave the device
+  # cgroup closed for every container. And GPUs given with --gpus go when runc updates a container
+  # behind the hook's back: with Docker's systemd cgroup driver a systemctl daemon-reload (apt upgrades
+  # run one) is enough (NVIDIA Container Toolkit docs, troubleshooting). DEVBOX_NVIDIA_CONFIG: tests.
+  local nvcfg="${DEVBOX_NVIDIA_CONFIG:-/etc/nvidia-container-runtime/config.toml}" nocg=0
+  if [ "$GPUS" != none ]; then
+    if grep -qE '^[[:space:]]*no-cgroups[[:space:]]*=[[:space:]]*true' "$nvcfg" 2>/dev/null \
+       && [[ $(docker info -f '{{.SecurityOptions}}' 2>/dev/null) != *rootless* ]]; then
+      nocg=1
+      d_fail "GPUs: no-cgroups = true in $nvcfg (a rootless-Docker setting): no container can open its GPU (\"Failed to initialize NVML: Unknown Error\"): sudo sed -i 's/^no-cgroups = true/no-cgroups = false/' $nvcfg, then devbox restart"
+    fi
+    [ "$(docker info -f '{{.CgroupDriver}}' 2>/dev/null)" != systemd ] \
+      || d_note "GPUs: Docker uses the systemd cgroup driver, so a systemctl daemon-reload (apt upgrades run one) takes running containers' GPUs away: \"exec-opts\": [\"native.cgroupdriver=cgroupfs\"] at the top level of /etc/docker/daemon.json (not inside runtimes), then sudo systemctl restart docker (README: FAQ)"
+  fi
   if [ "${1:-1}" = 1 ]; then
     for c in $(docker ps --filter label=devbox=1 --format '{{.Names}}' 2>/dev/null) $(docker ps --filter label=devbox.job=1 --format '{{.Names}}' 2>/dev/null); do
       reqs="$(docker inspect -f '{{range .HostConfig.DeviceRequests}}{{.Count}}:{{join .DeviceIDs ","}} {{end}}' "$c" 2>/dev/null || true)"
@@ -1640,8 +1650,10 @@ d_gpus() {
   done <<<"$q"
   [ "${1:-1}" = 1 ] && [ -n "$NAME" ] && running || return 0
   inside="$(docker exec "$NAME" nvidia-smi --query-gpu=index,uuid --format=csv,noheader 2>&1)" || {
-    if [[ $inside == *"Failed to initialize NVML"* ]]; then
-      d_fail "GPUs: $NAME lost its GPU (nvidia-smi: Failed to initialize NVML: Unknown Error; a systemctl daemon-reload with Docker's systemd cgroup driver does it): devbox restart gives it back (Claude continues); README: FAQ"
+    if [[ $inside == *"Failed to initialize NVML"* ]] && [ $nocg = 1 ]; then
+      d_fail "GPUs: $NAME can't open its GPU (nvidia-smi: Failed to initialize NVML: Unknown Error): no-cgroups, above"
+    elif [[ $inside == *"Failed to initialize NVML"* ]]; then
+      d_fail "GPUs: $NAME lost its GPU (nvidia-smi: Failed to initialize NVML: Unknown Error; a systemctl daemon-reload with Docker's systemd cgroup driver does it): devbox restart gives it back (Claude continues); still failing after it: docker run --rm --gpus device=0 ubuntu:24.04 nvidia-smi -L shows whether any container gets a GPU (README: FAQ)"
     else d_note "GPUs: nvidia-smi doesn't run in $NAME (no GPU given, or the driver isn't reachable)"; fi
     return 0; }
   line=""
