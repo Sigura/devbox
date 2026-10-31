@@ -862,7 +862,7 @@ tg_check() {
   else echo "  FAIL plugin not patched: devbox tg setup"; rc=1; fi
   local f v off=""
   for f in "$HOME/.claude/settings.json" "$PROJECT/.claude/settings.json" "$PROJECT/.claude/settings.local.json"; do
-    v="$(json_query '.enabledPlugins["telegram@claude-plugins-official"] | tostring' < "$f" 2>/dev/null || true)"
+    v="$(json_query '.enabledPlugins["telegram@claude-plugins-official"] | tostring' 2>/dev/null < "$f" || true)"
     [ "$v" != false ] || off="$f"
   done
   if [ -n "$off" ]; then echo "  FAIL plugin turned off in $off (enabledPlugins): set it to true there, then devbox restart"; rc=1
@@ -870,7 +870,7 @@ tg_check() {
   case "$PROJECT" in "$HOME"|/) ;; *)
     f="$(claude_home)/.claude.json"
     # /mcp's switch-off: "plugin:telegram:telegram" in the project's disabledMcpServers (session.sh undoes it).
-    n="$(json_query --arg p "$PROJECT" '[.projects[$p].disabledMcpServers // [] | .[] | select(. == "plugin:telegram:telegram")] | length' < "$f" 2>/dev/null || echo 0)"
+    n="$(json_query --arg p "$PROJECT" '[.projects[$p].disabledMcpServers // [] | .[] | select(. == "plugin:telegram:telegram")] | length' 2>/dev/null < "$f" || echo 0)"
     [ "${n:-0}" = 0 ] || echo "  --   Telegram is switched off for this project in /mcp ($f): the container switches it back on when it starts: devbox restart"
   esac
   if tg_running; then echo "  ok   daemon container $TG_NAME running"
@@ -1767,7 +1767,7 @@ doctor() {
   # email /login recorded in .oauthAccount, nothing else (the credentials are in .credentials.json).
   local acct cfg
   for cfg in "$HOME/.claude.json" "$(claude_home)/.claude.json"; do
-    acct="$(json_query '.oauthAccount.emailAddress // empty' < "$cfg" 2>/dev/null || true)"
+    acct="$(json_query '.oauthAccount.emailAddress // empty' 2>/dev/null < "$cfg" || true)"
     if [ "$cfg" = "$HOME/.claude.json" ]; then
       [ -z "$acct" ] || d_info "Claude account on the host: $acct (~/.claude.json)"
     elif [ -n "$acct" ]; then d_info "Claude account in containers: $acct ($cfg)"
