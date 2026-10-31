@@ -195,7 +195,7 @@ VS Code's *Attach* (or *Open Recent*), or Telegram. `devbox ls` shows what runs.
 | `devbox mount SRC [rw]` / `umount NAME` | live-mount a folder at `/mnt/devbox/<name>` (sudo) |
 | `devbox ide list` / `import FILE\|code\|cursor` / `sync` | editor extensions for the container: show / add from a shared list or your editor's / install now |
 | `devbox restart [--rebuild] [setup flags]` / `stop` / `down` | recreate with `--continue`, so changed settings apply / stop / remove (history stays in `~/.claude`) |
-| `devbox doctor` | what a first run needs, one line each: Docker access, image vs this checkout, Claude login (fails on the `devbox login` token with Telegram, notes it when it overrides a `/login`), Telegram (`tg check`), firewall/proxy, conda env, mounts, GPUs. Each FAIL names its fix; exit 1 if any. `info` lines: the sshd port for VS Code Remote-SSH, the `docker context create` line for VS Code on a laptop, Docker's API version (and a warning when it's too old for current clients, or when `docker-ce` comes from another Ubuntu release's repository), the `ssh -t … devbox attach` line for a terminal on another machine, what to check when Telegram channels are refused, CPUs/load/memory, free disk where Docker keeps images and volumes, each GPU's memory and load and which devbox containers have it, which host GPU is `cuda:N` in the containers (and, while running, what the container sees), the container's and jobs' CPU and memory, forwarded ports (or one taken on the host), the project's Telegram topic and job notices, every devbox container running or stopped (this project's in bold) |
+| `devbox doctor` | what a first run needs, one line each: Docker access, image vs this checkout, Claude login (fails on the `devbox login` token with Telegram, notes it when it overrides a `/login`), Telegram (`tg check`), firewall/proxy, conda env, mounts, GPUs (fails when the running container lost its GPU: "Failed to initialize NVML"; notes Docker's systemd cgroup driver, which causes it). Each FAIL names its fix; exit 1 if any. `info` lines: the Claude account (email) the host and the containers are logged in with, the sshd port for VS Code Remote-SSH, the `docker context create` line for VS Code on a laptop, Docker's API version (and a warning when it's too old for current clients, or when `docker-ce` comes from another Ubuntu release's repository), the `ssh -t … devbox attach` line for a terminal on another machine, what to check when Telegram channels are refused, CPUs/load/memory, free disk where Docker keeps images and volumes, each GPU's memory and load and which devbox containers have it, which host GPU is `cuda:N` in the containers (and, while running, what the container sees), the container's and jobs' CPU and memory, forwarded ports (or one taken on the host), the project's Telegram topic and job notices, every devbox container running or stopped (this project's in bold) |
 | `devbox help` / `help CMD` / `CMD --help` | every command, with its options / just the lines about CMD |
 | `devbox --version` | this checkout's commit, and whether the image was built from it |
 
@@ -811,6 +811,17 @@ offered a newer Docker. `devbox doctor` warns about both.
 *What happens to my containers when Docker is upgraded or restarted?* They stop; images, volumes,
 `~/.claude` and devbox's settings stay. `devbox up` in the project starts it again (Claude continues),
 and with it the Telegram daemon and the proxy.
+
+*`nvidia-smi` in the container: "Failed to initialize NVML: Unknown Error", though `/dev/nvidia*` is
+there.* The container lost its GPU. GPUs given with `--gpus` are set up by NVIDIA's hook behind
+Docker's back, and with Docker's systemd cgroup driver a `systemctl daemon-reload` on the host (apt
+upgrades run one) takes them away from running containers
+([NVIDIA's troubleshooting](https://github.com/NVIDIA/cloud-native-docs/blob/main/container-toolkit/troubleshooting.md)).
+`devbox restart` makes the container again with its GPU (Claude continues); `devbox doctor` fails on
+it. To keep it from happening, switch Docker to the cgroupfs driver: add
+`"exec-opts": ["native.cgroupdriver=cgroupfs"]` to `/etc/docker/daemon.json` (merge it with what's
+there, e.g. the `nvidia` runtime), then `sudo systemctl restart docker` (the containers stop; `devbox
+up` in each project). `doctor` notes when Docker uses the systemd driver.
 
 *Do I need BuildKit or buildx?* No. The image builds with plain `docker build` on any Docker; where
 buildx is installed (Docker 23+), Docker uses BuildKit by itself.

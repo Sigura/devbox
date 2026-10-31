@@ -10,7 +10,7 @@ cat > "$T/bin/docker" <<'STUB'
 printf '%s\n' "docker $*" >> "$STUB_LOG"
 last="${*: -1}"
 case "$1 ${2:-}" in
-  "info "*)    echo "${STUB_OS:-Ubuntu 24.04}" ;;
+  "info "*)    case "$*" in *CgroupDriver*) echo "${STUB_CGROUP:-cgroupfs}" ;; *) echo "${STUB_OS:-Ubuntu 24.04}" ;; esac ;;
   "run "*)     [ -z "$STUB_NOIPSET" ] || exit 1 ;;
   "version "*) [ -z "$STUB_DENIED" ] || { echo "permission denied while trying to connect to the Docker daemon socket" >&2; exit 1; }
                case "$*" in *APIVersion*) echo "${STUB_API:-1.47}" ;; *) echo 27.0 ;; esac ;;
@@ -38,7 +38,11 @@ case "$1 ${2:-}" in
   "logs "*)  [ "$last" = devbox-tg ] && printf '%b' "${STUB_TG_LOGS:-}" ;;
   "ps "*)    [ -z "${STUB_RUN:-}" ] || case "$*" in *devbox=1*) echo proj ;; esac ;;
   "stats "*) echo "proj: CPU 12.5%, memory 1GiB / 16GiB (6.25%), 40 processes" ;;
-  "exec proj") case "$*" in *nvidia-smi*) echo "0, GPU-bbb" ;; *) exit 1 ;; esac ;;
+  "exec proj") case "$*" in
+                 *nvidia-smi*) [ -z "${STUB_NVML:-}" ] || { echo "Failed to initialize NVML: Unknown Error"; exit 255; }
+                               echo "0, GPU-bbb" ;;
+                 *) exit 1 ;;
+               esac ;;
 esac
 exit 0
 STUB
@@ -231,6 +235,14 @@ has "gpus: CUDA numbering" "$out" "info GPUS=\"device=1\": host GPU 1 = cuda:0 i
 has "gpu load" "$out" "info GPU 1: NVIDIA RTX A6000, 20000 / 49140 MiB used, 87% busy; devbox: proj"
 eq "gpu 0: no devbox user" "$(grep -c 'GPU 0:.*devbox:' <<<"$out" || true)" 0
 has "inside: matched by UUID" "$out" "info in proj: cuda:0 = host GPU 1"
+eq "cgroupfs: no daemon-reload note" "$(grep -c 'daemon-reload' <<<"$out" || true)" 0
+# Docker's systemd cgroup driver: a systemctl daemon-reload takes running containers' GPUs away
+# (NVIDIA Container Toolkit troubleshooting); nvidia-smi then says "Failed to initialize NVML: Unknown Error".
+out="$(PATH="$T/d2:$PATH" STUB_CGROUP=systemd STUB_NVML=1 STUB_BOX=1 STUB_OWNER="$T/proj" STUB_RUN=true "$DEVBOX" doctor 2>&1 || true)"
+has "gpu lost: fail" "$out" "FAIL GPUs: proj lost its GPU (nvidia-smi: Failed to initialize NVML: Unknown Error;"
+has "gpu lost: fix" "$out" "devbox restart gives it back"
+has "systemd cgroups: note" "$out" "--   GPUs: Docker uses the systemd cgroup driver"
+has "systemd cgroups: the fix" "$out" '"exec-opts": ["native.cgroupdriver=cgroupfs"]'
 has "container usage" "$out" "info proj: CPU 12.5%, memory 1GiB / 16GiB"
 has "port forwarded" "$out" "info port: localhost:6006 → proj:6006"
 has "vs code attach" "$out" "Dev Containers: Attach to Running Container → proj"

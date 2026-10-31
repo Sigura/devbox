@@ -1617,6 +1617,11 @@ d_gpus() {
   local q c reqs uses="" i name used total util uuid inside line
   q="$(nvidia-smi --query-gpu=index,name,memory.used,memory.total,utilization.gpu,uuid --format=csv,noheader,nounits 2>/dev/null)" || return 0
   d_info "GPUS=$GPUS: $(gpus_meaning)"
+  # GPUs given with --gpus go when runc updates the container behind the NVIDIA hook's back; with
+  # Docker's systemd cgroup driver a systemctl daemon-reload (apt upgrades run one) is enough
+  # (NVIDIA Container Toolkit docs, troubleshooting: "Failed to initialize NVML: Unknown Error").
+  [ "$GPUS" = none ] || [ "$(docker info -f '{{.CgroupDriver}}' 2>/dev/null)" != systemd ] \
+    || d_note "GPUs: Docker uses the systemd cgroup driver, so a systemctl daemon-reload (apt upgrades run one) takes running containers' GPUs away: \"exec-opts\": [\"native.cgroupdriver=cgroupfs\"] in /etc/docker/daemon.json, then sudo systemctl restart docker (README: FAQ)"
   if [ "${1:-1}" = 1 ]; then
     for c in $(docker ps --filter label=devbox=1 --format '{{.Names}}' 2>/dev/null) $(docker ps --filter label=devbox.job=1 --format '{{.Names}}' 2>/dev/null); do
       reqs="$(docker inspect -f '{{range .HostConfig.DeviceRequests}}{{.Count}}:{{join .DeviceIDs ","}} {{end}}' "$c" 2>/dev/null || true)"
@@ -1634,8 +1639,11 @@ d_gpus() {
     d_info "$line${c:+; devbox: $c}"
   done <<<"$q"
   [ "${1:-1}" = 1 ] && [ -n "$NAME" ] && running || return 0
-  inside="$(docker exec "$NAME" nvidia-smi --query-gpu=index,uuid --format=csv,noheader 2>/dev/null)" || {
-    d_note "GPUs: nvidia-smi doesn't run in $NAME (no GPU given, or the driver isn't reachable)"; return 0; }
+  inside="$(docker exec "$NAME" nvidia-smi --query-gpu=index,uuid --format=csv,noheader 2>&1)" || {
+    if [[ $inside == *"Failed to initialize NVML"* ]]; then
+      d_fail "GPUs: $NAME lost its GPU (nvidia-smi: Failed to initialize NVML: Unknown Error; a systemctl daemon-reload with Docker's systemd cgroup driver does it): devbox restart gives it back (Claude continues); README: FAQ"
+    else d_note "GPUs: nvidia-smi doesn't run in $NAME (no GPU given, or the driver isn't reachable)"; fi
+    return 0; }
   line=""
   while IFS=, read -r i uuid; do
     uuid="${uuid// /}"
