@@ -5,7 +5,7 @@ the first-run menus, `ide.sh` the editor extensions, telegram/tg-setup.sh the in
 proxy/ the egress proxy for FIREWALL=proxy),
 `Dockerfile`, and in-container `entrypoint.sh` (root: create user, firewall, drop) → `session.sh`
 (user: tmux + `tg-claude.sh`), `profile.sh` (conda in every shell), `firewall.sh`.
-Design and rationale: docs/design.md.
+Design and rationale: docs/design.md. Symptoms → why → fix: docs/faq.md (keep it in step with doctor/tg check messages).
 
 ## Commands
 make check   # shellcheck -S warning + tests/run.sh; must pass before work is done (~5 s, no Docker)

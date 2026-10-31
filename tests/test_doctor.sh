@@ -162,7 +162,7 @@ eq "start: no entry for the project left alone" "$(jq -c "null | $TG_MCP_ON" <<<
 l409='2026-10-30T10:00:00 getUpdates 409: another poller holds the token (an old unpatched server.ts?)\n'
 out="$(STUB_TG_UP=600 STUB_TG_LOGS="$l409$l409" "$DEVBOX" tg check 2>&1 || true)"
 has "tg 409 lasting" "$out" "  --   2 getUpdates 409s in the last 5 min, daemon up 10 min: another program reads this bot"
-has "tg 409: faq" "$out" "README FAQ: getUpdates 409"
+has "tg 409: faq" "$out" "docs/faq.md: getUpdates 409"
 grep -q 'docker logs --since 5m devbox-tg' "$STUB_LOG" && ok "tg 409: last 5 min of logs" || fail "tg 409: last 5 min of logs"
 eq "tg 409 just after start: quiet" "$(STUB_TG_UP=60 STUB_TG_LOGS="$l409" "$DEVBOX" tg check 2>&1 | grep -c 'reads this bot' || true)" 0
 # Claude Code refused --channels for the account's organization: the plugin still connects to the

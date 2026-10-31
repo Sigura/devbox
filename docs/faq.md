@@ -1,0 +1,255 @@
+# devbox FAQ
+
+Answers from setting devbox up on a remote GPU workstation used from a laptop. The fixes they led to
+make most of these rare now, but each answer says *why*, so the next odd case is easier to place.
+The short version is the table in the README's
+[From a laptop, step by step](../README.md#from-a-laptop-step-by-step).
+
+- [Finding out what's wrong](#finding-out-whats-wrong)
+- [Access and VS Code](#access-and-vs-code)
+- [Claude login](#claude-login)
+- [Telegram](#telegram)
+- [GPUs](#gpus)
+- [Docker on the workstation](#docker-on-the-workstation)
+- [Shell](#shell)
+
+## Finding out what's wrong
+
+Run these in the project folder on the workstation; each says more than the symptom does.
+
+| Command | What it tells you |
+|---|---|
+| `devbox doctor` | Every check, one line each; each `FAIL` names its fix. Also the Claude account on each side, Docker's API version, which GPU the container has and what it sees |
+| `devbox tg check` | Telegram only: token, topics, pairing, patch, whether it's switched off for the project, channels blocked for the account, lasting 409s |
+| `devbox tg logs` | The daemon: `session pid … in <project> → {…}` when a project's Claude connects, `disconnected` when it goes |
+| `devbox sh -c 'tmux capture-pane -p -t claude -S -3000' \| grep -inE 'channel\|policy\|401'` | Claude's own startup and error lines, without attaching |
+| `/status` in Claude (`devbox attach`, `C-b d` to leave) | The account and organization Claude uses, how it's logged in, and `Channels: …` |
+| `jq '.projects["'"$PWD"'"].disabledMcpServers' ~/.claude-devbox/<project>/.claude.json` | Whether Telegram is switched off for the project in `/mcp` (with `CLAUDE_HOME=devbox`: `~/.claude-devbox/shared/.claude.json`) |
+| `devbox sh -c nvidia-smi` | Whether the container can use its GPU |
+| `docker run --rm --gpus device=0 ubuntu:24.04 nvidia-smi -L` | Whether *any* container gets a GPU on this machine (devbox not involved) |
+
+Claude restarts with `--continue`, so its screen starts with the previous conversation. An old
+error there (say `401 Invalid bearer token`) may be history; `/status` shows what holds now.
+
+## Access and VS Code
+
+*Can I SSH into the container?* No, and you don't need to: a container has no sshd and opens no
+port. SSH goes to the workstation, and from there to the container: VS Code's *Attach* through a
+Docker context (one step) or a Remote-SSH window, a terminal with `ssh -t ws 'cd ~/project &&
+~/.local/bin/devbox attach'`. sshd in each container would add a daemon, a port and host keys per
+container for the same result ([design doc 3.6](design.md#36-vs-code)).
+
+*`ssh ws 'devbox …'` says `command not found`.* A command given to `ssh` runs in a non-interactive
+shell, which skips `~/.zshrc`, where `~/.local/bin` usually joins `PATH`. Give the full path
+(`~/.local/bin/devbox`) or put `export PATH="$HOME/.local/bin:$PATH"` in `~/.zshenv`.
+
+*Why does devbox refuse to run in `~`?* devbox takes the current folder as the project. In `~`,
+`devbox code` or `attach` would start a container named after you with your whole home mounted
+read-write. New terminals (VS Code, ssh) open in `~`, so this was easy to do by accident.
+
+*What are `devbox-tg` and `devbox-proxy` in VS Code's container list?* devbox's own services:
+the Telegram daemon (one per machine and bot) and the egress proxy (`FIREWALL=proxy`). They run
+on purpose, restart with Docker, and are never attached to; your project's container is named after
+its folder.
+
+*`devbox code` opens a picker, or nothing.* Over SSH, `code` is VS Code's remote CLI and works only
+in the Remote-SSH window's own terminal; elsewhere devbox stops and says so. *Attach* on the laptop
+through a Docker context skips it.
+
+*`devbox code` from a Remote-SSH window: "cannot attach to the container … it no longer exists", or
+"Could not resolve host".* The new window belongs to the laptop's VS Code. Given only the container,
+it looks in the laptop's own Docker: on the first workstation it failed right after `devbox restart`
+although `docker --context anton ps` on the laptop listed the container. So `devbox code` names the
+SSH host too (`attached-container+…@ssh-remote+<host>`, the form Dev Containers builds for a
+container on a Remote-SSH host), and that has to be the laptop's name for the workstation: the
+`Host` in its `~/.ssh/config`, as in the Remote-SSH window's `SSH: …` corner. It defaults to the
+workstation's `hostname -s`; when the laptop says something else, `devbox up --ssh-name <it>` once
+(`SSH_NAME`, a machine setting; `devbox doctor` shows it in its SSH line). Lowercase only: VS Code
+lowercases that part of the address.
+
+*The attached window shows "Running the postAttachCommand … devbox-ide-sync … Done. Press any key".*
+That's fine: devbox installs your editor extensions into the container on attach (`IDE_EXTENSIONS`,
+`devbox ide`). The terminal it used can be closed.
+
+*Why `docker exec -u "$(id -u):$(id -g)"` and never a bare `docker exec`?* The image has no user;
+devbox creates yours at start. A bare `docker exec` is root, which (with the capabilities dropped)
+can't write your `~/.claude` (Claude: `EACCES` for transcripts, the trust answer not saved) and
+doesn't see your tmux session (`no sessions`). devbox's own commands pass `-u`.
+
+## Claude login
+
+*Claude asks for `/login` on every start.* The `devbox login` token (`~/.config/devbox/claude.env`)
+is passed to every container as `CLAUDE_CODE_OAUTH_TOKEN`, which wins over a `/login`. Remove the
+file, `devbox restart`, and `/login` once; `/status` should no longer show `CLAUDE_CODE_OAUTH_TOKEN`.
+`devbox doctor` fails on the token when Telegram is set up.
+
+*Why does the token break Telegram?* Claude Code checks your organization's policy before it allows
+channels, and that request is rejected (401) for a `claude setup-token` token: `/status` shows
+`Organization policy: Couldn't load` and `Channels: Configured but not active`. A `/login` in the
+container loads the policy. Still refused after that: see
+[the topic opens but Claude never answers](#the-topic-opens-but-claude-never-answers).
+
+*Which account does each side use?* `devbox doctor` prints both: `Claude account on the host: …`
+(`~/.claude.json`) and `Claude account in containers: …` (the containers' own `.claude.json`). On the
+first workstation that was a personal account on the host and the company's in the containers,
+which matters for what the organization allows (channels, below).
+
+*My personal account on the host, the company's in containers: do they clash?* Not by default.
+`CLAUDE_HOME=devbox` (one login for all containers) and `container` (one per container) keep the
+containers' login apart from the host's `~/.claude`. Only `CLAUDE_HOME=host` shares it, and then a
+`/login` on either side replaces the other's.
+
+*Why isn't there a "trust this folder?" question?* The container marks its own project folder
+trusted at start: the container is the sandbox, and nobody is at the prompt when it starts.
+
+## Telegram
+
+### The topic opens but Claude never answers
+
+Everything on the devbox side looks right: *Session started in …* in the topic, `devbox tg logs`
+shows `session pid … in <project> → {…}`, the daemon doesn't answer "No session is running". But
+your messages never show up in Claude. Look at Claude's first lines and `/status`:
+```
+▎ --channels blocked by org policy (plugin:telegram@claude-plugins-official)
+▎ Have an administrator set channelsEnabled: true in managed settings to enable
+Channels:          Configured but not active (blocked by org policy): plugin:telegram@claude-plugins-official
+```
+The organization of the account logged in *inside the container* has Channels off. The Telegram
+plugin still starts and connects to the daemon (hence the topic), but Claude Code drops what it
+sends. `devbox tg check` fails on it. The fix is the organization's: an Owner enables
+*Organization settings → Claude Code → Channels* (`channelsEnabled`); then `devbox restart`.
+devbox doesn't set `channelsEnabled` in the container's managed settings itself: that would
+override a decision your organization made. Using another account in the container (a personal
+one) is your organization's call, not devbox's.
+
+*"No session is running for /home/you/project. Start one there with …" in the topic.* The daemon
+has no session for that topic. Either the project's Claude isn't running (`devbox up`), or
+Telegram is switched off for the project in `/mcp`: then the project's `disabledMcpServers` (in the
+containers' `.claude.json`) holds `plugin:telegram:telegram`, and `devbox tg check` says
+`switched off for this project in /mcp`. The container removes that entry when it starts, so
+`devbox restart` switches it back on. `devbox tg setup` doesn't: it only restarts the daemon.
+
+*Messages sent during a restart get no answer.* While `devbox restart` or `devbox tg setup` runs,
+the old session or daemon is going away, and a message can be handed to a session that is just
+ending. Wait for *Session started* or *Reconnected to the bot daemon* in the topic, then write again.
+
+*No topic for my project.* A topic opens when the project's Claude connects to the daemon;
+`devbox tg logs` then shows `session pid … in <project>`. No such line: the plugin is off for the
+project (`devbox tg check` says where: a settings file's `enabledPlugins`, or switched off in `/mcp`,
+which the container undoes at start), channels are refused (login, above), or Claude still runs
+code from before a `devbox tg setup` (`devbox restart`).
+
+*`getUpdates 409: another poller holds the token`.* Telegram lets one program read a bot's messages.
+For a minute after the daemon restarts, it's the previous daemon's request still open at Telegram,
+and it clears by itself. Lasting 409s mean a second reader (`devbox tg check` and `doctor` warn about
+409s in the last 5 minutes once the daemon has been up for 2): a Claude with `--channels` outside
+devbox, another machine with the same bot, a `devbox-tg-*` for another `TG_BOT`. To be sure, stop
+the daemon (`docker stop devbox-tg`), wait 40 s, and call `getUpdates` yourself: a 409 then is
+someone else (the token shows up in `ps` for that second; don't do it on a shared machine).
+
+*`another daemon is running`, over and over.* A daemon killed in its container left `daemon.pid`,
+and the next one, in a fresh container with pids from 1, got the same pid and took itself for a
+live daemon. Fixed in the daemon; an old copy in `~/.claude/scripts` is replaced by `devbox tg setup`.
+
+*`devbox tg setup` waits and nothing happens.* It's waiting for a message from a new account to
+pair (you chose to pair another). Message the bot from that account, or `Ctrl-C`: that stops only
+the wait, and setup finishes and starts the daemon again. An account that is paired already ends
+the wait when it writes.
+
+*`devbox tg setup`: `3 conflict(s); resolve …/merged.ts`.* An older devbox merged its new patch with
+its own earlier patch of the same plugin version. A current devbox replaces the earlier patch: run
+`devbox tg setup` again.
+
+*Who can talk to the bot?* Only paired accounts, with the default `allowlist` policy: `/telegram:access`
+in Claude lists them (and pending pairings, groups). Strangers' messages are dropped, not answered.
+
+*The bot token was pasted somewhere.* @BotFather: `/mybots` → the bot → *API Token* → *Revoke*, then
+`devbox tg setup` and answer n to "Keep bot …?". Pairing and topics stay.
+
+## GPUs
+
+*`nvidia-smi` in the container: "Failed to initialize NVML: Unknown Error", though `/dev/nvidia*` is
+there.* The container can't open its GPU. First check whether any container gets one:
+`docker run --rm --gpus device=0 ubuntu:24.04 nvidia-smi -L`.
+- That fails too (the first workstation): look at `/etc/nvidia-container-runtime/config.toml`.
+  `no-cgroups = true` is meant for rootless Docker; with Docker running as root, NVIDIA's hook then
+  leaves every container's GPU devices closed. Turn it off (no Docker restart needed), then
+  `devbox restart`; `devbox doctor` fails on it:
+  ```bash
+  sudo sed -i 's/^no-cgroups = true/no-cgroups = false/' /etc/nvidia-container-runtime/config.toml
+  ```
+- It works, and the project's container worked before: it lost its GPU. GPUs given with `--gpus`
+  are set up by NVIDIA's hook behind Docker's back, and with Docker's systemd cgroup driver a
+  `systemctl daemon-reload` on the host (apt upgrades run one) takes them away from running
+  containers ([NVIDIA's troubleshooting](https://github.com/NVIDIA/cloud-native-docs/blob/main/container-toolkit/troubleshooting.md)).
+  `devbox restart` makes the container again with its GPU (Claude continues). To keep it from
+  happening, switch Docker to the cgroupfs driver (`doctor` notes it while it's `systemd`).
+
+*How do I switch Docker to the cgroupfs driver?* `exec-opts` goes at the **top level** of
+`/etc/docker/daemon.json`, next to `runtimes`; inside the `nvidia` runtime (where it was put on the
+first workstation) Docker ignores it:
+```json
+{
+    "exec-opts": ["native.cgroupdriver=cgroupfs"],
+    "runtimes": {
+        "nvidia": { "args": [], "path": "nvidia-container-runtime" }
+    }
+}
+```
+Then `sudo systemctl restart docker` (the containers stop; `devbox up` in each project).
+`docker info -f '{{.CgroupDriver}}'` then says `cgroupfs`.
+
+*`--gpus 1` gave me the busy GPU.* A bare number is a *count*: `--gpus 1` is "one GPU", and Docker
+takes the first, GPU 0. To pick one, name it: `--gpus device=3` (or `device=0,1`). `devbox doctor`
+shows the result: `GPUS=…: host GPU 3 = cuda:0 in the containers`, and with the container running
+`in <project>: cuda:0 = host GPU 3`. Inside, the GPUs are numbered from 0 again.
+
+*Why did `devbox up --gpus …` change my other projects too?* `GPUS` is a machine setting: the flag
+saves it in `~/.config/devbox/default.conf`, which every project reads. For one project only, put
+`GPUS='device=3'` in that project's `.devbox.conf`; a project's value wins (and later `--gpus` in
+that project changes it there).
+
+*`doctor` says `GPU 1: … 100% busy; devbox: myproject`, but my project runs nothing.* The `devbox:`
+part is which containers were *given* that GPU; the load and memory are everyone's, other users'
+jobs included. `nvidia-smi` on the host shows whose processes they are.
+
+*Which GPU should a long job use?* `devbox job --gpus device=N -- python train.py` runs it in its own
+container with that GPU, apart from Claude's. Pick one `doctor` shows with free memory.
+
+## Docker on the workstation
+
+*`client version 1.52 is too new. Maximum supported API version is 1.41`.* The laptop's Docker is
+newer than the workstation's can handle; upgrade the workstation's
+([Docker versions](../README.md#docker-versions-workstation-and-laptop)). A common cause: after an
+Ubuntu upgrade, Docker's apt repository still names the old release (`focal` on 24.04), so apt never
+offered a newer Docker. `devbox doctor` warns about both.
+
+*Which Docker versions talk to each other?* Docker 29.0–29.2 clients don't go below API 1.44
+(Docker 25); 29.3 and later go down to API 1.40 (Docker 19.03). So an old workstation can also be
+reached by updating the laptop's Docker to 29.3+. `devbox doctor` shows the workstation's API version.
+
+*What happens to my containers when Docker is upgraded or restarted?* They stop; images, volumes,
+`~/.claude` and devbox's settings stay. `devbox up` in the project starts it again (Claude continues),
+and with it the Telegram daemon and the proxy.
+
+*Do I need BuildKit or buildx?* No. The image builds with plain `docker build` on any Docker; where
+buildx is installed (Docker 23+), Docker uses BuildKit by itself.
+
+*`Unexpected error when forwarding signal: 'Operation not permitted'` in a container's log.* An
+older devbox dropped `CAP_KILL`, so tini (root) couldn't pass `docker stop`'s signal to your
+processes, which were then killed outright. A current devbox keeps it for the start-up only;
+`devbox restart` (and `docker rm -f devbox-tg; devbox up` for the daemon) applies it.
+
+*`devbox restart` says it builds the image first.* devbox's own files changed since the image was
+built (after a `git pull` of devbox, say). It rebuilds; mostly cached, so it takes seconds.
+
+## Shell
+
+*`no such file or directory: ~/powerlevel10k/…` in the container's shell.* Only `DOTFILES` and what
+their rc files `source` from `~` are mounted. A current devbox mounts the sourced folders and files
+itself, read-only, except credentials and files that seem to set a secret; `devbox doctor` lists them.
+A path built from a variable (`source $ZSH_CUSTOM/x`) still needs a `DOTFILES` entry.
+
+*My conda env is active on the host; is it used in the container?* No. Your own conda is never
+mounted or run; the container uses devbox's conda and the project's env (`CONDA_ENV`), or the
+image's Python.
