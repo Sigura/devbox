@@ -882,6 +882,12 @@ tg_check() {
     # /mcp's switch-off: "plugin:telegram:telegram" in the project's disabledMcpServers (session.sh undoes it).
     n="$(json_query --arg p "$PROJECT" '[.projects[$p].disabledMcpServers // [] | .[] | select(. == "plugin:telegram:telegram")] | length' 2>/dev/null < "$f" || echo 0)"
     [ "${n:-0}" = 0 ] || echo "  --   Telegram is switched off for this project in /mcp ($f): the container switches it back on when it starts: devbox restart"
+    # Claude Code can refuse --channels for the account's organization: the plugin still connects to
+    # the daemon (the session and its topic look fine), but Claude drops what it sends. Only Claude's
+    # startup lines say so.
+    if running && ux "$NAME" tmux capture-pane -p -t claude -S -3000 2>/dev/null | grep -q -- '--channels blocked by org policy'; then
+      echo "  FAIL channels blocked by your organization's policy for the account in $NAME (Claude: \"--channels blocked by org policy\"): the topic opens, but Claude never gets the messages. An Owner of the account's claude.ai organization enables Organization settings → Claude Code → Channels (channelsEnabled); /status in devbox attach shows it as Channels: Configured but not active (blocked by org policy), and the account"; rc=1
+    fi
   esac
   if tg_running; then echo "  ok   daemon container $TG_NAME running"
     # 409s in the daemon's first minute or two are the previous daemon's getUpdates still open at

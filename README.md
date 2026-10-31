@@ -92,6 +92,8 @@ Telegram for your account. Check on the host with `claude --channels plugin:tele
 If the host refuses it too, an Owner of your claude.ai Team/Enterprise organization has to enable
 *Organization settings → Claude Code → Channels*. If it works on the host, the `devbox login` token may
 not carry channels: `/login` in the container, then `rm ~/.config/devbox/claude.env` and `devbox restart`.
+`--channels blocked by org policy` is the same refusal from the organization's policy: the topic still
+opens, but Claude never gets the messages (`devbox tg check` fails on it).
 
 Something not working, or a new machine? `devbox doctor` checks what a first run needs and says how to fix
 each problem. A wrong answer: `devbox restart --FLAG VALUE` changes it
@@ -168,6 +170,7 @@ VS Code's *Attach* (or *Open Recent*), or Telegram. `devbox ls` shows what runs.
 | `client version 1.52 is too new. Maximum supported API version is 1.41` | Docker on the workstation is older than the laptop's client: upgrade it there ([Docker versions](#docker-versions-workstation-and-laptop)) |
 | Claude asks for `/login` on every start; `/status` shows `CLAUDE_CODE_OAUTH_TOKEN` | The `devbox login` token wins over `/login`: `rm ~/.config/devbox/claude.env`, `devbox restart`, `/login` once more |
 | `Channels are not currently available`, or `Organization policy: Couldn't load … (401)` | The same token. If it remains after `/login`: your claude.ai organization's Owner enables *Claude Code → Channels* |
+| The project's topic opens (*Session started*), but Claude never answers there; Claude's first lines say `--channels blocked by org policy` | The organization of the account logged in inside the container has Channels off. Its Owner enables *Organization settings → Claude Code → Channels* (`channelsEnabled`). `devbox tg check` fails on it; `/status` in `devbox attach` says `Channels: Configured but not active (blocked by org policy)` and shows the account |
 | `devbox: /home/you is not a project folder` | A new terminal starts in `~`: `cd ~/project` first |
 | `no such file or directory: ~/powerlevel10k/…` in the container's shell | Run `devbox restart` with a current devbox: what your rc file sources from `~` is mounted read-only ([dotfiles](#your-shell-and-dotfiles-login_shell-dotfiles)) |
 | `devbox code` does nothing | Run it in the Remote-SSH window's own terminal, or use *Attach* on the laptop |

@@ -38,6 +38,7 @@ case "$1 ${2:-}" in
   "logs "*)  [ "$last" = devbox-tg ] && printf '%b' "${STUB_TG_LOGS:-}" ;;
   "ps "*)    [ -z "${STUB_RUN:-}" ] || case "$*" in *devbox=1*) echo proj ;; esac ;;
   "stats "*) echo "proj: CPU 12.5%, memory 1GiB / 16GiB (6.25%), 40 processes" ;;
+  "exec -u")  case "$*" in *" proj tmux capture-pane"*) printf '%b' "${STUB_PANE:-}" ;; *) exit 1 ;; esac ;;
   "exec proj") case "$*" in
                  *nvidia-smi*) [ -z "${STUB_NVML:-}" ] || { echo "Failed to initialize NVML: Unknown Error"; exit 255; }
                                echo "0, GPU-bbb" ;;
@@ -164,6 +165,14 @@ has "tg 409 lasting" "$out" "  --   2 getUpdates 409s in the last 5 min, daemon 
 has "tg 409: faq" "$out" "README FAQ: getUpdates 409"
 grep -q 'docker logs --since 5m devbox-tg' "$STUB_LOG" && ok "tg 409: last 5 min of logs" || fail "tg 409: last 5 min of logs"
 eq "tg 409 just after start: quiet" "$(STUB_TG_UP=60 STUB_TG_LOGS="$l409" "$DEVBOX" tg check 2>&1 | grep -c 'reads this bot' || true)" 0
+# Claude Code refused --channels for the account's organization: the plugin still connects to the
+# daemon, but Claude drops what it sends (seen on a workstation). Claude's startup lines say so.
+blocked='▎ --channels blocked by org policy (plugin:telegram@claude-plugins-official)\n▎ Have an administrator set channelsEnabled: true in managed settings to enable\n'
+out="$(STUB_BOX=1 STUB_OWNER="$T/proj" STUB_RUN=true STUB_PANE="$blocked" "$DEVBOX" tg check 2>&1 || true)"
+has "tg channels blocked: fail" "$out" "FAIL channels blocked by your organization's policy for the account in proj"
+has "tg channels blocked: who fixes it" "$out" "Organization settings → Claude Code → Channels"
+grep -q 'capture-pane -p -t claude -S -' "$STUB_LOG" && ok "tg channels: reads Claude's pane" || fail "tg channels: reads Claude's pane"
+eq "tg channels fine: quiet" "$(STUB_BOX=1 STUB_OWNER="$T/proj" STUB_RUN=true STUB_PANE='Reconnected to plugin:telegram:telegram.\n' "$DEVBOX" tg check 2>&1 | grep -c 'channels blocked' || true)" 0
 eq "tg no 409: quiet" "$(STUB_TG_UP=600 STUB_TG_LOGS='2026-10-30T10:00:00 polling\n' "$DEVBOX" tg check 2>&1 | grep -c 'reads this bot' || true)" 0
 rm -r .claude "$HOME/.claude-devbox/shared/.claude.json" "$HOME/.claude/channels/telegram"
 
