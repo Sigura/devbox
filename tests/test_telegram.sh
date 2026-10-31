@@ -53,7 +53,7 @@ if command -v tmux >/dev/null; then
   } > "$T/typed.ts"
   tmux -L tgtest new-session -d -s t -x 200 -y 50 "bash $T/pane.sh $T/typed.bin"
   wait_for '[ -n "$(tmux -L tgtest capture-pane -p -t t 2>/dev/null | grep blocked)" ]' || true
-  out="$(TG_TYPED_PROMPTS=1 TMUX="$TMUX_TMPDIR/tmux-$(id -u)/tgtest,0,0" TMUX_PANE="$(tmux -L tgtest list-panes -t t -F '#{pane_id}')" bun "$T/typed.ts" 2>&1)"
+  out="$(TMUX="$TMUX_TMPDIR/tmux-$(id -u)/tgtest,0,0" TMUX_PANE="$(tmux -L tgtest list-panes -t t -F '#{pane_id}')" bun "$T/typed.ts" 2>&1)"
   wait_for '[ -s "$T/typed.bin" ] && grep -q "201~.$" <(cat -v "$T/typed.bin")' || true
   typed="$(cat -v "$T/typed.bin")"; tmux -L tgtest kill-session -t t 2>/dev/null || true
   has "channels refused: seen in the pane" "$out" "refused true"

@@ -1306,12 +1306,11 @@ function onPrompt(d: HookEvent): void {
   }
 }
 
-// Typed prompts (TG_TYPED_PROMPTS=1, devbox's TG_TYPED=on): when Claude Code refuses --channels
-// (org policy, or channels not available for the account), it drops notifications/claude/channel
-// but still runs this server and its hooks. Messages are then typed into Claude's own tmux pane as
-// an ordinary prompt, wrapped in the same <channel> tag, so replies, the status message and the
-// turn summary work as before. Permission prompts can't be relayed then; they're answered in the
-// terminal. Off by default: it works around a setting the account's organization chose.
+// Typed prompts: when Claude Code refuses --channels (org policy, or channels not available for
+// the account), it drops notifications/claude/channel but still runs this server and its hooks.
+// Messages are then typed into Claude's own tmux pane as an ordinary prompt, wrapped in the same
+// <channel> tag, so replies, the status message and the turn summary work as before. Permission
+// prompts can't be relayed then; they're answered in the terminal.
 const CHANNELS_REFUSED = /--channels blocked by org policy|Channels are not currently available/
 let channelsRefused = false
 // A permission dialog is open in the terminal: Enter there would answer it, so typing waits.
@@ -1320,7 +1319,7 @@ const typedQueue: string[] = []
 
 function checkChannelsRefused(): boolean {
   const pane = process.env.TMUX_PANE
-  if (channelsRefused || !pane || process.env.TG_TYPED_PROMPTS !== '1') return channelsRefused
+  if (channelsRefused || !pane) return channelsRefused
   const r = spawnSync('tmux', ['capture-pane', '-p', '-J', '-t', pane, '-S', '-'], { encoding: 'utf8', timeout: 5000 })
   if (r.status === 0 && CHANNELS_REFUSED.test(r.stdout)) {
     channelsRefused = true

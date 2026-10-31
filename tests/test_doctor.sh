@@ -165,19 +165,14 @@ has "tg 409 lasting" "$out" "  --   2 getUpdates 409s in the last 5 min, daemon 
 has "tg 409: faq" "$out" "docs/faq.md: getUpdates 409"
 grep -q 'docker logs --since 5m devbox-tg' "$STUB_LOG" && ok "tg 409: last 5 min of logs" || fail "tg 409: last 5 min of logs"
 eq "tg 409 just after start: quiet" "$(STUB_TG_UP=60 STUB_TG_LOGS="$l409" "$DEVBOX" tg check 2>&1 | grep -c 'reads this bot' || true)" 0
-# Claude Code refused --channels for the account's organization: the plugin still connects to the
-# daemon, but Claude drops what it sends (seen on a workstation). Claude's startup lines say so.
+# Claude Code refused --channels for the account's organization (seen on a workstation): the plugin
+# types messages into Claude's terminal instead, so tg check notes it and doesn't fail.
 blocked='▎ --channels blocked by org policy (plugin:telegram@claude-plugins-official)\n▎ Have an administrator set channelsEnabled: true in managed settings to enable\n'
 out="$(STUB_BOX=1 STUB_OWNER="$T/proj" STUB_RUN=true STUB_PANE="$blocked" "$DEVBOX" tg check 2>&1 || true)"
-has "tg channels blocked: fail" "$out" "FAIL channels blocked by your organization's policy for the account in proj"
+has "tg channels blocked: noted" "$out" "--   channels blocked by your organization's policy for the account in proj"
+has "tg channels blocked: typed instead" "$out" "typed into Claude's terminal"
 has "tg channels blocked: who fixes it" "$out" "Organization settings → Claude Code → Channels"
-has "tg channels blocked: TG_TYPED offered" "$out" "TG_TYPED=on in .devbox.conf"
-# TG_TYPED=on: messages are typed into Claude's terminal instead, so it's a note.
-cp .devbox.conf "$T/conf.bak"; echo TG_TYPED=on >> .devbox.conf
-out="$(STUB_BOX=1 STUB_OWNER="$T/proj" STUB_RUN=true STUB_PANE="$blocked" "$DEVBOX" tg check 2>&1 || true)"
-mv "$T/conf.bak" .devbox.conf
-has "tg channels blocked, TG_TYPED=on: noted" "$out" "--   channels blocked by your organization's policy for the account in proj"
-eq "tg channels blocked, TG_TYPED=on: no FAIL" "$(grep -c 'FAIL channels blocked' <<<"$out" || true)" 0
+eq "tg channels blocked: no FAIL" "$(grep -c 'FAIL channels blocked' <<<"$out" || true)" 0
 grep -q 'capture-pane -p -t claude -S -' "$STUB_LOG" && ok "tg channels: reads Claude's pane" || fail "tg channels: reads Claude's pane"
 eq "tg channels fine: quiet" "$(STUB_BOX=1 STUB_OWNER="$T/proj" STUB_RUN=true STUB_PANE='Reconnected to plugin:telegram:telegram.\n' "$DEVBOX" tg check 2>&1 | grep -c 'channels blocked' || true)" 0
 eq "tg no 409: quiet" "$(STUB_TG_UP=600 STUB_TG_LOGS='2026-10-30T10:00:00 polling\n' "$DEVBOX" tg check 2>&1 | grep -c 'reads this bot' || true)" 0

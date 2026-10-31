@@ -87,7 +87,7 @@ file, `devbox restart`, and `/login` once; `/status` should no longer show `CLAU
 channels, and that request is rejected (401) for a `claude setup-token` token: `/status` shows
 `Organization policy: Couldn't load` and `Channels: Configured but not active`. A `/login` in the
 container loads the policy. Still refused after that: see
-[the topic opens but Claude never answers](#the-topic-opens-but-claude-never-answers).
+[channels blocked by org policy](#channels-blocked-by-org-policy).
 
 *Which account does each side use?* `devbox doctor` prints both: `Claude account on the host: …`
 (`~/.claude.json`) and `Claude account in containers: …` (the containers' own `.claude.json`). On the
@@ -104,11 +104,11 @@ trusted at start: the container is the sandbox, and nobody is at the prompt when
 
 ## Telegram
 
-### The topic opens but Claude never answers
+### Channels blocked by org policy
 
-Everything on the devbox side looks right: *Session started in …* in the topic, `devbox tg logs`
-shows `session pid … in <project> → {…}`, the daemon doesn't answer "No session is running". But
-your messages never show up in Claude. Look at Claude's first lines and `/status`:
+Messages show up in Claude as typed prompts, and permission prompts stay in the terminal. Before this
+fallback the topic opened (*Session started in …*) but Claude never answered. Claude's first lines
+and `/status` say why:
 ```
 ▎ --channels blocked by org policy (plugin:telegram@claude-plugins-official)
 ▎ Have an administrator set channelsEnabled: true in managed settings to enable
@@ -116,15 +116,12 @@ Channels:          Configured but not active (blocked by org policy): plugin:tel
 ```
 The organization of the account logged in *inside the container* has Channels off. The Telegram
 plugin still starts and connects to the daemon (hence the topic), but Claude Code drops what it
-sends. `devbox tg check` fails on it. The fix is the organization's: an Owner enables
-*Organization settings → Claude Code → Channels* (`channelsEnabled`); then `devbox restart`.
-devbox doesn't set `channelsEnabled` in the container's managed settings itself: that would
-override a decision your organization made. Using another account in the container (a personal
-one) is your organization's call, not devbox's. So is `TG_TYPED=on`: if your organization is fine
-with Telegram but keeps Channels off (or can't turn it on soon), it makes the plugin type each
-message into Claude's terminal as a prompt; permission prompts are then answered in the terminal
-([telegram/README.md](../telegram/README.md#channels-blocked-typed-prompts)). `devbox tg check`
-notes it instead of failing.
+sends. So the plugin types each message into Claude's terminal as a prompt instead
+([telegram/README.md](../telegram/README.md#channels-blocked-typed-prompts)): answers come back to
+the topic as usual, but permission prompts are answered in the terminal (`devbox attach`).
+`devbox tg check` notes it. For channels proper, an Owner enables *Organization settings → Claude
+Code → Channels* (`channelsEnabled`); then `devbox restart`. devbox doesn't set `channelsEnabled` in
+the container's managed settings itself.
 
 *"No session is running for /home/you/project. Start one there with …" in the topic.* The daemon
 has no session for that topic. Either the project's Claude isn't running (`devbox up`), or

@@ -90,12 +90,10 @@ Instead, `devbox` calls `sendMessage` on the Bot API itself. Telegram allows onl
 ## Channels blocked: typed prompts
 Claude Code can refuse `--channels` for the logged-in account (`--channels blocked by org policy`,
 or `Channels are not currently available`). It still starts the plugin, which connects to the
-daemon and gets the hook events, but drops every message the plugin hands it. With `TG_TYPED=on`
-in `.devbox.conf` (the container gets `TG_TYPED_PROMPTS=1`) the plugin types each message into
-Claude's own tmux pane instead, as an ordinary prompt:
+daemon and gets the hook events, but drops every message the plugin hands it. The plugin then
+types each message into Claude's own tmux pane instead, as an ordinary prompt:
 - **When:** only once Claude's pane (`$TMUX_PANE`) shows one of those refusals; with channels
-  working nothing changes. Off by default: it works around a setting the organization chose, so
-  turn it on only if your organization is fine with Telegram.
+  working nothing changes. Outside tmux (a host session started without it) there's no fallback.
 - **What is typed:** `<channel source="plugin:telegram:telegram" chat_id=… user=… ts=…>text</channel>`,
   the same tag a channel message has, so Claude replies with the `reply` tool and the status message,
   turn summary and change list work as usual. It goes in as one bracketed paste (newlines stay in the
@@ -125,7 +123,7 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
   (`tg-daemon.ts`). It can't see a daemon in another container through `/proc`, so it would
   start a second poller and both would get 409s.
 - **External daemon:** `server.ts` doesn't start a daemon when `TG_DAEMON_EXTERNAL=1`.
-- **Typed prompts:** with `TG_TYPED_PROMPTS=1` and channels refused, messages are typed into
+- **Typed prompts:** with channels refused, messages are typed into
   Claude's tmux pane instead of sent as `notifications/claude/channel` ([above](#channels-blocked-typed-prompts)).
 - **Stale pid file:** a daemon killed in its container leaves `daemon.pid`, and the next daemon in
   a fresh container usually gets the same pid. It treats its own pid there as stale; before, it took

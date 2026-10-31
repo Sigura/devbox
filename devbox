@@ -114,8 +114,7 @@
 #           in Telegram: a topic per project folder, opened when its Claude starts; /restart, /new,
 #           /resume there; Claude's questions and tool events arrive in it; a finished job posts there.
 #           Settings (.devbox.conf): TG_BOT=NAME a bot of its own for this project (then tg setup in
-#           it); TG_DAEMON=off no daemon; JOB_NOTIFY=off no message when a job ends; TG_TYPED=on types
-#           messages into Claude's terminal when its organization blocks channels. More: telegram/README.md
+#           it); TG_DAEMON=off no daemon; JOB_NOTIFY=off no message when a job ends. More: telegram/README.md
 # Network (FIREWALL=proxy): one egress proxy container, hostname allowlist per container, request log
 #         devbox net allow HOST...     add to this project's ALLOW_DOMAINS (applies at once with the proxy)
 #         devbox net denied            hosts the proxy refused for this project's containers
@@ -298,8 +297,6 @@ ALLOW_DOMAINS=""
 CONTAINER_NAME=""        # default: project folder name
 TG_BOT=""                # empty: the shared bot (topic per project); NAME: own bot in channels/telegram-NAME
 TG_DAEMON=auto           # auto: run the topic daemon in its own container when telegram/ is installed; off
-TG_TYPED=off             # on: when Claude Code refuses --channels (org policy), type Telegram messages into
-                         # Claude's terminal as prompts instead; off: they don't reach Claude then
 CLAUDE_RULES=default     # default: devbox-rules.md appended to Claude's prompt; none; or a path
 CLAUDE_HOME=devbox       # devbox: ~/.claude-devbox/shared for all containers (history apart from the host);
                          # container: one per container; host: your ~/.claude (sessions shared with the host)
@@ -886,15 +883,10 @@ tg_check() {
     n="$(json_query --arg p "$PROJECT" '[.projects[$p].disabledMcpServers // [] | .[] | select(. == "plugin:telegram:telegram")] | length' 2>/dev/null < "$f" || echo 0)"
     [ "${n:-0}" = 0 ] || echo "  --   Telegram is switched off for this project in /mcp ($f): the container switches it back on when it starts: devbox restart"
     # Claude Code can refuse --channels for the account's organization: the plugin still connects to
-    # the daemon (the session and its topic look fine), but Claude drops what it sends, unless
-    # TG_TYPED=on types it into Claude's terminal (telegram/README.md). Only Claude's startup lines say so.
+    # the daemon (the session and its topic look fine), and types each message into Claude's terminal
+    # as a prompt instead (telegram/README.md). Only Claude's startup lines say so.
     if running && ux "$NAME" tmux capture-pane -p -t claude -S -3000 2>/dev/null | grep -q -- '--channels blocked by org policy'; then
-      local org="An Owner of the account's claude.ai organization enables Organization settings → Claude Code → Channels (channelsEnabled); /status in devbox attach shows Channels: Configured but not active (blocked by org policy), and the account"
-      if [ "$TG_TYPED" = on ]; then
-        echo "  --   channels blocked by your organization's policy for the account in $NAME (Claude: \"--channels blocked by org policy\"): with TG_TYPED=on, Telegram messages are typed into Claude's terminal as prompts, and permission prompts are answered there (devbox attach). For channels proper: $org"
-      else
-        echo "  FAIL channels blocked by your organization's policy for the account in $NAME (Claude: \"--channels blocked by org policy\"): the topic opens, but Claude never gets the messages. $org. Or, if your organization is fine with it, TG_TYPED=on in .devbox.conf types them into Claude's terminal (devbox restart)"; rc=1
-      fi
+      echo "  --   channels blocked by your organization's policy for the account in $NAME (Claude: \"--channels blocked by org policy\"): Telegram messages are typed into Claude's terminal as prompts instead, and permission prompts are answered there (devbox attach). For channels proper, an Owner of the account's claude.ai organization enables Organization settings → Claude Code → Channels (channelsEnabled); /status in devbox attach shows Channels: Configured but not active (blocked by org policy), and the account"
     fi
   esac
   if tg_running; then echo "  ok   daemon container $TG_NAME running"
@@ -1958,7 +1950,6 @@ up() {
   dotfile_mounts
 
   if tg_wanted; then tg_up; a+=(-e TG_DAEMON_EXTERNAL=1)
-    [ "$TG_TYPED" != on ] || a+=(-e TG_TYPED_PROMPTS=1)
   elif [ -n "$TG_BOT" ] && [ "$TG_DAEMON" != off ]; then
     echo "devbox: TG_BOT=$TG_BOT isn't set up yet, so this project has no Telegram: devbox tg setup (it offers your existing pairing)" >&2
   fi
@@ -2163,6 +2154,6 @@ case "$cmd" in
            sudo umount "$LIVE_DIR/$1" && rmdir "$LIVE_DIR/$1" ;;
   config)
     # shellcheck disable=SC2090  # names, not expansions
-    declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT CONDA_VOL CONDA_ENV CONDA_MODE ENV_SETUP GPUS FIREWALL TG_BOT TG_DAEMON TG_TYPED TG_NAME CLAUDE_RULES CLAUDE_HOME \
+    declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT CONDA_VOL CONDA_ENV CONDA_MODE ENV_SETUP GPUS FIREWALL TG_BOT TG_DAEMON TG_NAME CLAUDE_RULES CLAUDE_HOME \
              CLAUDE_ARGS ALLOW_DOMAINS IDE_EXTENSIONS JOB_NOTIFY APPROVALS LOGIN_SHELL DOTFILES ROLE ROLE_TEMPLATES RO_MOUNTS RW_MOUNTS PORTS SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
 esac
