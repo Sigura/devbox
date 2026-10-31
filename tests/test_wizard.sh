@@ -36,6 +36,7 @@ answers=(
   2          # shell: zsh
   all        # dotfiles: .bashrc .zshrc .tmux.conf
   ""         # ~/dotfiles (where .bashrc links): yes
+  Anton anton   # the laptop's Host name for this machine (capitals: asked again)
   n          # build image: no
   2          # login: inside the container later
   n          # telegram: no
@@ -62,6 +63,8 @@ has "approvals" "$(cat "$g")" "APPROVALS=allow"
 has "Claude home apart from host" "$(cat "$g")" "CLAUDE_HOME=devbox"
 has "login left for later" "$out" "later: devbox login"
 has "shell" "$(cat "$g")" "LOGIN_SHELL=zsh"
+has "laptop's Host name" "$(cat "$g")" "SSH_NAME=anton"
+has "Host name with capitals: asked again" "$out" "VS Code lowercases it"
 has "dotfiles + the repo they link into" "$(cat "$g")" "DOTFILES=( .bashrc .zshrc .tmux.conf dotfiles )"
 has "secret in an rc file flagged" "$out" ".zshrc seems to set a secret"
 eq "history not offered" "$(grep -c bash_history <<<"$out" || true)" 0
@@ -167,11 +170,12 @@ has "tg set up: not asked again" "$out3" "Telegram is set up already"
 export HOME="$T/home2"; cd "$p" || exit 1
 
 # init --advanced on a set-up machine: the current settings are the defaults (Enter keeps them).
-printf 'CLAUDE_HOME=container\nLOGIN_SHELL=fish\nFIREWALL=proxy\n' >> "$g"
-out="$(printf '%s\n' "" "" "" "" "" "" n 2 n | "$DEVBOX" init --advanced 2>&1)" || true
+printf 'CLAUDE_HOME=container\nLOGIN_SHELL=fish\nFIREWALL=proxy\nSSH_NAME=ws\n' >> "$g"
+out="$(printf '%s\n' "" "" "" "" "" "" "" "" n 2 n | "$DEVBOX" init --advanced 2>&1)" || true   # 7 machine questions, Host name; build, login, telegram
 has "re-init keeps Claude home" "$(cat "$g")" "CLAUDE_HOME=container"
 has "re-init keeps shell" "$(cat "$g")" "LOGIN_SHELL=fish"
 has "re-init keeps network" "$(cat "$g")" "FIREWALL=proxy"
+has "re-init keeps the Host name" "$(cat "$g")" "SSH_NAME=ws"
 
 # Flags + -y: nothing asked, every answer from the command line.
 export HOME="$T/home3"; mkdir -p "$HOME"; touch "$HOME/.bashrc"

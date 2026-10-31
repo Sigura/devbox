@@ -49,6 +49,13 @@ has "restart: saved" "$out" "saved GPUS='device=1'"
 has "restart: recreated with the GPU" "$(grep -- '--name proj ' "$STUB_LOG")" "--gpus device=1"
 has "restart: continues" "$(grep -- '--name proj ' "$STUB_LOG")" "DEVBOX_RESUME=--continue"
 
+# The laptop's name for this machine (devbox code in a Remote-SSH window): a machine setting.
+out="$(run up --ssh-name anton)" || fail "up --ssh-name: $out"
+has "ssh name → machine file" "$(cat "$g")" "SSH_NAME=anton"
+out="$(run up --ssh-name 'An ton' 2>&1 || true)"
+has "ssh name: not a host name refused" "$out" "--ssh-name"
+eq "ssh name: kept" "$(grep -c '^SSH_NAME=anton$' "$g")" 1
+
 # A project that sets a machine key keeps it there.
 echo "GPUS=all" >> .devbox.conf
 run restart --gpus none >/dev/null

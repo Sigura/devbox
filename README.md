@@ -150,7 +150,9 @@ In Claude, `/login` once per machine (it prints a link: open it on the laptop, p
   then *File → Open Folder* → `~/project`'s full path (later *Open Recent*). One window, no SSH
   window.
 - Or a *Remote-SSH* window to `ws`, and in its terminal `cd ~/project && devbox code`: it opens a
-  second window attached to the container (VS Code may ask you to pick the container first).
+  second window attached to the container, through the same SSH host. devbox needs the laptop's
+  name for the workstation (the `Host` in the laptop's `~/.ssh/config`; default the workstation's
+  `hostname -s`): if they differ, `devbox up --ssh-name ws` once (`SSH_NAME` in the machine settings).
 
 Pick the project's container: the list also has **`devbox-tg`** (the Telegram daemon, one per
 machine) and **`devbox-proxy`** (with `FIREWALL=proxy`), devbox's own services. In the attached
@@ -169,6 +171,7 @@ VS Code's *Attach* (or *Open Recent*), or Telegram. `devbox ls` shows what runs.
 | `devbox: /home/you is not a project folder` | A new terminal starts in `~`: `cd ~/project` first |
 | `no such file or directory: ~/powerlevel10k/…` in the container's shell | Run `devbox restart` with a current devbox: what your rc file sources from `~` is mounted read-only ([dotfiles](#your-shell-and-dotfiles-login_shell-dotfiles)) |
 | `devbox code` does nothing | Run it in the Remote-SSH window's own terminal, or use *Attach* on the laptop |
+| `devbox code` from Remote-SSH: *Could not resolve host*, or *cannot attach to the container … it no longer exists* | The new window needs the laptop's name for the workstation: `devbox up --ssh-name <Host in the laptop's ~/.ssh/config>` ([FAQ](#faq)) |
 | `no sessions` from `devbox attach`, or `EACCES` for transcripts | An old devbox ran `docker exec` as root: update devbox |
 | `devbox tg logs`: `getUpdates 409` for a minute after a restart | The old daemon's request was still open at Telegram; it clears by itself. Lasting 409s (`devbox tg check` warns once the daemon is up 2 minutes): another program reads the same bot ([FAQ](#faq)) |
 | `devbox tg setup`: `3 conflict(s); resolve …/merged.ts` | Fixed in a current devbox: update it and run `devbox tg setup` again |
@@ -346,7 +349,8 @@ The whole first-time setup is in [From a laptop, step by step](#from-a-laptop-st
    workstation (later *Open Recent*). Its terminal is in the container: `tmux attach -t claude` there
    is Claude's session.
    - Instead of a local window, a *Remote-SSH* window to `ws` works too: `cd ~/project && devbox code`
-     in its terminal opens the container in a new window.
+     in its terminal opens the container in a new window, through that SSH host (`devbox up
+     --ssh-name ws` once if the laptop calls the workstation something else than its `hostname -s`).
    - The list also shows **`devbox-tg`** (the Telegram daemon: one per machine, polls the bot for
      every project, restarts with Docker) and **`devbox-proxy`** (with `FIREWALL=proxy`). They are
      devbox's own services, kept running on purpose; don't attach to them. `devbox ls` lists the
@@ -588,6 +592,7 @@ same flags, one line each.
 | What still asks, with nobody at the prompt | `--approvals approve\|refuse\|wait` | no: `approve`, logged | `APPROVALS` (allow, deny, ask), machine |
 | Claude's history, sessions and login in containers | `--claude-home shared\|container\|host` | no: `shared` (apart from the host, shared by the containers) | `CLAUDE_HOME` (devbox, container, host), machine |
 | Your shell in containers | `--shell bash\|zsh\|fish` | no: your `$SHELL` | `LOGIN_SHELL`, machine |
+| This machine's name in the laptop's `~/.ssh/config` (for `devbox code` in a Remote-SSH window) | `--ssh-name NAME` (lowercase) | no: `hostname -s` | `SSH_NAME`, machine |
 | Your config to bring along | `--dotfiles all\|none\|'.bashrc .tmux.conf'` | no: `all` found in `~` (and the dotfiles repo they link into) | `DOTFILES`, machine |
 | Build the image now | — (`-y`: yes; `up` builds it anyway) | yes | — |
 | Claude login for containers (`later` = `/login` on first attach; needed for Telegram, and the default once Telegram is set up) | `--login token\|later` | yes | `devbox login` |
@@ -725,9 +730,18 @@ on purpose, restart with Docker, and are never attached to; your project's conta
 its folder.
 
 *`devbox code` opens a picker, or nothing.* Over SSH, `code` is VS Code's remote CLI and works only
-in the Remote-SSH window's own terminal; elsewhere devbox stops and says so. VS Code may still ask
-which container to open: pick the project's. *Attach* on the laptop through a Docker context skips
-both.
+in the Remote-SSH window's own terminal; elsewhere devbox stops and says so. *Attach* on the laptop
+through a Docker context skips it.
+
+*`devbox code` from a Remote-SSH window: "cannot attach to the container … it no longer exists", or
+"Could not resolve host".* The new window belongs to the laptop's VS Code. Given only the container,
+it looks in the laptop's own Docker (even with a Docker context for the workstation, it can miss a
+container that `devbox restart` just made again). So `devbox code` names the SSH host too
+(`attached-container+…@ssh-remote+<host>`, the form Dev Containers builds for a container on a
+Remote-SSH host), and that has to be the laptop's name for the workstation: the `Host` in its
+`~/.ssh/config`, as in the Remote-SSH window's `SSH: …` corner. It defaults to the workstation's
+`hostname -s`; when the laptop says something else, `devbox up --ssh-name <it>` once. Lowercase only:
+VS Code lowercases that part of the address.
 
 *Why `docker exec -u "$(id -u):$(id -g)"` and never a bare `docker exec`?* The image has no user;
 devbox creates yours at start. A bare `docker exec` is root, which (with the capabilities dropped)

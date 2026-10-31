@@ -47,6 +47,8 @@
 #                                               container / the host's (CLAUDE_HOME)
 #       --shell bash|zsh|fish                   your shell in the containers; default your $SHELL
 #       --dotfiles all|none|'.bashrc .vimrc'    your config, read-only; default all found in ~
+#       --ssh-name NAME                         this machine's name in your laptop's ~/.ssh/config (Host), for
+#                                               devbox code in a Remote-SSH window; default its short hostname
 #       --login token|later                     Claude login: a long-lived token now / /login on first attach
 #                                               (later: needed for Telegram; the token keeps channels off)
 #       --telegram yes|no                       set up Telegram now
@@ -68,8 +70,9 @@
 #   devbox [-s NAME] attach                         attach to tmux (detach: C-b d); starts a stopped container
 #   devbox [-s NAME] sh                             login shell (LOGIN_SHELL) with conda env
 #   devbox [-s NAME] code                           open VS Code attached to the container (Dev Containers);
-#                                                   over SSH: in a Remote-SSH window's terminal only. From a
-#                                                   laptop, simpler: docker context + Attach (below)
+#                                                   over SSH: in a Remote-SSH window's terminal only, and it goes
+#                                                   through that SSH host (SSH_NAME, your laptop's name for it).
+#                                                   From a laptop, also: docker context + Attach (below)
 #   devbox [-s NAME] run -- CMD...                  long job in a new tmux window, log in .devbox/logs
 #   devbox [-s NAME] job [--gpus G] -- CMD...       full run in its own container: same env/mounts/GPU, no Claude;
 #                                                   --gpus overrides GPUS for this job (device=1, device=0,1, none)
@@ -320,6 +323,8 @@ APPROVALS=auto           # prompts Claude Code still shows (ask rules, hooks ans
                          # auto: allow with --dangerously-skip-permissions, else ask. Logged in .devbox/logs/approvals.log
 LOGIN_SHELL=bash         # bash | zsh | fish: your shell in Claude's container (tmux, devbox sh, VS Code; Claude's Bash
                          # tool runs bash with fish)
+SSH_NAME=""              # this machine's name in your laptop's ~/.ssh/config (the Host your Remote-SSH window
+                         # connects to): devbox code there opens the container through it. Empty: hostname -s
 GIT_SIGNING=host         # host: your git config as is (signed commits fail in containers: no keys there);
                          # off: commit.gpgsign/tag.gpgSign false in containers only
 DOTFILES=()              # your shell/editor config, read-only at the same path: paths relative to ~ (or absolute),
@@ -629,6 +634,8 @@ parse_opts() {
       --claude-home)     val "$1" "${2:-}"; ANS[claude_home]="$(pick_word "$1" "$2" shared=devbox container=container host=host)" || exit 1; shift ;;
       --shell)           val "$1" "${2:-}"; ANS[shell]="$(pick_word "$1" "$2" bash=bash zsh=zsh fish=fish)" || exit 1; shift ;;
       --dotfiles)        val "$1" "${2:-}" "all, none or a list"; ANS[dotfiles]="$2"; shift ;;
+      --ssh-name)        val "$1" "${2:-}" "a name"; ssh_name_ok "$2" || die "--ssh-name takes this machine's Host name in your laptop's ~/.ssh/config: lowercase letters, digits, . _ - (e.g. anton)"
+                         ANS[ssh_name]="$2"; shift ;;
       --login)           val "$1" "${2:-}"; ANS[login]="$(pick_word "$1" "$2" token=token later=later)" || exit 1; shift ;;
       --telegram)        val "$1" "${2:-}"; ANS[telegram]="$(pick_word "$1" "$2" yes=yes no=no)" || exit 1; shift ;;
       --conda-env)       val "$1" "${2:-}" "new, none or a path"; ANS[conda_env]="$(conda_env_value "$2")" || exit 1; shift ;;
@@ -701,7 +708,9 @@ role_apply() {
 # --- setup answers given as flags after the first run ------------------------------------------
 # Each is saved in the file its menu question writes: the machine file for machine questions, unless
 # this project's .devbox.conf sets the key already (that one wins, so it is changed there).
-MACHINE_KEYS=" GPUS FIREWALL CLAUDE_ARGS APPROVALS CLAUDE_HOME LOGIN_SHELL DOTFILES "
+MACHINE_KEYS=" GPUS FIREWALL CLAUDE_ARGS APPROVALS CLAUDE_HOME LOGIN_SHELL DOTFILES SSH_NAME "
+# VS Code lowercases a URI's authority, so a Host name with capitals wouldn't match the laptop's.
+ssh_name_ok() { [[ $1 =~ ^[a-z0-9][a-z0-9._-]*$ ]]; }
 conf_exclude() {  # .devbox.conf and .devbox/ stay out of git
   [ -d "$PROJECT/.git" ] || return 0
   local x="$PROJECT/.git/info/exclude" p; mkdir -p "$(dirname "$x")"
@@ -731,6 +740,7 @@ save_answers() {
     [ -z "${ANS[approvals]+x}" ] || [ "${ANS[approvals]}" = "$APPROVALS" ] || conf_put APPROVALS "APPROVALS=${ANS[approvals]}"
     [ -z "${ANS[claude_home]+x}" ] || [ "${ANS[claude_home]}" = "$CLAUDE_HOME" ] || conf_put CLAUDE_HOME "CLAUDE_HOME=${ANS[claude_home]}"
     [ -z "${ANS[shell]+x}" ] || [ "${ANS[shell]}" = "$LOGIN_SHELL" ] || conf_put LOGIN_SHELL "LOGIN_SHELL=${ANS[shell]}"
+    [ -z "${ANS[ssh_name]+x}" ] || [ "${ANS[ssh_name]}" = "$SSH_NAME" ] || conf_put SSH_NAME "SSH_NAME=${ANS[ssh_name]}"
     if [ -n "${ANS[dotfiles]+x}" ]; then
       mapfile -t dots < <(w_dotfiles "${ANS[dotfiles]}" 2>/dev/null)
       [ "${dots[*]}" = "${DOTFILES[*]}" ] || conf_put DOTFILES "$(w_array DOTFILES "${dots[@]}")"
@@ -1536,7 +1546,7 @@ d_ssh() {
   for p in $ports; do [ -z "$(ss -Hltn "( sport = :$p )" 2>/dev/null)" ] || on+=("$p"); done
   host="$(hostname -f 2>/dev/null || hostname)"
   if [ ${#on[@]} -gt 0 ]; then
-    d_ok "SSH for VS Code: sshd listens on port ${on[*]}: from another machine, Remote-SSH to $(id -un)@$host$([ "${on[0]}" = 22 ] || echo " -p ${on[0]}"), then devbox code (the containers have no sshd of their own)"
+    d_ok "SSH for VS Code: sshd listens on port ${on[*]}: from another machine, Remote-SSH to $(id -un)@$host$([ "${on[0]}" = 22 ] || echo " -p ${on[0]}"), then devbox code (the containers have no sshd of their own; it goes through Remote-SSH host ${SSH_NAME:-$(hostname -s)}, SSH_NAME: your laptop's Host name for this machine)"
     # ssh HOST 'CMD' runs a non-interactive shell: no ~/.zshrc, so ~/.local/bin may be off PATH.
     # A Docker context over SSH: the laptop's Docker CLI drives this host's docker, VS Code attaches in one step.
     d_info "VS Code on another machine (one step): docker context create $(hostname -s) --docker host=ssh://$(id -un)@$host$([ "${on[0]}" = 22 ] || echo ":${on[0]}"), docker context use $(hostname -s), then Dev Containers: Attach to Running Container → $NAME (back: docker context use default)"
@@ -2066,16 +2076,24 @@ case "$cmd" in
   approvals) approvals_audit ;;
   doctor)  doctor ;;
   sh)      need; ux -it -w "$PROJECT" "$NAME" sh -c 's="${DEVBOX_SHELL:-bash}"; command -v "$s" >/dev/null || s=bash; exec "$s" -l "$@"' sh "$@" ;;
-  code)    # attached-container URI: hex of {"containerName":"/<name>"} + folder (same path inside)
+  code)    # attached-container URI: hex of {"containerName":"/<name>"} + folder (same path inside).
+           # From a Remote-SSH window the new window is the laptop's VS Code, which would look the
+           # container up in the laptop's own Docker ("it no longer exists"): @ssh-remote+<Host> nests
+           # it in the same SSH connection (the form Dev Containers itself builds, vscode-remote-release#9324).
     need; command -v code >/dev/null || die "no 'code' CLI here; in VS Code: Dev Containers: Attach to Running Container… → $NAME"
     # Over SSH, code is VS Code's remote CLI: it only works in the Remote-SSH window's own terminal
     # (VSCODE_IPC_HOOK_CLI; not a plain ssh session, and not tmux started elsewhere).
     if [ -n "${SSH_CONNECTION:-}" ] && [ ! -S "${VSCODE_IPC_HOOK_CLI:-}" ]; then
       die "devbox code over SSH needs the integrated terminal of a VS Code Remote-SSH window to this host (not a plain ssh session or tmux); or, simpler, on your laptop: docker context create … --docker host=ssh://$(id -un)@$(hostname -f 2>/dev/null || hostname) (devbox doctor prints it), then Dev Containers: Attach to Running Container… → $NAME"
     fi
-    hex="$(printf '{"containerName":"/%s"}' "$NAME" | od -An -tx1 | tr -d ' \n')"
-    echo "devbox: opening $NAME:$PROJECT in a new VS Code window"
-    [ -z "${SSH_CONNECTION:-}" ] || echo "devbox: no window? in this one: Dev Containers: Attach to Running Container… → $NAME"
+    hex="$(printf '{"containerName":"/%s"}' "$NAME" | od -An -tx1 | tr -d ' \n')" via=""
+    if [ -n "${SSH_CONNECTION:-}" ]; then
+      host="${SSH_NAME:-$(hostname -s)}"
+      ssh_name_ok "$host" || die "SSH_NAME=$host: VS Code needs it in lowercase (letters, digits, . _ -): give this machine a lowercase Host in your laptop's ~/.ssh/config and devbox up --ssh-name NAME"
+      hex+="@ssh-remote+$host" via=" through Remote-SSH host $host (SSH_NAME)"
+    fi
+    echo "devbox: opening $NAME:$PROJECT in a new VS Code window$via"
+    [ -z "${SSH_CONNECTION:-}" ] || echo "devbox: \"Could not resolve host\" or no window? devbox up --ssh-name <the Host your laptop's Remote-SSH uses for this machine>; or in this window: Dev Containers: Attach to Running Container… → $NAME"
     exec code --folder-uri "vscode-remote://attached-container+$hex$PROJECT" ;;
   run)
     need; [ "${1:-}" = -- ] && shift; [ $# -gt 0 ] || die "run -- CMD..."

@@ -40,6 +40,8 @@ ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com
 # Read-only at the same path; relative to ~; missing ones are skipped. Your rc file runs for Claude's Bash tool too.
 # LOGIN_SHELL=zsh                # bash (default) | zsh | fish (Claude's Bash tool then runs bash)
 # DOTFILES=( .zshrc .p10k.zsh .oh-my-zsh .inputrc .tmux.conf .vimrc .config/starship.toml )
+# This machine's Host in your laptop's ~/.ssh/config, for devbox code in a Remote-SSH window (default: hostname -s)
+# SSH_NAME=ws
 
 # VS Code / Cursor extensions for the container (devbox init picks them from your editor; devbox ide import FILE)
 # IDE_EXTENSIONS="ms-python.python ms-python.vscode-pylance ms-toolsai.jupyter eamodio.gitlens"
