@@ -91,7 +91,7 @@ s.setEncoding('utf8'); s.on('data', d => appendFileSync(out, d))
 TS
 bun "$F/api.ts" "$F" > "$F/port" & api=$!
 wait_for '[ -s "$F/port" ]' || fail "fake API starts"
-export TG_API_BASE="http://127.0.0.1:$(cat "$F/port")"
+TG_API_BASE="http://127.0.0.1:$(cat "$F/port")"; export TG_API_BASE
 sock="$TELEGRAM_STATE_DIR/daemon.sock"
 bun "$DAEMON" 2>"$T/plain.log" & pd=$!
 wait_for '[ -S "$sock" ]' || fail "daemon listens (topics off): $(cat "$T/plain.log")"
