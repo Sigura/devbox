@@ -39,6 +39,10 @@ for m in scripts plugins hooks settings.json; do
   has "claude $m read-only" "$prj" "$HOME/.claude/$m:$HOME/.claude/$m:ro"
 done
 
+eq "TG_TYPED off by default" "$(grep -c 'TG_TYPED_PROMPTS' <<<"$prj" || true)" 0
+: > "$STUB_LOG"; echo TG_TYPED=on >> .devbox.conf; "$DEVBOX" up >/dev/null
+has "TG_TYPED=on: typed prompts in the project" "$(grep -- '--name proj ' "$STUB_LOG" || true)" "TG_TYPED_PROMPTS=1"
+
 : > "$STUB_LOG"; printf 'TG_DAEMON=off\nPROTECT_PLUGINS=0\nCLAUDE_RULES=none\n' >> .devbox.conf; "$DEVBOX" up >/dev/null
 prj="$(cat "$STUB_LOG")"
 eq "TG_DAEMON=off" "$(grep -c 'devbox-tg\|TG_DAEMON_EXTERNAL' <<<"$prj" || true)" 0

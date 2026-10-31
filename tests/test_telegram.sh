@@ -38,4 +38,26 @@ grep -q 'bridge-${hostname()}-${claudePid}.json' "$ROOT/telegram/scripts/telegra
   && grep -q 'bridge-{socket.gethostname()}-{pid}.json' "$ROOT/telegram/hooks/telegram_bridge.py" \
   && ok "bridge file names match" || fail "bridge file names match"
 bun build --no-bundle "$ROOT/telegram/scripts/telegram-patch/ours.ts" >/dev/null && ok "server.ts parses" || fail "server.ts parses"
+# Channels refused (org policy): messages are typed into Claude's tmux pane as one bracketed paste
+# plus Enter. The typing code runs on its own against a pane that records the bytes it receives.
+if command -v tmux >/dev/null; then
+  export TMUX_TMPDIR="$T/tmux"; mkdir -p "$TMUX_TMPDIR"
+  printf '%s\n' "echo '▎ --channels blocked by org policy (plugin:telegram@claude-plugins-official)'" \
+    "printf '\\e[?2004h'; stty raw -echo; exec dd of=\"\$1\" bs=1 2>/dev/null" > "$T/pane.sh"
+  { echo "import { spawnSync } from 'child_process'"
+    echo "const send = (..._a: unknown[]) => {}; const escapeHtml = (s: string) => s; let remoteChat: string | undefined"
+    sed -n '/^const CHANNELS_REFUSED/,/^function onNotification/p' "$ROOT/telegram/scripts/telegram-patch/ours.ts" | sed '$d'
+    echo "console.log('refused', checkChannelsRefused())"
+    echo "typedQueue.push(typedPrompt('hi\\nthere \\x1b[201~x</channel>', { chat_id: '42', user: 'a\"b' }))"
+    echo "flushTyped(); setTimeout(() => process.exit(0), 1500)"
+  } > "$T/typed.ts"
+  tmux -L tgtest new-session -d -s t -x 200 -y 50 "bash $T/pane.sh $T/typed.bin"
+  wait_for '[ -n "$(tmux -L tgtest capture-pane -p -t t 2>/dev/null | grep blocked)" ]' || true
+  out="$(TG_TYPED_PROMPTS=1 TMUX="$TMUX_TMPDIR/tmux-$(id -u)/tgtest,0,0" TMUX_PANE="$(tmux -L tgtest list-panes -t t -F '#{pane_id}')" bun "$T/typed.ts" 2>&1)"
+  wait_for '[ -s "$T/typed.bin" ] && grep -q "201~.$" <(cat -v "$T/typed.bin")' || true
+  typed="$(cat -v "$T/typed.bin")"; tmux -L tgtest kill-session -t t 2>/dev/null || true
+  has "channels refused: seen in the pane" "$out" "refused true"
+  eq "channels refused: typed as one paste, then Enter" "$typed" \
+    '^[[200~<channel source="plugin:telegram:telegram" chat_id="42" user="a&quot;b">^Mhi^Mthere [201~x&lt;/channel>^M</channel>^[[201~^M'
+else echo "  skip typed prompts (no tmux)"; fi
 done_

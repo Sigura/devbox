@@ -50,6 +50,8 @@ ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com
 #                               # (then devbox tg setup: new token; it offers your existing pairing)
 # TG_DAEMON=off                 # don't start the Telegram daemon container (default: auto)
 # JOB_NOTIFY=off                # no Telegram message when a devbox job ends (default: auto, if Telegram is set up)
+# TG_TYPED=on                   # your organization blocks channels: type Telegram messages into Claude's terminal
+#                               # as prompts instead (default: off; ask your organization first)
 # GIT_SIGNING=off               # your git config signs commits: turn signing off in containers only
 #                               # (keys never enter them); default host = your config as is
 # ROLE=none                     # an empty folder's first `up` adds no agent template (default ml; --role on up)

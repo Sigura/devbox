@@ -1306,7 +1306,87 @@ function onPrompt(d: HookEvent): void {
   }
 }
 
+// Typed prompts (TG_TYPED_PROMPTS=1, devbox's TG_TYPED=on): when Claude Code refuses --channels
+// (org policy, or channels not available for the account), it drops notifications/claude/channel
+// but still runs this server and its hooks. Messages are then typed into Claude's own tmux pane as
+// an ordinary prompt, wrapped in the same <channel> tag, so replies, the status message and the
+// turn summary work as before. Permission prompts can't be relayed then; they're answered in the
+// terminal. Off by default: it works around a setting the account's organization chose.
+const CHANNELS_REFUSED = /--channels blocked by org policy|Channels are not currently available/
+let channelsRefused = false
+// A permission dialog is open in the terminal: Enter there would answer it, so typing waits.
+let dialogOpen = false
+const typedQueue: string[] = []
+
+function checkChannelsRefused(): boolean {
+  const pane = process.env.TMUX_PANE
+  if (channelsRefused || !pane || process.env.TG_TYPED_PROMPTS !== '1') return channelsRefused
+  const r = spawnSync('tmux', ['capture-pane', '-p', '-J', '-t', pane, '-S', '-'], { encoding: 'utf8', timeout: 5000 })
+  if (r.status === 0 && CHANNELS_REFUSED.test(r.stdout)) {
+    channelsRefused = true
+    process.stderr.write('telegram channel: Claude Code refused --channels, typing messages into its terminal instead\n')
+  }
+  return channelsRefused
+}
+
+function attr(s: string): string {
+  return s.replace(/[&"<>]/g, c => ({ '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' })[c]!)
+}
+
+// Control characters are dropped: an ESC could end the bracketed paste and send keys of its own.
+function typedPrompt(content: string, meta: Record<string, string>): string {
+  const body = content.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '').replace(/<\/channel/gi, '&lt;/channel')
+  const attrs = Object.entries(meta).map(([k, v]) => ` ${k}="${attr(v)}"`).join('')
+  return `<channel source="plugin:telegram:telegram"${attrs}>\n${body}\n</channel>`
+}
+
+function typeIntoTerminal(text: string): void {
+  const pane = process.env.TMUX_PANE!
+  const buffer = `tg-${process.pid}`
+  const tmux = (args: string[], input?: string) => {
+    const r = spawnSync('tmux', args, { input, encoding: 'utf8', timeout: 5000 })
+    if (r.status !== 0) throw new Error(`tmux ${args[0]}: ${r.error ?? r.stderr}`)
+  }
+  // -p: bracketed paste, so newlines stay in the prompt instead of sending it early.
+  tmux(['load-buffer', '-b', buffer, '-'], text)
+  tmux(['paste-buffer', '-p', '-d', '-b', buffer, '-t', pane])
+  // Claude reads a large paste in chunks; Enter right behind it can land before the end.
+  setTimeout(() => {
+    try {
+      tmux(['send-keys', '-t', pane, 'Enter'])
+    } catch (err) {
+      process.stderr.write(`telegram channel: typing a message failed: ${err}\n`)
+    }
+  }, 500)
+}
+
+// A dialog closed by Esc or a "No" ends the turn without a hook, so the screen decides then.
+function dialogOnScreen(): boolean {
+  const r = spawnSync('tmux', ['capture-pane', '-p', '-t', process.env.TMUX_PANE!], { encoding: 'utf8', timeout: 5000 })
+  return r.status !== 0 || /Do you want to/.test(r.stdout)
+}
+
+function flushTyped(): void {
+  if (dialogOpen && !dialogOnScreen()) dialogOpen = false
+  if (dialogOpen) {
+    if (typedQueue.length) setTimeout(flushTyped, 5000)
+    return
+  }
+  const next = typedQueue.shift()
+  if (next == null) return
+  try {
+    typeIntoTerminal(next)
+  } catch (err) {
+    process.stderr.write(`telegram channel: typing a message failed: ${err}\n`)
+  }
+  if (typedQueue.length) setTimeout(flushTyped, 1500)
+}
+
 function onNotification(d: HookEvent): void {
+  if (str(d.notification_type) === 'permission_prompt' && channelsRefused) {
+    dialogOpen = true
+    if (remoteChat) send(remoteChat, `🔐 ${escapeHtml(str(d.message) ?? 'Claude needs your permission')}. Channels are off for this account, so answer it in the terminal (devbox attach).`, 'permission notice')
+  }
   if (!remoteChat || QUIET_NOTIFICATIONS.has(str(d.notification_type) ?? '')) return
   const title = str(d.title) ?? 'Claude Code'
   send(remoteChat, `🔔 <b>${escapeHtml(title)}</b>\n${escapeHtml(str(d.message) ?? '')}`, 'notification')
@@ -1316,6 +1396,11 @@ function onHook(d: HookEvent): void {
   const session_id = str(d.session_id)
   const transcript = str(d.transcript_path)
   if (session_id && transcript) hookSession = { id: session_id, transcript }
+  // Any of these means the permission dialog (if one was open) has been answered.
+  if (dialogOpen && d.hook_event_name !== 'Notification' && d.hook_event_name !== 'PreToolUse') {
+    dialogOpen = false
+    setTimeout(flushTyped, 500)
+  }
   switch (d.hook_event_name) {
     case 'PreToolUse':
     case 'PostToolUse':
@@ -2024,26 +2109,30 @@ async function handleInbound(
 
   // image_path goes in meta only — an in-content "[image attached — read: PATH]"
   // annotation is forgeable by any allowlisted sender typing that string.
+  const content = inlined == null ? text : `${text}\n\n<attached_file name="${(attachment?.name ?? 'file').replace(/"/g, '_')}">\n${inlined}\n</attached_file>`
+  const meta: Record<string, string> = {
+    chat_id,
+    ...(msgId != null ? { message_id: String(msgId) } : {}),
+    user: from.username ?? String(from.id),
+    user_id: String(from.id),
+    ts: new Date((ctx.message?.date ?? 0) * 1000).toISOString(),
+    ...(imagePath ? { image_path: imagePath } : {}),
+    ...(attachment && inlined == null ? {
+      attachment_kind: attachment.kind,
+      attachment_file_id: attachment.file_id,
+      ...(attachment.size != null ? { attachment_size: String(attachment.size) } : {}),
+      ...(attachment.mime ? { attachment_mime: attachment.mime } : {}),
+      ...(attachment.name ? { attachment_name: attachment.name } : {}),
+    } : {}),
+  }
+  if (checkChannelsRefused()) {
+    typedQueue.push(typedPrompt(content, meta))
+    flushTyped()
+    return
+  }
   mcp.notification({
     method: 'notifications/claude/channel',
-    params: {
-      content: inlined == null ? text : `${text}\n\n<attached_file name="${(attachment?.name ?? 'file').replace(/"/g, '_')}">\n${inlined}\n</attached_file>`,
-      meta: {
-        chat_id,
-        ...(msgId != null ? { message_id: String(msgId) } : {}),
-        user: from.username ?? String(from.id),
-        user_id: String(from.id),
-        ts: new Date((ctx.message?.date ?? 0) * 1000).toISOString(),
-        ...(imagePath ? { image_path: imagePath } : {}),
-        ...(attachment && inlined == null ? {
-          attachment_kind: attachment.kind,
-          attachment_file_id: attachment.file_id,
-          ...(attachment.size != null ? { attachment_size: String(attachment.size) } : {}),
-          ...(attachment.mime ? { attachment_mime: attachment.mime } : {}),
-          ...(attachment.name ? { attachment_name: attachment.name } : {}),
-        } : {}),
-      },
-    },
+    params: { content, meta },
   }).catch(err => {
     process.stderr.write(`telegram channel: failed to deliver inbound to Claude: ${err}\n`)
   })

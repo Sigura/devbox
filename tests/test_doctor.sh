@@ -171,6 +171,13 @@ blocked='▎ --channels blocked by org policy (plugin:telegram@claude-plugins-of
 out="$(STUB_BOX=1 STUB_OWNER="$T/proj" STUB_RUN=true STUB_PANE="$blocked" "$DEVBOX" tg check 2>&1 || true)"
 has "tg channels blocked: fail" "$out" "FAIL channels blocked by your organization's policy for the account in proj"
 has "tg channels blocked: who fixes it" "$out" "Organization settings → Claude Code → Channels"
+has "tg channels blocked: TG_TYPED offered" "$out" "TG_TYPED=on in .devbox.conf"
+# TG_TYPED=on: messages are typed into Claude's terminal instead, so it's a note.
+cp .devbox.conf "$T/conf.bak"; echo TG_TYPED=on >> .devbox.conf
+out="$(STUB_BOX=1 STUB_OWNER="$T/proj" STUB_RUN=true STUB_PANE="$blocked" "$DEVBOX" tg check 2>&1 || true)"
+mv "$T/conf.bak" .devbox.conf
+has "tg channels blocked, TG_TYPED=on: noted" "$out" "--   channels blocked by your organization's policy for the account in proj"
+eq "tg channels blocked, TG_TYPED=on: no FAIL" "$(grep -c 'FAIL channels blocked' <<<"$out" || true)" 0
 grep -q 'capture-pane -p -t claude -S -' "$STUB_LOG" && ok "tg channels: reads Claude's pane" || fail "tg channels: reads Claude's pane"
 eq "tg channels fine: quiet" "$(STUB_BOX=1 STUB_OWNER="$T/proj" STUB_RUN=true STUB_PANE='Reconnected to plugin:telegram:telegram.\n' "$DEVBOX" tg check 2>&1 | grep -c 'channels blocked' || true)" 0
 eq "tg no 409: quiet" "$(STUB_TG_UP=600 STUB_TG_LOGS='2026-10-30T10:00:00 polling\n' "$DEVBOX" tg check 2>&1 | grep -c 'reads this bot' || true)" 0

@@ -87,6 +87,26 @@ Instead, `devbox` calls `sendMessage` on the Bot API itself. Telegram allows onl
   container.
 - No change to `ours.ts` or `tg-daemon.ts`. `JOB_NOTIFY=off` in `.devbox.conf` turns it off.
 
+## Channels blocked: typed prompts
+Claude Code can refuse `--channels` for the logged-in account (`--channels blocked by org policy`,
+or `Channels are not currently available`). It still starts the plugin, which connects to the
+daemon and gets the hook events, but drops every message the plugin hands it. With `TG_TYPED=on`
+in `.devbox.conf` (the container gets `TG_TYPED_PROMPTS=1`) the plugin types each message into
+Claude's own tmux pane instead, as an ordinary prompt:
+- **When:** only once Claude's pane (`$TMUX_PANE`) shows one of those refusals; with channels
+  working nothing changes. Off by default: it works around a setting the organization chose, so
+  turn it on only if your organization is fine with Telegram.
+- **What is typed:** `<channel source="plugin:telegram:telegram" chat_id=… user=… ts=…>text</channel>`,
+  the same tag a channel message has, so Claude replies with the `reply` tool and the status message,
+  turn summary and change list work as usual. It goes in as one bracketed paste (newlines stay in the
+  prompt), then Enter. Control characters are dropped (an `ESC` could end the paste and type keys of
+  its own) and `</channel` in the text is escaped.
+- **Permission prompts** can't go to Telegram (Claude doesn't send them to the plugin without
+  channels). The topic gets a notice; answer it in the terminal (`devbox attach`). While a dialog is
+  open, messages wait: an Enter would answer it.
+- Text half-typed in Claude's prompt box ends up in front of the message. A message that arrives
+  while Claude works waits in Claude's queue, as a typed prompt does.
+
 ## Read-only plugins and `bun install`
 The plugin starts with `bun install`, which fails in a read-only directory even when nothing needs
 installing. Containers mount `~/.claude/plugins` read-only, because the host runs that code. Each
@@ -105,6 +125,8 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
   (`tg-daemon.ts`). It can't see a daemon in another container through `/proc`, so it would
   start a second poller and both would get 409s.
 - **External daemon:** `server.ts` doesn't start a daemon when `TG_DAEMON_EXTERNAL=1`.
+- **Typed prompts:** with `TG_TYPED_PROMPTS=1` and channels refused, messages are typed into
+  Claude's tmux pane instead of sent as `notifications/claude/channel` ([above](#channels-blocked-typed-prompts)).
 - **Stale pid file:** a daemon killed in its container leaves `daemon.pid`, and the next daemon in
   a fresh container usually gets the same pid. It treats its own pid there as stale; before, it took
   itself for a running daemon and exited, again and again under `--restart`.

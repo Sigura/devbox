@@ -120,7 +120,11 @@ sends. `devbox tg check` fails on it. The fix is the organization's: an Owner en
 *Organization settings → Claude Code → Channels* (`channelsEnabled`); then `devbox restart`.
 devbox doesn't set `channelsEnabled` in the container's managed settings itself: that would
 override a decision your organization made. Using another account in the container (a personal
-one) is your organization's call, not devbox's.
+one) is your organization's call, not devbox's. So is `TG_TYPED=on`: if your organization is fine
+with Telegram but keeps Channels off (or can't turn it on soon), it makes the plugin type each
+message into Claude's terminal as a prompt; permission prompts are then answered in the terminal
+([telegram/README.md](../telegram/README.md#channels-blocked-typed-prompts)). `devbox tg check`
+notes it instead of failing.
 
 *"No session is running for /home/you/project. Start one there with …" in the topic.* The daemon
 has no session for that topic. Either the project's Claude isn't running (`devbox up`), or

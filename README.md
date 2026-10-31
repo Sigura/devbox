@@ -93,7 +93,9 @@ If the host refuses it too, an Owner of your claude.ai Team/Enterprise organizat
 *Organization settings → Claude Code → Channels*. If it works on the host, the `devbox login` token may
 not carry channels: `/login` in the container, then `rm ~/.config/devbox/claude.env` and `devbox restart`.
 `--channels blocked by org policy` is the same refusal from the organization's policy: the topic still
-opens, but Claude never gets the messages (`devbox tg check` fails on it).
+opens, but Claude never gets the messages (`devbox tg check` fails on it). If your organization is fine
+with Telegram but keeps Channels off, `TG_TYPED=on` in `.devbox.conf` types each message into Claude's
+terminal as a prompt instead ([how](telegram/README.md#channels-blocked-typed-prompts)).
 
 Something not working, or a new machine? `devbox doctor` checks what a first run needs and says how to fix
 each problem. A wrong answer: `devbox restart --FLAG VALUE` changes it
@@ -170,7 +172,7 @@ VS Code's *Attach* (or *Open Recent*), or Telegram. `devbox ls` shows what runs.
 | `client version 1.52 is too new. Maximum supported API version is 1.41` | Docker on the workstation is older than the laptop's client: upgrade it there ([Docker versions](#docker-versions-workstation-and-laptop)) |
 | Claude asks for `/login` on every start; `/status` shows `CLAUDE_CODE_OAUTH_TOKEN` | The `devbox login` token wins over `/login`: `rm ~/.config/devbox/claude.env`, `devbox restart`, `/login` once more |
 | `Channels are not currently available`, or `Organization policy: Couldn't load … (401)` | The same token. If it remains after `/login`: your claude.ai organization's Owner enables *Claude Code → Channels* |
-| The project's topic opens (*Session started*), but Claude never answers there; Claude's first lines say `--channels blocked by org policy` | The organization of the account logged in inside the container has Channels off. Its Owner enables *Organization settings → Claude Code → Channels* (`channelsEnabled`). `devbox tg check` fails on it; `/status` in `devbox attach` says `Channels: Configured but not active (blocked by org policy)` and shows the account |
+| The project's topic opens (*Session started*), but Claude never answers there; Claude's first lines say `--channels blocked by org policy` | The organization of the account logged in inside the container has Channels off. Its Owner enables *Organization settings → Claude Code → Channels* (`channelsEnabled`). `devbox tg check` fails on it; `/status` in `devbox attach` says `Channels: Configured but not active (blocked by org policy)` and shows the account. Or `TG_TYPED=on` in `.devbox.conf`, then `devbox restart`: messages are typed into Claude's terminal ([telegram/README.md](telegram/README.md#channels-blocked-typed-prompts)) |
 | `devbox: /home/you is not a project folder` | A new terminal starts in `~`: `cd ~/project` first |
 | `no such file or directory: ~/powerlevel10k/…` in the container's shell | Run `devbox restart` with a current devbox: what your rc file sources from `~` is mounted read-only ([dotfiles](#your-shell-and-dotfiles-login_shell-dotfiles)) |
 | `devbox code` does nothing | Run it in the Remote-SSH window's own terminal, or use *Attach* on the laptop |
@@ -218,7 +220,7 @@ VS Code's *Attach* (or *Open Recent*), or Telegram. `devbox ls` shows what runs.
 | `devbox login` | long-lived Claude login for containers (`claude setup-token`). Not with Telegram: it keeps channels off and overrides `/login`; there, `/login` in `devbox attach` once per machine (`doctor` fails on the mix) |
 | `devbox tg setup` | first run (also offered by `devbox init`): plugin, patch, token, topics, pairing, hooks; safe to re-run |
 | `devbox tg check` | token, topics on, paired chats, patch, daemon (and lasting `getUpdates 409`s: another program reads the bot); what to do when one fails ([troubleshooting](telegram/README.md#troubleshooting)) |
-| settings | `TG_BOT=NAME` (`.devbox.conf`): a bot of its own for this project, then `devbox tg setup` in it; `TG_DAEMON=off`: no daemon container; `JOB_NOTIFY=off`: no message when a job ends |
+| settings | `TG_BOT=NAME` (`.devbox.conf`): a bot of its own for this project, then `devbox tg setup` in it; `TG_DAEMON=off`: no daemon container; `JOB_NOTIFY=off`: no message when a job ends; `TG_TYPED=on`: messages typed into Claude's terminal when its organization blocks channels |
 | `devbox tg up\|down\|restart\|status\|logs` | the daemon container (`devbox up` starts it when needed) |
 
 | Network ([details](#network-allowlist)) | |
