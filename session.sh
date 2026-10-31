@@ -37,11 +37,11 @@ claude_cfg_edit() {
 claude_cfg_edit '(. // {}) | .hasTrustDialogAccepted = true' || true
 # With Telegram, its MCP server switched off for this project in /mcp (it can be, after channels
 # failed once) keeps the topic closed for good: switch it back on. TG_DAEMON=off is the way to
-# run a project without Telegram. Matches any "disabled…" list, whatever Claude names it.
-if [ "${TG_DAEMON_EXTERNAL:-}" = 1 ]; then
-  claude_cfg_edit 'if . == null then . else with_entries(if (.key | test("disabled"; "i")) and (.value | type) == "array"
-    then .value |= map(select(tostring | test("telegram") | not)) else . end) end' || true
-fi
+# run a project without Telegram. /mcp's switch-off adds "plugin:telegram:telegram" to the
+# project's disabledMcpServers (disabledMcpjsonServers is the project's .mcp.json servers: not ours).
+# One line: tests/test_doctor.sh runs it.
+TG_MCP_ON='if (.disabledMcpServers | type) == "array" then .disabledMcpServers -= ["plugin:telegram:telegram"] else . end'
+[ "${TG_DAEMON_EXTERNAL:-}" != 1 ] || claude_cfg_edit "$TG_MCP_ON" || true
 
 # Window 0 runs under bash whatever the login shell (several args: tmux execs them directly).
 tmux new-session -d -s claude -n claude -c "$DEVBOX_PROJECT" bash -c \

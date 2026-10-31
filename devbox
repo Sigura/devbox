@@ -869,7 +869,8 @@ tg_check() {
   else echo "  ok   plugin turned on"; fi
   case "$PROJECT" in "$HOME"|/) ;; *)
     f="$(claude_home)/.claude.json"
-    n="$(json_query --arg p "$PROJECT" '[.projects[$p] // {} | to_entries[] | select((.key | test("disabled"; "i")) and (.value | type) == "array") | .value[] | select(tostring | test("telegram"))] | length' < "$f" 2>/dev/null || echo 0)"
+    # /mcp's switch-off: "plugin:telegram:telegram" in the project's disabledMcpServers (session.sh undoes it).
+    n="$(json_query --arg p "$PROJECT" '[.projects[$p].disabledMcpServers // [] | .[] | select(. == "plugin:telegram:telegram")] | length' < "$f" 2>/dev/null || echo 0)"
     [ "${n:-0}" = 0 ] || echo "  --   Telegram is switched off for this project in /mcp ($f): the container switches it back on when it starts: devbox restart"
   esac
   if tg_running; then echo "  ok   daemon container $TG_NAME running"

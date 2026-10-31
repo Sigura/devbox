@@ -115,13 +115,30 @@ has "tg bot" "$out" "    ok   bot @testbot, topics on"
 has "tg paired" "$out" "    ok   1 paired chat(s)"
 has "tg patch" "$out" "    FAIL plugin not patched"
 has "tg plugin on" "$out" "    ok   plugin turned on"
-# Turned off in the project's settings; switched off for the project in /mcp (any "disabled…" list).
+# Turned off in the project's settings; switched off for the project in /mcp: Claude Code then adds
+# "plugin:telegram:telegram" to the project's disabledMcpServers (seen on a workstation). A server
+# from the project's .mcp.json that happens to be called telegram (disabledMcpjsonServers) isn't it.
 mkdir -p .claude "$HOME/.claude-devbox/shared"
 echo '{"enabledPlugins":{"telegram@claude-plugins-official":false}}' > .claude/settings.local.json
-printf '{"projects":{"%s":{"disabledMcpServers":["plugin:telegram:telegram"]}}}\n' "$T/proj" > "$HOME/.claude-devbox/shared/.claude.json"
+mcp_cfg() {  # mcp_cfg DISABLED-MCP-SERVERS DISABLED-MCPJSON-SERVERS: the project's entry as Claude Code writes it
+  printf '{"projects":{"%s":{"mcpContextUris":[],"mcpServers":{},"enabledMcpjsonServers":[],"disabledMcpjsonServers":%s,"disabledMcpServers":%s,"hasTrustDialogAccepted":true}}}\n' \
+    "$T/proj" "$2" "$1" > "$HOME/.claude-devbox/shared/.claude.json"
+}
+mcp_cfg '["plugin:telegram:telegram"]' '[]'
 out="$("$DEVBOX" doctor 2>&1 || true)"
 has "tg plugin off: named" "$out" "FAIL plugin turned off in $T/proj/.claude/settings.local.json (enabledPlugins)"
 has "tg off in /mcp" "$out" "Telegram is switched off for this project in /mcp"
+mcp_cfg '[]' '["telegram"]'
+eq "tg: a .mcp.json server named telegram isn't it" "$("$DEVBOX" doctor 2>&1 | grep -c 'switched off for this project' || true)" 0
+mcp_cfg '[]' '[]'
+eq "tg on in /mcp: quiet" "$("$DEVBOX" doctor 2>&1 | grep -c 'switched off for this project' || true)" 0
+# session.sh switches it back on at start: only the plugin's entry in disabledMcpServers goes.
+eval "$(grep '^TG_MCP_ON=' "$ROOT/session.sh")"
+mcp_cfg '["plugin:telegram:telegram","other"]' '["telegram"]'
+eq "start: plugin's entry removed, the rest kept" \
+  "$(jq -c --arg p "$T/proj" ".projects[\$p] | $TG_MCP_ON | [.disabledMcpServers, .disabledMcpjsonServers]" "$HOME/.claude-devbox/shared/.claude.json" 2>&1)" \
+  '[["other"],["telegram"]]'
+eq "start: no entry for the project left alone" "$(jq -c "null | $TG_MCP_ON" <<<null 2>&1)" null
 # Lasting 409s: another program reads the bot. Not in the daemon's first 2 minutes (the old
 # daemon's request still open at Telegram), not without 409s.
 l409='2026-10-30T10:00:00 getUpdates 409: another poller holds the token (an old unpatched server.ts?)\n'
