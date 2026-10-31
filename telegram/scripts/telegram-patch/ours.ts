@@ -85,15 +85,23 @@ const PERMISSION_REPLY_RE = /^\s*(y|yes|n|no)\s+([a-km-z]{5})\s*$/i
 const bot = new Bot(TOKEN)
 let botUsername = ''
 
-// chat_id → this session's topic in that chat, assigned by the daemon.
+// chat_id → this session's topic in that chat, assigned by the daemon (none: topics off, plain chat).
 const threads = new Map<string, number>()
-bot.api.config.use((prev, method, payload, signal) => {
+bot.api.config.use(async (prev, method, payload, signal) => {
   const p = payload as { chat_id?: unknown; message_thread_id?: number }
-  const thread = threads.get(String(p.chat_id))
-  if (thread != null && method.startsWith('send') && p.message_thread_id == null) {
-    payload = { ...payload, message_thread_id: thread }
+  const chat = String(p.chat_id)
+  const thread = threads.get(chat)
+  if (thread == null || !method.startsWith('send') || p.message_thread_id != null) return prev(method, payload, signal)
+  const res = await prev(method, { ...payload, message_thread_id: thread }, signal)
+  // The topic is gone (deleted, or made by another bot): send to the chat itself, and reconnect
+  // so the daemon makes a new topic.
+  if (!res.ok && /thread not found/i.test(res.description)) {
+    process.stderr.write(`telegram channel: topic ${thread} in ${chat} is gone, sending to the chat and asking for a new one\n`)
+    threads.delete(chat)
+    daemon?.destroy()
+    return prev(method, payload, signal)
   }
-  return prev(method, payload, signal)
+  return res
 })
 let lastInboundAt: number | undefined
 let lastReplyAt: number | undefined
@@ -1502,7 +1510,9 @@ function onDaemonMessage(m: { type: string; [key: string]: unknown }): void {
     case 'topic':
       threads.clear()
       for (const [chat, thread] of Object.entries(m.threads as Record<string, number>)) threads.set(chat, thread)
-      process.stderr.write(`telegram channel: receiving messages in topic "${String(m.name)}"\n`)
+      process.stderr.write(threads.size
+        ? `telegram channel: receiving messages in topic "${String(m.name)}"\n`
+        : 'telegram channel: topics are off for the bot, receiving the plain chat while this is the latest session\n')
       return
     case 'update':
       updateChain = updateChain

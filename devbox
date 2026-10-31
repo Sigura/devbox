@@ -109,7 +109,7 @@
 #                                      safe to re-run. Before it, in @BotFather: /newbot (a name, then a
 #                                      username ending in bot), copy the token, and turn on topics
 #                                      (Bot Settings → Threaded Mode). One bot per machine.
-#         devbox tg check              token, topics on, paired chats, patch, daemon, lasting 409s
+#         devbox tg check              token, topics, paired chats, patch, daemon, lasting 409s
 #         devbox tg up|down|restart|status|logs   the daemon container (`up` starts it on demand)
 #           in Telegram: a topic per project folder, opened when its Claude starts; /restart, /new,
 #           /resume there; Claude's questions and tool events arrive in it; a finished job posts there.
@@ -864,7 +864,7 @@ tg_check() {
     me="$(curl -fsS -m 10 "https://api.telegram.org/bot$token/getMe" 2>/dev/null || true)"
     if [ -z "$me" ]; then echo "  FAIL bot: getMe failed (token or network)"; rc=1
     elif grep -q '"has_topics_enabled":true' <<<"$me"; then echo "  ok   bot @$(sed -n 's/.*"username":"\([^"]*\)".*/\1/p' <<<"$me"), topics on"
-    else echo "  FAIL topics are off: @BotFather → bot settings → enable topics (Threaded Mode)"; rc=1; fi
+    else echo "  --   topics are off: the chat goes to the session started last, one conversation. A topic per project: @BotFather → bot settings → enable topics (Threaded Mode)"; fi
   fi
   n="$(tr -d ' \n' < "$TG_STATE/access.json" 2>/dev/null | grep -o '"allowFrom":\[[^]]*\]' | grep -o '"[0-9-]*"' | wc -l)"
   if [ "$n" -gt 0 ]; then echo "  ok   $n paired chat(s)"; else echo "  FAIL no paired chat: devbox tg setup"; rc=1; fi

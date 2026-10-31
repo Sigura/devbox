@@ -2,12 +2,13 @@
 // Single getUpdates poller for the Telegram channel (Telegram allows one per
 // token). Each session's server.ts connects over a Unix socket and gets a
 // topic per project dir in every allowlisted DM; the daemon routes each update
-// by topic to that session, which handles it with its own bot logic. Started
+// by topic to that session, which handles it with its own bot logic. A bot with
+// topics off still works: its plain chat goes to the session started last. Started
 // on demand by server.ts and exits once no session has been connected for a while.
 //
 // Socket protocol, one JSON object per line:
 //   session → daemon  {type: 'hello', pid, cwd, notice, silent}
-//   daemon → session  {type: 'topic', name, threads: {chat_id: thread_id}} | {type: 'update', update} | {type: 'error', message}
+//   daemon → session  {type: 'topic', name, threads: {chat_id: thread_id}} (empty threads: topics off) | {type: 'update', update} | {type: 'error', message}
 import { createServer, connect, type Socket } from 'net'
 import { readFileSync, writeFileSync, rmSync, renameSync, linkSync } from 'fs'
 import { homedir } from 'os'
@@ -22,6 +23,8 @@ const ACCESS_FILE = join(STATE_DIR, 'access.json')
 // Long enough to bridge a /restart or a tg-claude.sh relaunch.
 const IDLE_EXIT_MS = 10 * 60_000
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN
+// Tests point this at a fake Bot API.
+const API = process.env.TG_API_BASE ?? 'https://api.telegram.org'
 
 function log(msg: string): void {
   process.stderr.write(`${new Date().toISOString()} tg-daemon[${process.pid}]: ${msg}\n`)
@@ -89,7 +92,7 @@ class ApiError extends Error {
 }
 
 async function api<T>(method: string, params: object = {}): Promise<T> {
-  const res = await fetch(`https://api.telegram.org/bot${TOKEN}/${method}`, {
+  const res = await fetch(`${API}/bot${TOKEN}/${method}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(params),
@@ -115,6 +118,8 @@ type Session = {
   key?: string
   name?: string
   threads?: Record<string, number>
+  // Topics are off for the bot: the session talks in the plain chat.
+  plain?: boolean
 }
 const sessions = new Set<Session>()
 
@@ -158,15 +163,7 @@ async function getMe(): Promise<{ username: string; has_topics_enabled?: boolean
   for (let attempt = 1; ; attempt++) {
     try {
       const me = await api<{ username: string; has_topics_enabled?: boolean }>('getMe')
-      log(`bot @${me.username}, topics ${me.has_topics_enabled ? 'on' : 'OFF — enable them in @BotFather'}`)
-      if (!me.has_topics_enabled) {
-        for (const chat of allowedChats()) {
-          await api('sendMessage', {
-            chat_id: chat,
-            text: 'Topics are off for this bot, so no session can receive messages. Turn on topics for the bot in @BotFather, then relaunch the session.',
-          }).catch(err => log(`topics-off notice to ${chat} failed: ${err}`))
-        }
-      }
+      log(`bot @${me.username}, topics ${me.has_topics_enabled ? 'on' : 'off: the plain chat goes to the session started last'}`)
       return me
     } catch (err) {
       log(`getMe failed: ${err}`)
@@ -197,13 +194,21 @@ async function ensureTopic(topics: Topics, chat: string, key: string, name: stri
   return topic.message_thread_id
 }
 
+// Topics off: what the plain chat can do, on every session start.
+function plainNotice(notice: string, name: string, bot: string): string {
+  return `${notice}\n\n⚠️ Topics are off for @${bot}, so there is one conversation.\n` +
+    `💬 This chat goes to the session started last: ${name}.\n` +
+    `🧵 A topic per project: @BotFather → /mybots → @${bot} → Bot Settings → turn topics (Threaded Mode) on, then /restart here.`
+}
+
+function plainSessions(): Session[] {
+  return ready().filter(s => s.plain)
+}
+
 async function onHello(s: Session, m: { pid: number; cwd: string; notice: string; silent: boolean }): Promise<void> {
   // Topics may have been turned on in @BotFather since the daemon started.
   if (!(await me).has_topics_enabled) me = getMe()
-  if (!(await me).has_topics_enabled) {
-    write(s, { type: 'error', message: 'topic mode is off for this bot; enable topics for it in @BotFather, then relaunch' })
-    return
-  }
+  const { has_topics_enabled: topicsOn, username } = await me
   s.pid = m.pid
   s.cwd = m.cwd
   // Picked synchronously so concurrent hellos from the same dir get different keys.
@@ -212,6 +217,18 @@ async function onHello(s: Session, m: { pid: number; cwd: string; notice: string
   while (used.has(n === 1 ? m.cwd : `${m.cwd}#${n}`)) n++
   s.key = n === 1 ? m.cwd : `${m.cwd}#${n}`
   s.name = `${basename(m.cwd) || m.cwd}${n === 1 ? '' : ` (${n})`}`
+
+  if (!topicsOn) {
+    for (const chat of allowedChats()) {
+      await api('sendMessage', { chat_id: chat, text: plainNotice(m.notice, s.name, username), disable_notification: m.silent })
+        .catch(err => log(`notice to ${chat} failed: ${err}`))
+    }
+    s.plain = true
+    s.threads = {}
+    write(s, { type: 'topic', name: s.name, threads: {} })
+    log(`session pid ${m.pid} in ${m.cwd} → plain chat (topics off)`)
+    return
+  }
 
   const run = topicsLock.then(async () => {
     const topics = loadTopics()
@@ -274,6 +291,11 @@ async function route(u: Update): Promise<void> {
   const allowed = allowedChats().includes(chat)
   if (msg.chat.type === 'private' && allowed) {
     const thread = msg.message_thread_id
+    const plain = plainSessions()[0]
+    if (thread == null && plain) {
+      write(plain, { type: 'update', update: u })
+      return
+    }
     if (thread == null) {
       if (u.callback_query) await api('answerCallbackQuery', { callback_query_id: u.callback_query.id, text: 'That session has ended.' })
       else await sessionList(chat)
@@ -320,8 +342,16 @@ const server = createServer(socket => {
     }
   })
   socket.on('close', () => {
+    const wasCurrent = s.plain && plainSessions()[0] === s
     sessions.delete(s)
     if (s.pid) log(`session pid ${s.pid} in ${s.cwd} disconnected`)
+    const next = plainSessions()[0]
+    if (wasCurrent && next) {
+      for (const chat of allowedChats()) {
+        void api('sendMessage', { chat_id: chat, text: `💬 ${s.name} ended; this chat now goes to ${next.name}.`, disable_notification: true })
+          .catch(err => log(`handover notice to ${chat} failed: ${err}`))
+      }
+    }
     if (!sessions.size) armIdle()
   })
   socket.on('error', err => log(`socket error: ${err}`))

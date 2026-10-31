@@ -13,9 +13,9 @@ questions to Telegram.
    workstation"), then a username ending in `bot` (e.g. `claude_<you>_bot`); BotFather says when one
    is taken. Copy the token from its reply: digits, a colon and ~35 characters
    (`123456789:AAE…`). Setup accepts it with stray quotes or spaces.
-2. **Turn on topics** in the bot's settings (Threaded Mode / topics in private chats). This is the
-   one setting you can't skip: with topics off, no session receives anything. Setup checks it and
-   waits for you if it's off.
+2. **Turn on topics** in the bot's settings (Threaded Mode / topics in private chats), so each
+   project gets its own topic. Setup checks it and waits for you if it's off; you can skip it
+   (`s`): then the bot works without topics, as [one conversation](#without-topics).
 - Leave the command menu, privacy mode and group settings alone. The server sets the menu itself,
   and the bot is DM only.
 
@@ -51,7 +51,8 @@ fixes most things, and re-running it is safe: done steps are skipped.
 | You see | Why, and what to do |
 |---|---|
 | `Telegram rejected that token (Unauthorized)` | The token is wrong or was revoked. BotFather: `/mybots` → your bot → API Token, copy it again. |
-| `Topics are off` | BotFather: `/mybots` → your bot → Bot Settings → topics (Threaded Mode). Not there? Update Telegram, or use BotFather's mini app. |
+| `Topics are off` (setup, `tg check`, ⚠️ on each session start) | The bot works [without topics](#without-topics), as one conversation. For a topic per project: BotFather: `/mybots` → your bot → Bot Settings → topics (Threaded Mode), then `/restart` in the chat. Not there? Update Telegram, or use BotFather's mini app. |
+| `message thread not found` | The project's topic is gone: deleted, or made by another bot (a new token with an old `topics.json`). The session resends to the plain chat and reconnects; the daemon makes a new topic. |
 | Setup waits, your message never shows | You wrote to another chat (BotFather, a group). Open `https://t.me/<your bot>` and press Start. |
 | `Another program is reading @bot's messages` (409) | One reader per token. Quit a host Claude session started with Telegram, stop a `devbox-tg-*` from another `TG_BOT` (`devbox tg status`, `devbox tg down`), or give the other workstation its own bot. |
 | No topic for a project | Topics appear when its Claude starts: `devbox up`, then `devbox attach` to see it's running. `devbox tg status` shows the daemon; `devbox tg logs` its log. |
@@ -59,6 +60,15 @@ fixes most things, and re-running it is safe: done steps are skipped.
 | The bot doesn't answer you | Your account isn't paired (`devbox tg check` counts paired chats; `devbox tg setup` → n to "Keep them as they are"), or that project's container isn't running (`devbox ls`). |
 | A colleague wants Telegram on their workstation | Their own bot (one reader per token) and their own `devbox tg setup`. |
 | Token leaked | BotFather: `/mybots` → your bot → API Token → Revoke, then `devbox tg setup`: the old token fails, so it asks for the new one. |
+
+## Without topics
+A bot with topics off still works, as one conversation in its plain chat:
+- Each session start posts its *Session started* line with a note: ⚠️ topics are off, 💬 which
+  session the chat goes to now, 🧵 how to turn topics on.
+- The chat goes to the session started last. When that one ends, it goes back to the previous one,
+  and the chat says so (💬 *… ended; this chat now goes to …*).
+- Turn topics on in @BotFather, then `/restart` in the chat: the restarted session gets a topic.
+  The daemon checks again on every session start.
 
 ## In devbox
 - `devbox up` starts the daemon in its own small container (`devbox-tg`) if it isn't running. That
@@ -125,6 +135,10 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
 - **External daemon:** `server.ts` doesn't start a daemon when `TG_DAEMON_EXTERNAL=1`.
 - **Typed prompts:** with channels refused, messages are typed into
   Claude's tmux pane instead of sent as `notifications/claude/channel` ([above](#channels-blocked-typed-prompts)).
+- **Without topics:** the daemon accepts sessions for a bot with topics off and routes its plain
+  chat to the session started last (`tg-daemon.ts`, [above](#without-topics)); before, it refused them.
+- **Lost topic:** a send that fails with `message thread not found` is resent to the plain chat, and
+  the session reconnects, so the daemon makes a new topic (`ours.ts`).
 - **Stale pid file:** a daemon killed in its container leaves `daemon.pid`, and the next daemon in
   a fresh container usually gets the same pid. It treats its own pid there as stale; before, it took
   itself for a running daemon and exited, again and again under `--restart`.

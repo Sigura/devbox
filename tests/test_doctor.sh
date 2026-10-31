@@ -132,6 +132,12 @@ has "tg bot" "$out" "    ok   bot @testbot, topics on"
 has "tg paired" "$out" "    ok   1 paired chat(s)"
 has "tg patch" "$out" "    FAIL plugin not patched"
 has "tg plugin on" "$out" "    ok   plugin turned on"
+# Topics off: the bot works as one conversation, so it's a note, not a failure.
+cp "$T/bin/curl" "$T/curl.bak"
+printf '#!/bin/sh\necho %s\n' "'{\"ok\":true,\"result\":{\"username\":\"testbot\",\"has_topics_enabled\":false}}'" > "$T/bin/curl"
+off="$("$DEVBOX" tg check 2>&1 || true)"; mv "$T/curl.bak" "$T/bin/curl"
+has "tg topics off: noted" "$off" "--   topics are off: the chat goes to the session started last"
+eq "tg topics off: no FAIL" "$(grep -c 'FAIL topics' <<<"$off" || true)" 0
 eq "tg: no shell errors for missing settings files" "$(grep -c 'No such file' <<<"$out" || true)" 0
 # Turned off in the project's settings; switched off for the project in /mcp: Claude Code then adds
 # "plugin:telegram:telegram" to the project's disabledMcpServers (seen on a workstation). A server

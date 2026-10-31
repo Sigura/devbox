@@ -218,7 +218,7 @@ VS Code's *Attach* (or *Open Recent*), or Telegram. `devbox ls` shows what runs.
 |---|---|
 | `devbox login` | long-lived Claude login for containers (`claude setup-token`). Not with Telegram: it keeps channels off and overrides `/login`; there, `/login` in `devbox attach` once per machine (`doctor` fails on the mix) |
 | `devbox tg setup` | first run (also offered by `devbox init`): plugin, patch, token, topics, pairing, hooks; safe to re-run |
-| `devbox tg check` | token, topics on, paired chats, patch, daemon (and lasting `getUpdates 409`s: another program reads the bot); what to do when one fails ([troubleshooting](telegram/README.md#troubleshooting)) |
+| `devbox tg check` | token, topics, paired chats, patch, daemon (and lasting `getUpdates 409`s: another program reads the bot); what to do when one fails ([troubleshooting](telegram/README.md#troubleshooting)) |
 | settings | `TG_BOT=NAME` (`.devbox.conf`): a bot of its own for this project, then `devbox tg setup` in it; `TG_DAEMON=off`: no daemon container; `JOB_NOTIFY=off`: no message when a job ends |
 | `devbox tg up\|down\|restart\|status\|logs` | the daemon container (`devbox up` starts it when needed) |
 

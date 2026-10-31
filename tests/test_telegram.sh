@@ -60,4 +60,56 @@ if command -v tmux >/dev/null; then
   eq "channels refused: typed as one paste, then Enter" "$typed" \
     '^[[200~<channel source="plugin:telegram:telegram" chat_id="42" user="a&quot;b">^Mhi^Mthere [201~x&lt;/channel>^M</channel>^[[201~^M'
 else echo "  skip typed prompts (no tmux)"; fi
+# Topics off: no refusal. Each session start posts a note to the plain chat, which goes to the
+# session started last; when it ends, the chat goes back to the previous one. Fake Bot API.
+F="$T/fake"; mkdir -p "$F"; export TELEGRAM_STATE_DIR="$T/plain"; mkdir -p "$TELEGRAM_STATE_DIR"
+echo '{"allowFrom":["555"]}' > "$TELEGRAM_STATE_DIR/access.json"
+cat > "$F/api.ts" <<'TS'
+import { appendFileSync, existsSync, readFileSync, rmSync } from 'fs'
+const dir = process.argv[2]
+const server = Bun.serve({ port: 0, async fetch(req) {
+  const method = new URL(req.url).pathname.split('/').pop()
+  const body = await req.json().catch(() => ({}))
+  appendFileSync(`${dir}/calls.log`, JSON.stringify({ method, ...body }) + '\n')
+  if (method === 'getMe') return Response.json({ ok: true, result: { username: 'test_bot', has_topics_enabled: false } })
+  if (method === 'getUpdates') {
+    await Bun.sleep(200)
+    if (!existsSync(`${dir}/queue.json`)) return Response.json({ ok: true, result: [] })
+    const u = JSON.parse(readFileSync(`${dir}/queue.json`, 'utf8')); rmSync(`${dir}/queue.json`)
+    return Response.json({ ok: true, result: [u] })
+  }
+  return Response.json({ ok: true, result: { message_id: 1 } })
+} })
+console.log(server.port)
+TS
+cat > "$F/session.ts" <<'TS'
+import { connect } from 'net'
+import { appendFileSync } from 'fs'
+const [sock, cwd, out] = process.argv.slice(2)
+const s = connect(sock, () => s.write(JSON.stringify({ type: 'hello', pid: process.pid, cwd, notice: `🟢 Session started in ${cwd}`, silent: true }) + '\n'))
+s.setEncoding('utf8'); s.on('data', d => appendFileSync(out, d))
+TS
+bun "$F/api.ts" "$F" > "$F/port" & api=$!
+wait_for '[ -s "$F/port" ]' || fail "fake API starts"
+export TG_API_BASE="http://127.0.0.1:$(cat "$F/port")"
+sock="$TELEGRAM_STATE_DIR/daemon.sock"
+bun "$DAEMON" 2>"$T/plain.log" & pd=$!
+wait_for '[ -S "$sock" ]' || fail "daemon listens (topics off): $(cat "$T/plain.log")"
+bun "$F/session.ts" "$sock" /work/alpha "$F/alpha.out" & sa=$!
+wait_for 'grep -q "\"threads\":{}" "$F/alpha.out" 2>/dev/null' && ok "topics off: session accepted, no topic" || fail "topics off: session accepted: $(cat "$T/plain.log")"
+bun "$F/session.ts" "$sock" /work/beta "$F/beta.out" & sb=$!
+wait_for 'grep -q "\"threads\":{}" "$F/beta.out" 2>/dev/null' || fail "second session accepted"
+notes="$(grep '"sendMessage"' "$F/calls.log")"
+has "topics off: start note with icons" "$notes" "⚠️ Topics are off for @test_bot"
+has "topics off: says who gets the chat" "$notes" "💬 This chat goes to the session started last: beta."
+has "topics off: how to turn them on" "$notes" "🧵 A topic per project: @BotFather"
+eq "topics off: no thread in notes" "$(grep -c message_thread_id <<<"$notes" || true)" 0
+echo '{"update_id":1,"message":{"message_id":7,"chat":{"id":555,"type":"private"},"text":"hi"}}' > "$F/queue.json"
+wait_for 'grep -q "\"type\":\"update\"" "$F/beta.out" 2>/dev/null' && ok "topics off: plain chat to the latest session" || fail "plain chat to the latest session"
+eq "topics off: not to the older one" "$(grep -c '"type":"update"' "$F/alpha.out" || true)" 0
+kill "$sb"; wait "$sb" 2>/dev/null || true
+wait_for 'grep -q "beta ended; this chat now goes to alpha" "$F/calls.log"' && ok "topics off: handover note" || fail "topics off: handover note"
+echo '{"update_id":2,"message":{"message_id":8,"chat":{"id":555,"type":"private"},"text":"again"}}' > "$F/queue.json"
+wait_for 'grep -q "\"type\":\"update\"" "$F/alpha.out" 2>/dev/null' && ok "topics off: then to the previous one" || fail "then to the previous one"
+kill "$sa" "$pd" "$api" 2>/dev/null; wait "$sa" "$pd" "$api" 2>/dev/null || true
 done_

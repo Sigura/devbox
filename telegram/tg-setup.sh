@@ -70,11 +70,12 @@ info "bot @$BOT"
 
 say "4/6  Topics"
 until [ "$(jq -r .result.has_topics_enabled <<<"$me")" = true ]; do
-  info "Topics are off. Each project gets its own topic in your chat with @$BOT, so they must be on:"
+  info "Topics are off. With them on, each project gets its own topic in your chat with @$BOT;"
+  info "without them the chat goes to the session started last. To turn them on:"
   info "  In @BotFather: /mybots → @$BOT → Bot Settings → enable topics (Threaded Mode)."
   info "  Not in the menu? Update the Telegram app, or use BotFather's mini app (the Open button)."
   read -r -p "  Press Enter when done (s to skip) " a || a=s
-  [ "$a" = s ] && { info "skipped: no session will receive messages until topics are on"; break; }
+  [ "$a" = s ] && { info "skipped: the chat goes to the session started last (one conversation), until topics are on"; break; }
   me="$(tg getMe)"
 done
 [ "$(jq -r .result.has_topics_enabled <<<"$me")" = true ] && info "on"
