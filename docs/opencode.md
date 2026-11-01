@@ -61,18 +61,35 @@ patch of the official plugin stays minimal (an invariant).
 - `devbox doctor` checks the OpenCode version, the server and the provider login.
 - `devbox approvals` reports "allow-all by config".
 
-## Hardest parts
-1. **The delivery seam** in the Telegram plugin without growing the patch: a separate adapter
-   file with a small interface (`deliver`, `onEvent`).
-2. **API drift:** OpenCode's server API and plugin events change between versions. Pin the
-   version, and add a smoke test that drives a real session (a prompt in, a reply out, a status
-   event).
-3. **State Claude Code gave us for free:** transcripts for context % and the last line, session
-   ids for `/resume`. Everything comes from the API instead.
-4. **Model quality:** with a local model, OpenCode inherits every weakness of that model's tool
-   calls ([llm.md](llm.md)).
-5. **Two agents to support:** every devbox feature then has a Claude path and an OpenCode path.
-   Tests need both.
+## Hardest parts, rated
+Rating: 🔴 high (risky, decides success), 🟠 medium (real work, known path), 🟡 low.
+
+| Part | Rating | Why | Mitigation |
+|---|---|---|---|
+| Telegram delivery seam | 🔴 | the plugin is written around Claude's channels; a third delivery path can bloat the patch of the official plugin | a separate adapter file with a small interface (`deliver`, `onEvent`); `ours.ts` only picks it |
+| OpenCode API and plugin drift | 🔴 | its server API and plugin events change between releases; Telegram breaks silently | pin the version; a smoke test that drives a real session (a prompt in, a reply out, a status event) |
+| Model quality with local models | 🔴 | OpenCode inherits every tool-call weakness of the model behind it | pick 30B+ coding models with good tool parsers ([llm.md](llm.md)); keep Anthropic as an option per project |
+| Session state | 🟠 | context %, the last line and `/resume` read Claude's transcripts today | take them from OpenCode's API (session info, messages) |
+| Permissions and approvals | 🟠 | no managed hook like Claude's; "ask" would have to come through events | allow-all by config (the container is the sandbox); later, permission events → Telegram buttons |
+| Login and homes | 🟠 | provider logins and sessions live under `~/.local/share/opencode`; they must not mix between containers | a per-container volume, like `CLAUDE_HOME=container`; keys through `ENV_FILE` |
+| Two agents in devbox | 🟠 | every feature gets a Claude path and an OpenCode path | an agent seam (`lib/agents/*.sh`) and tests per agent |
+| Launch and config | 🟡 | generating `opencode.json` and starting it in tmux is straightforward | generated at start from devbox settings |
+| Install | 🟡 | a single release binary / npm package | a volume, pinned and checksum-checked, like devbox's conda |
+
+## What was investigated
+- **devbox's coupling to Claude Code**, from the code:
+  - `Dockerfile` (the npm install);
+  - `session.sh` and `tg-claude.sh` (launch flags, rules, `--mcp-config`);
+  - `lib/box.sh` (Claude home, login, managed settings, approvals);
+  - `telegram/scripts/telegram-patch/ours.ts` (channels, permission relay, hooks, transcripts);
+  - `allowlist.txt` (Anthropic domains).
+- **OpenCode**, from its documentation as known in 2026: provider support including OpenAI-compatible
+  and Ollama, `opencode.json` (permissions, instructions, MCP servers), `opencode serve` with a
+  session API and an event stream, JS/TS plugins with tool and session events, `AGENTS.md`, and the
+  MIT licence. Not checked against a pinned release yet: the first PR starts with that.
+- **Not investigated yet:** OpenCode's exact behaviour with `CLAUDE.md`; whether its TUI and
+  `serve` can share one session cleanly; its telemetry and update checks (to switch off for local
+  setups).
 
 ## Plan
 1. `AGENT=opencode`: install into a volume, a generated `opencode.json`, launch in tmux, login;

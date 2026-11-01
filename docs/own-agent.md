@@ -46,26 +46,30 @@ months. Whichever way: don't copy Claude Code's code or system prompt. It's prop
 10. **Evals:** a task suite from our own repos (a SWE-bench-style "fix this, tests must pass"), run
     for each model and each prompt or tool change.
 
-## The hardest parts
-1. **Reliable tool calls on open models.** Malformed JSON, wrong arguments, loops. It needs:
-   - parsers per model family (vLLM's are a reference);
-   - repair-and-retry;
-   - prompts tuned per family.
-   
-   This decides whether a local DeepSeek or Qwen feels usable.
-2. **The edit tool.** Exact-match failures (whitespace, duplicate snippets, big files), stale reads
-   (the file changed since it was read), and applying diffs safely. Small bugs here cost the most.
-3. **Prompts and evals.** The system prompt and the tool descriptions are the real know-how. The
-   eval harness is what proves a change helped. Without it quality drifts with every edit.
-4. **Context management:**
-   - summaries that keep the task state;
-   - token accounting across different tokenizers;
-   - the smaller windows of local models.
-5. **TUI polish:** interrupting a stream cleanly, input while busy, terminal resize and paste
-   quirks, very long outputs.
-6. **Bash and long processes:** background shells, timeouts, killing process trees, huge logs.
-7. **Login.** Easy for API keys and local servers. Consumer subscription logins (claude.ai,
-   ChatGPT plans) generally can't be reused by third-party apps under their terms.
+## The hardest parts, rated
+Rating: 🔴 high (risky, decides success), 🟠 medium (real work, known path), 🟡 low.
+
+| Part | Rating | Why | How others solve it |
+|---|---|---|---|
+| Tool calls on open models | 🔴 | malformed JSON, wrong arguments, loops; this decides whether a local DeepSeek or Qwen feels usable | per-family parsers (vLLM's are a reference), repair-and-retry, prompts tuned per family |
+| The edit tool | 🔴 | exact-match failures (whitespace, duplicate snippets, big files), stale reads, unsafe diff application | exact-string replace with uniqueness checks, read-before-edit tracking, a diff preview |
+| Prompts and evals | 🔴 | the system prompt and tool descriptions are the real know-how; without evals quality drifts with every change | a task suite from our repos, run per model and per prompt change |
+| Context management | 🟠 | summaries must keep the plan and current state; token counts differ per tokenizer; local windows are smaller | compaction with instructions, tool-output caps, subagents ([llm.md](llm.md)) |
+| TUI polish | 🟠 | clean interrupts mid-stream, input while busy, resize and paste quirks, long outputs | a mature TUI library; the TUI as one client of an event API |
+| Bash and long processes | 🟠 | background shells, timeouts, killing process trees, huge logs | process groups, output caps, background shell ids |
+| MCP client and extensibility | 🟡 | well specified; the SDKs exist | the official MCP SDKs |
+| Providers and login | 🟡 | API keys and local servers are easy | a provider registry; subscription logins (claude.ai, ChatGPT plans) generally can't be reused by third-party apps |
+
+## What was investigated
+- What Claude Code does as a terminal agent, from using it and from devbox's integration (flags,
+  settings, hooks, MCP, channels, transcripts). Not from its source, which is closed:
+  `@anthropic-ai/claude-code`'s LICENSE.md is Anthropic's legal agreements.
+- The open-source agents that already cover most of the list: OpenCode, Codex CLI, Goose, Aider
+  and Qwen Code ([agents.md](agents.md)).
+- How open models behave behind an agent ([llm.md](llm.md)): tool-call reliability, context size,
+  hardware.
+- Not investigated: measured quality of open models on our own repos. That is the eval suite's
+  first job.
 
 ## Effort, roughly
 | Scope | One developer |
