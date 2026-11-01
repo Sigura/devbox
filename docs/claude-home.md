@@ -1,0 +1,18 @@
+# Claude's home in containers (`CLAUDE_HOME`)
+- **`devbox`** (default): containers keep history, sessions and login in `~/.claude-devbox/shared`.
+  Your host sessions and the container sessions of the same folder don't mix, and `--continue`
+  stays inside its own world.
+- **`container`**: one home per container (`~/.claude-devbox/<container>`), so projects don't see
+  each other's history either.
+- **`host`**: your `~/.claude`, shared with the host as before.
+
+Outside `host` mode, these stay shared from `~/.claude`: settings and hooks, your CLAUDE.md,
+plugins, agents, commands, skills and scripts (read-only), plus the Telegram state (writable,
+so one bot serves everyone). To log in once for every container, run **`devbox login`**: it runs
+`claude setup-token` and stores the long-lived token in `~/.config/devbox/claude.env` (mode 600).
+The first-run menus offer it.
+
+To log in with a browser profile other than your default (a company one, say): Claude opens your
+default browser (from a VS Code or Cursor terminal, the host's), and 3 seconds later shows the login
+URL. Press `c` to copy it, open it in the profile you want, and paste the code that page shows at
+Claude's prompt. Both ways stay open until one finishes, so ignore or close the first tab.

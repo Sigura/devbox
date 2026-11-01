@@ -120,7 +120,7 @@
 #         devbox net denied            hosts the proxy refused for this project's containers
 #         devbox net log [-f]          every request: ALLOW/DENY, container, host
 #         devbox net up|down|status    the proxy container (`up` starts it on demand)
-# From a laptop (README: From a laptop, step by step); ws = the workstation in ~/.ssh/config:
+# From a laptop (docs/laptop.md); ws = the workstation in ~/.ssh/config:
 #         laptop, once      docker context create ws --docker "host=ssh://ws" && docker context use ws
 #         workstation       cd ~/project && devbox up --data DIR   (always in the project folder, never ~)
 #                           a new, empty project: devbox up --role ml (the default ML template), or
@@ -1575,18 +1575,18 @@ d_docker_versions() {
   local api pkg built os ctx
   api="$(docker version -f '{{.Server.APIVersion}}' 2>/dev/null || true)"
   if [ -n "$api" ] && api_lt "$api" "$DOCKER_MIN_API"; then
-    d_note "docker API $api here: Docker 29 clients refuse it (e.g. a laptop's through a docker context: \"client version … is too new\"): upgrade Docker here (README: Docker versions)"
+    d_note "docker API $api here: Docker 29 clients refuse it (e.g. a laptop's through a docker context: \"client version … is too new\"): upgrade Docker here (docs/docker-versions.md)"
   elif [ -n "$api" ] && api_lt "$api" "$DOCKER_MIN_API_29_0"; then
-    d_note "docker API $api here: Docker 29.0-29.2 clients refuse it (29.3+ go down to $DOCKER_MIN_API), e.g. a laptop's through a docker context (\"client version … is too new\"): upgrade Docker here, or the laptop's to 29.3+ (README: Docker versions)"
+    d_note "docker API $api here: Docker 29.0-29.2 clients refuse it (29.3+ go down to $DOCKER_MIN_API), e.g. a laptop's through a docker context (\"client version … is too new\"): upgrade Docker here, or the laptop's to 29.3+ (docs/docker-versions.md)"
   elif [ -n "$api" ]; then
     ctx="$(hostname -s)"
-    d_info "docker API $api here (a laptop's client against it: docker --context $ctx version there; README: Docker versions)"
+    d_info "docker API $api here (a laptop's client against it: docker --context $ctx version there; docs/docker-versions.md)"
   fi
   pkg="$(dpkg-query -W -f '${Version}' docker-ce 2>/dev/null || true)"
   os="$(sed -n 's/^VERSION_CODENAME=//p' "${DEVBOX_OS_RELEASE:-/etc/os-release}" 2>/dev/null | tr -d '"' || true)"
   built="${pkg##*[-~]}"
   if [ -n "$pkg" ] && [ -n "$os" ] && [[ $pkg == *ubuntu* || $pkg == *debian* ]] && [ "$built" != "$os" ]; then
-    d_note "docker-ce $pkg is built for $built, this is $os: Docker's apt repository still points at $built (an OS upgrade?), so apt never upgrades Docker: point it at $os (README: Docker versions)"
+    d_note "docker-ce $pkg is built for $built, this is $os: Docker's apt repository still points at $built (an OS upgrade?), so apt never upgrades Docker: point it at $os (docs/docker-versions.md)"
   fi
 }
 
@@ -1770,7 +1770,7 @@ doctor() {
 
   [ $docker = 0 ] || d_containers
 
-  # WSL2 (README: Windows and WSL2): Docker Engine in the distro, or Docker Desktop with fewer features.
+  # WSL2 (docs/wsl.md): Docker Engine in the distro, or Docker Desktop with fewer features.
   local desktop=0
   if on_wsl; then
     [ $docker = 1 ] && [[ "$(docker info -f '{{.OperatingSystem}}' 2>/dev/null)" == *"Docker Desktop"* ]] && desktop=1

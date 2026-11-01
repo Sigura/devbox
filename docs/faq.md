@@ -3,7 +3,7 @@
 Answers from setting devbox up on a remote GPU workstation used from a laptop. The fixes they led to
 make most of these rare now, but each answer says *why*, so the next odd case is easier to place.
 The short version is the table in the README's
-[From a laptop, step by step](../README.md#from-a-laptop-step-by-step).
+[From a laptop, step by step](laptop.md).
 
 - [Finding out what's wrong](#finding-out-whats-wrong)
 - [Access and VS Code](#access-and-vs-code)
@@ -221,7 +221,7 @@ container with that GPU, apart from Claude's. Pick one `doctor` shows with free 
 
 *`client version 1.52 is too new. Maximum supported API version is 1.41`.* The laptop's Docker is
 newer than the workstation's can handle; upgrade the workstation's
-([Docker versions](../README.md#docker-versions-workstation-and-laptop)). A common cause: after an
+([Docker versions](docker-versions.md)). A common cause: after an
 Ubuntu upgrade, Docker's apt repository still names the old release (`focal` on 24.04), so apt never
 offered a newer Docker. `devbox doctor` warns about both.
 

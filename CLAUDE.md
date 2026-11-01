@@ -21,7 +21,7 @@ make smoke   # real image build + container checks; needs Docker, CI runs it
   `devbox.project` differs (`mine()`).
 - telegram/ is a patch of the official plugin: keep `ours.ts` changes minimal, and record each one in telegram/README.md.
 - Settings live in `.devbox.conf` (sourced bash). New settings get a default in `devbox` and a line in
-  devbox.conf.example and the README.
+  devbox.conf.example and the README or the docs/ page for its topic.
 
 ## Git workflow (preferred actions)
 - `master` is the default branch. Work on a feature branch (`feat/...`, `fix/...`) and open a PR to `master`, which needs one review.
@@ -36,8 +36,8 @@ Claude in a container gets devbox-rules.md appended to its prompt (`CLAUDE_RULES
 ## Conventions
 - Interactive input goes through the wizard's prompt helpers (Enter = default) and stays testable with piped answers;
   never require a flag for something the menus can ask (exception: data folders, `--data DIR`, by the owner's choice).
-  Every menu question also gets a word-valued setup flag (`devbox up --help`, SETUP OPTS) and a row in the README's
-  "Setup flags" table.
+  Every menu question also gets a word-valued setup flag (`devbox up --help`, SETUP OPTS) and a row in
+  docs/setup-flags.md.
 - Commits `type(scope): message`. New commands go into the `devbox` usage header (it is the help text),
   the README command table and a test in tests/ (use the stub docker in test_fleet.sh).
 - Don't run `devbox up` against real projects or datasets from here; use tests/smoke_docker.sh.

@@ -67,7 +67,7 @@ ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com
 
 # Samples to develop on: the top-level entries of each DIR (DIR:N: N random ones) -> inputs/samples/<DIR name>/
 # (symlinks; DIR is mounted ro automatically). Kept across restarts; `devbox up --samples-refresh` re-picks.
-# Real patient data: point this at an anonymised dataset, see README 3.2.
+# Real patient data: point this at an anonymised dataset, see docs/jobs.md (Samples and patient data).
 SAMPLES=( /mnt/ml2datasets/anonymised/txp:100 )
 SAMPLES_GLOB='*.txp'
 SAMPLES_SEED=42                 # same seed = same 100 cases on every machine
