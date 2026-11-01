@@ -127,12 +127,13 @@ class Project:
 
     def update_pr(self, a):
         n = positive(a.get("number"))
-        args = ["pr", "edit", str(n), "-R", self.repo()]
+        # REST, not gh pr edit: that one fails on repos once used with classic Projects (projectCards).
+        args = ["api", "-X", "PATCH", f"repos/{self.repo()}/pulls/{n}", "--silent"]
         if a.get("title") is not None:
-            args += ["--title", text(a["title"], "title", 256)]
+            args += ["-f", f"title={text(a['title'], 'title', 256)}"]
         body = a.get("body")
         if body is not None:
-            args += ["--body-file", "-"]
+            args += ["-F", "body=@-"]
         if len(args) == 5:
             raise ToolError("give a title, a body or both")
         self.gh(*args, stdin=text(body, "body") if body is not None else None)

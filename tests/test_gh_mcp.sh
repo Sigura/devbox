@@ -85,7 +85,10 @@ has "create_pr: master as head refused" "$(call create_pr '{"branch":"master","t
 has "update_pr: needs a field" "$(call update_pr '{"number":7}')" "ERROR: give a title, a body or both"
 has "update_pr: number checked" "$(call update_pr '{"number":"7; rm -rf /","title":"x"}')" "ERROR: number must be a positive integer"
 : > "$GH_LOG"; call update_pr '{"number":7,"body":"- [x] done"}' >/dev/null
-has "update_pr: body replaced" "$(cat "$GH_LOG")" "gh pr edit 7 -R o/r --body-file -"
+has "update_pr: body replaced (REST)" "$(cat "$GH_LOG")" "gh api -X PATCH repos/o/r/pulls/7 --silent -F body=@-"
+has "update_pr: body on stdin" "$(cat "$GH_LOG")" "  stdin: - [x] done"
+: > "$GH_LOG"; call update_pr '{"number":7,"title":"New"}' >/dev/null
+has "update_pr: title" "$(cat "$GH_LOG")" "gh api -X PATCH repos/o/r/pulls/7 --silent -f title=New"
 
 out="$(call ci_logs '{"number":7}')"
 has "ci_logs: the head commit's run" "$out" "CI: completed failure u"
