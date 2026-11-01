@@ -114,7 +114,7 @@ kill "$srv"; wait "$srv" 2>/dev/null || [ $? = 143 ]   # SIGTERM
 python3 -I "$GHMCP" serve --project "$p" --sock "$sock" --branches 'feat/*' >>"$T/serve.log" 2>&1 &
 srv=$!
 has "bridge: after the restart, same session" "$(ask 2)" '"id": 2, "result"'
-br_pid="$BR_PID"; exec {BR[1]}>&-; rc=0; wait "$br_pid" || rc=$?
+br_pid="$BR_PID" br_in="${BR[1]}"; exec {br_in}>&-; rc=0; wait "$br_pid" || rc=$?
 eq "bridge: exits when Claude closes it" "$rc" 0
 # devbox wiring (stub docker): up starts the server and mounts only its folder; down stops it.
 mkdir -p "$T/dbin"; export PATH="$T/dbin:$PATH"
