@@ -163,6 +163,10 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
 - **Permission prompts in devbox** (`ours.ts`): with `APPROVALS` allow or deny (`DEVBOX_APPROVALS` in
   the container), devbox's `PermissionRequest` hook answers every prompt, so the plugin doesn't relay
   them; before, each one left an "Allow / Deny" message in the chat that nobody needed to press.
+- **📋 Copy button** (`ours.ts`): `reply` takes `copy`, a text of at most 256 characters (Telegram's
+  `copy_text` limit) for a Copy button under the message. An html reply with exactly one short
+  `<blockquote>` gets one for that quote's text without it. Longer texts rely on tapping the quote,
+  whose text is already sent as `<code>` (tap to copy).
 
 `tests/test_telegram.sh` covers the daemon change. It also showed that the original starts a
 second poller next to a live daemon in another container.

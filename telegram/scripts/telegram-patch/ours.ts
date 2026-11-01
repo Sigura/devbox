@@ -441,7 +441,7 @@ const mcp = new Server(
       '',
       'Messages from Telegram arrive as <channel source="telegram" chat_id="..." message_id="..." user="..." ts="...">. If the tag has an image_path attribute, Read that file — it is a photo the sender attached. If the tag has attachment_file_id, call download_attachment with that file_id to fetch the file, then Read the returned path. Reply with the reply tool — pass chat_id back. Use reply_to (set to a message_id) only when replying to an earlier message; the latest message doesn\'t need a quote-reply, omit reply_to for normal responses.',
       '',
-      'When a reply includes shell commands, command output, diffs or other long text, send it with format "html" and wrap each such block in <blockquote expandable>…</blockquote> (HTML-escape &, < and > inside), so the chat stays short and the user taps to expand. Keep html replies under 4096 chars — splitting can cut through a tag.',
+      'When a reply includes shell commands, command output, diffs or other long text, send it with format "html" and wrap each such block in <blockquote expandable>…</blockquote> (HTML-escape &, < and > inside), so the chat stays short and the user taps to expand; its text becomes tap-to-copy code. A command or prompt the user will paste back (≤ 256 chars) gets a 📋 Copy button: pass it as copy, or send it as the reply\'s only quote. Keep html replies under 4096 chars — splitting can cut through a tag.',
       '',
       'reply accepts file paths (files: ["/abs/path.png"]) for attachments. Use react to add emoji reactions, and edit_message for interim progress updates. Edits don\'t trigger push notifications — when a long task completes, send a new reply so the user\'s device pings.',
       '',
@@ -471,6 +471,20 @@ function copyableQuotes(html: string): string {
     const plain = body.replace(/<[^>]*>/g, '')
     return plain.trim() ? `${open}<code>${plain}</code>${close}` : whole
   })
+}
+
+// Telegram's copy_text button holds at most 256 characters; longer texts rely on tapping the <code>.
+const COPY_TEXT_MAX = 256
+
+// The 📋 Copy button's text: what the caller asked for, else the only quote of an html reply.
+function copyText(html: string, format: string, asked: unknown): string | undefined {
+  if (typeof asked === 'string' && asked.trim()) return asked.length <= COPY_TEXT_MAX ? asked : undefined
+  if (format !== 'html') return undefined
+  const quotes = [...html.matchAll(/<blockquote[^>]*>([\s\S]*?)<\/blockquote>/g)]
+  if (quotes.length !== 1) return undefined
+  const plain = quotes[0]![1]!.replace(/<[^>]*>/g, '')
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&').trim()
+  return plain && plain.length <= COPY_TEXT_MAX ? plain : undefined
 }
 
 function str(v: unknown): string | undefined {
@@ -585,6 +599,10 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
             enum: ['text', 'markdownv2', 'html'],
             description: "Rendering mode. 'markdownv2' enables Telegram formatting (bold, italic, code, links). Caller must escape special chars per MarkdownV2 rules. 'html' takes Telegram HTML (<b>, <i>, <code>, <pre>, <a>, <blockquote expandable>); escape &, < and > in text. Default: 'text' (plain, no escaping needed).",
           },
+          copy: {
+            type: 'string',
+            description: `Text for a 📋 Copy button under the message (≤ ${COPY_TEXT_MAX} chars): a command or prompt the user will paste. An html reply with a single short <blockquote> gets one for it without this.`,
+          },
         },
         required: ['chat_id', 'text'],
       },
@@ -644,6 +662,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
         const text = format === 'html' ? copyableQuotes(args.text as string) : args.text as string
         const reply_to = args.reply_to != null ? Number(args.reply_to) : undefined
         const files = (args.files as string[] | undefined) ?? []
+        const copy = copyText(args.text as string, format, args.copy)
         const parseMode = format === 'markdownv2' ? 'MarkdownV2' as const : format === 'html' ? 'HTML' as const : undefined
 
         assertAllowedChat(chat_id)
@@ -678,6 +697,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
             const sent = await bot.api.sendMessage(chat_id, chunks[i], {
               ...(shouldReplyTo ? { reply_parameters: { message_id: reply_to } } : {}),
               ...(parseMode ? { parse_mode: parseMode } : {}),
+              ...(copy && i === chunks.length - 1 ? { reply_markup: new InlineKeyboard().copyText('📋 Copy', copy) } : {}),
             })
             sentIds.push(sent.message_id)
           }
