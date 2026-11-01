@@ -1684,7 +1684,7 @@ bot.command('help', async ctx => {
     `/status — pairing state, session, context usage\n` +
     `/restart — restart Claude Code with a fresh session\n` +
     `/restart continue — restart and keep the conversation\n` +
-    `/new — same as /restart\n` +
+    `/new, /clear — same as /restart\n` +
     `/resume — pick a recent session in this directory to switch to\n\n` +
     `Permission prompts show the Bash command or the Edit/Write change; ` +
     `tap the quote to expand, "See more" for the raw input.`
@@ -1805,7 +1805,8 @@ bot.command('restart', async ctx => {
   await restart(ctx, ctx.match.trim() === 'continue' ? 'continue' : 'fresh')
 })
 
-bot.command('new', async ctx => {
+// /clear is what Claude Code calls it in the terminal.
+bot.command(['new', 'clear'], async ctx => {
   const gated = dmCommandGate(ctx)
   if (!gated || !gated.access.allowFrom.includes(gated.senderId)) return
   await restart(ctx, 'fresh')
@@ -2236,6 +2237,7 @@ void (async () => {
       { command: 'status', description: 'Check your pairing status' },
       { command: 'restart', description: 'Restart the Claude Code session' },
       { command: 'new', description: 'Start a fresh session' },
+      { command: 'clear', description: 'Start a fresh session (same as /new)' },
       { command: 'resume', description: 'Switch to a recent session' },
     ],
     { scope: { type: 'all_private_chats' } },

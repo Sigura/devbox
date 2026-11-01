@@ -149,6 +149,8 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
   came from Telegram. It ends on the one-line `✅ Done in …` without the "No reply was sent"
   summary. A turn is dropped after 4 h without a Stop, instead of 1 h, so long tasks keep their
   status.
+- **`/clear`** (`ours.ts`): the same as `/new`, a fresh session, under the name Claude Code uses
+  in the terminal.
 - **Permission prompts in devbox** (`ours.ts`): with `APPROVALS` allow or deny (`DEVBOX_APPROVALS` in
   the container), devbox's `PermissionRequest` hook answers every prompt, so the plugin doesn't relay
   them; before, each one left an "Allow / Deny" message in the chat that nobody needed to press.
