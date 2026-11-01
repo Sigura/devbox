@@ -1,0 +1,118 @@
+# shellcheck shell=bash
+# Telegram: the topic daemon container, devbox tg setup and check. Sourced by devbox.
+
+# --- Telegram topic daemon -----------------------------------------------------------------
+TG_STATE="$HOME/.claude/channels/telegram${TG_BOT:+-$TG_BOT}"
+TG_NAME="devbox-tg${TG_BOT:+-$TG_BOT}"
+TG_DAEMON_TS="$HOME/.claude/scripts/tg-daemon.ts"
+tg_wanted() { [ "$TG_DAEMON" != off ] && [ -f "$TG_DAEMON_TS" ] && [ -f "$TG_STATE/.env" ]; }
+tg_running() { [ "$(docker inspect -f '{{.State.Running}}' "$TG_NAME" 2>/dev/null)" = true ]; }
+
+# The single getUpdates poller for this bot. It only needs the bot's state dir (socket, topics,
+# access, token) and the daemon script; it reaches nothing but the network allowlist.
+tg_up() {
+  [ -f "$TG_DAEMON_TS" ] || die "tg: $TG_DAEMON_TS missing — devbox tg setup"
+  [ -f "$TG_STATE/.env" ] || die "tg: $TG_STATE/.env missing — devbox tg setup"
+  if docker inspect "$TG_NAME" >/dev/null 2>&1; then
+    tg_running || docker start "$TG_NAME" >/dev/null; return 0
+  fi
+  need_image
+  local a=(run -d --init --name "$TG_NAME" --hostname "$TG_NAME" --restart unless-stopped
+    --label devbox.tg=1 --label devbox.tg.state="$TG_STATE"
+    --security-opt no-new-privileges --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add CHOWN --cap-add KILL
+    --memory 512m --pids-limit 256
+    -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)"
+    -e TELEGRAM_STATE_DIR="$TG_STATE"
+    -v "$TG_STATE:$TG_STATE" -v "$HOME/.claude/scripts:$HOME/.claude/scripts:ro")
+  # The Telegram containers keep the IP allowlist in proxy mode too (they only need api.telegram.org).
+  [ "$FIREWALL" != 0 ] && a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=1)
+  # The daemon exits after 10 idle minutes; the restart policy brings it back.
+  docker "${a[@]}" "$IMAGE" bash -c 'set -a; . "$TELEGRAM_STATE_DIR/.env"; set +a; exec bun "$HOME/.claude/scripts/tg-daemon.ts"' >/dev/null
+  echo "devbox: started $TG_NAME (Telegram daemon for $TG_STATE)"
+}
+
+# Copies telegram/scripts and telegram/hooks into ~/.claude (a changed file of yours is kept as .bak).
+tg_copy() {
+  local src="$DEVBOX_DIR/telegram" f dst
+  mkdir -p "$HOME/.claude/scripts/telegram-patch" "$HOME/.claude/hooks"
+  while read -r f; do
+    dst="$HOME/.claude/${f#"$src"/}"
+    [ -f "$dst" ] && cmp -s "$f" "$dst" && continue
+    if [ -f "$dst" ]; then cp -p "$dst" "$dst.bak" && echo "devbox: tg: kept your $dst as .bak"; fi
+    cp -p "$f" "$dst"
+  done < <(find "$src/scripts" "$src/hooks" -type f)
+  chmod +x "$HOME/.claude/scripts/tg-claude.sh" "$HOME/.claude/scripts/tg-patch.sh"
+}
+
+# First run: everything that needs claude, jq or the network runs in a one-off container with
+# ~/.claude writable (telegram/tg-setup.sh). The bot must have no other poller meanwhile.
+tg_setup() {
+  tg_copy
+  need_image
+  docker rm -f "$TG_NAME" >/dev/null 2>&1 || true
+  local a=(run --rm -i --init --name "$TG_NAME-setup" --hostname "$(hostname)"
+    --security-opt no-new-privileges --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add CHOWN --cap-add KILL
+    -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)"
+    -e CLAUDE_CONFIG_DIR="$HOME/.claude" -e TELEGRAM_STATE_DIR="$TG_STATE" -e TERM=xterm-256color
+    -v "$HOME/.claude:$HOME/.claude")
+  [ -t 0 ] && [ -t 1 ] && a+=(-t)
+  [ "$FIREWALL" != 0 ] && a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=1)
+  docker "${a[@]}" "$IMAGE" tg-setup.sh || die "tg: setup did not finish; re-run: devbox tg setup"
+  [ "$TG_DAEMON" = off ] || tg_up
+}
+
+# installPath of an installed plugin, from ~/.claude/plugins/installed_plugins.json
+plugin_path() {
+  local f="$HOME/.claude/plugins/installed_plugins.json"
+  [ -f "$f" ] || return 0
+  if command -v jq >/dev/null; then jq -r --arg id "$1" '.plugins[$id][0].installPath // empty' "$f"
+  else python3 -c 'import json,sys; print((json.load(open(sys.argv[1]))["plugins"].get(sys.argv[2]) or [{}])[0].get("installPath",""))' "$f" "$1"
+  fi
+}
+
+tg_check() {
+  local rc=0 token me n
+  echo "Telegram ${TG_BOT:+(TG_BOT=$TG_BOT) }in $TG_STATE:"
+  token="$(sed -n 's/^TELEGRAM_BOT_TOKEN=//p' "$TG_STATE/.env" 2>/dev/null | tr -d '"'"'" )"
+  if [ -z "$token" ]; then echo "  FAIL token: none in $TG_STATE/.env (devbox tg setup)"; rc=1
+  else
+    me="$(curl -fsS -m 10 "https://api.telegram.org/bot$token/getMe" 2>/dev/null || true)"
+    if [ -z "$me" ]; then echo "  FAIL bot: getMe failed (token or network)"; rc=1
+    elif grep -q '"has_topics_enabled":true' <<<"$me"; then echo "  ok   bot @$(sed -n 's/.*"username":"\([^"]*\)".*/\1/p' <<<"$me"), topics on"
+    else echo "  --   topics are off: the chat goes to the session started last, one conversation. A topic per project: @BotFather → bot settings → enable topics (Threaded Mode)"; fi
+  fi
+  n="$(tr -d ' \n' < "$TG_STATE/access.json" 2>/dev/null | grep -o '"allowFrom":\[[^]]*\]' | grep -o '"[0-9-]*"' | wc -l)"
+  if [ "$n" -gt 0 ]; then echo "  ok   $n paired chat(s)"; else echo "  FAIL no paired chat: devbox tg setup"; rc=1; fi
+  if bash "$HOME/.claude/scripts/tg-patch.sh" check 2>/dev/null; then echo "  ok   plugin patched"
+  else echo "  FAIL plugin not patched: devbox tg setup"; rc=1; fi
+  local f v off=""
+  for f in "$HOME/.claude/settings.json" "$PROJECT/.claude/settings.json" "$PROJECT/.claude/settings.local.json"; do
+    v="$(json_query '.enabledPlugins["telegram@claude-plugins-official"] | tostring' 2>/dev/null < "$f" || true)"
+    [ "$v" != false ] || off="$f"
+  done
+  if [ -n "$off" ]; then echo "  FAIL plugin turned off in $off (enabledPlugins): set it to true there, then devbox restart"; rc=1
+  else echo "  ok   plugin turned on"; fi
+  case "$PROJECT" in "$HOME"|/) ;; *)
+    f="$(claude_home)/.claude.json"
+    # /mcp's switch-off: "plugin:telegram:telegram" in the project's disabledMcpServers (session.sh undoes it).
+    n="$(json_query --arg p "$PROJECT" '[.projects[$p].disabledMcpServers // [] | .[] | select(. == "plugin:telegram:telegram")] | length' 2>/dev/null < "$f" || echo 0)"
+    [ "${n:-0}" = 0 ] || echo "  --   Telegram is switched off for this project in /mcp ($f): the container switches it back on when it starts: devbox restart"
+    # Claude Code can refuse --channels for the account's organization: the plugin still connects to
+    # the daemon (the session and its topic look fine), and types each message into Claude's terminal
+    # as a prompt instead (telegram/README.md). Only Claude's startup lines say so.
+    if running && ux "$NAME" tmux capture-pane -p -t claude -S -3000 2>/dev/null | grep -q -- '--channels blocked by org policy'; then
+      echo "  --   channels blocked by your organization's policy for the account in $NAME (Claude: \"--channels blocked by org policy\"): Telegram messages are typed into Claude's terminal as prompts instead, and permission prompts are answered there (devbox attach). For channels proper, an Owner of the account's claude.ai organization enables Organization settings → Claude Code → Channels (channelsEnabled); /status in devbox attach shows Channels: Configured but not active (blocked by org policy), and the account"
+    fi
+  esac
+  if tg_running; then echo "  ok   daemon container $TG_NAME running"
+    # 409s in the daemon's first minute or two are the previous daemon's getUpdates still open at
+    # Telegram; past 2 minutes, recent ones mean a second reader of the same bot.
+    local up c409
+    up=$(( $(date +%s) - $(date -d "$(docker inspect -f '{{.State.StartedAt}}' "$TG_NAME" 2>/dev/null)" +%s 2>/dev/null || date +%s) ))
+    c409="$(docker logs --since 5m "$TG_NAME" 2>&1 | grep -c 'getUpdates 409' || true)"
+    [ "$up" -le 120 ] || [ "${c409:-0}" = 0 ] \
+      || echo "  --   $c409 getUpdates 409s in the last 5 min, daemon up $((up / 60)) min: another program reads this bot (a host Claude with --channels, another machine, another TG_BOT's daemon): docs/faq.md: getUpdates 409"
+  else echo "  --   daemon container not running (devbox up starts it; or devbox tg up)"; fi
+  [ $rc -eq 0 ] || echo "Fix: devbox tg setup (re-running is safe, done steps are skipped); more in $DEVBOX_DIR/telegram/README.md#troubleshooting"
+  return $rc
+}

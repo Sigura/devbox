@@ -1,0 +1,175 @@
+# shellcheck shell=bash
+# The image and the whole fleet: build, images, ls, stats, prune, clean, reset. Sourced by devbox.
+
+# The image's build inputs: the Dockerfile and what it COPYs. Their hash is a label on the image, so
+# `devbox doctor` can tell whether the image matches this checkout without comparing clocks.
+image_files() { echo Dockerfile; awk '/^COPY/ {for (i = 2; i < NF; i++) if ($i !~ /^--/) print $i}' "$DEVBOX_DIR/Dockerfile"; }
+image_inputs() { (cd "$DEVBOX_DIR" && image_files | xargs sha256sum) | sha256sum | cut -c1-16; }
+
+# Plain `docker build`: no BuildKit needed. With $GITHUB_TOKEN (and jq) the release lookups of
+# gh-release.sh run here, authenticated, and only their public "URL SHA256" goes into the build; without,
+# the build looks them up anonymously (fine at home, short of the limit on shared CI runners).
+build() {
+  local tag; tag="$IMAGE_REPO:$(date +%Y%m%d-%H%M)"
+  local a=(build --build-arg BASE="$BASE" ${CLAUDE_VERSION:+--build-arg CLAUDE_VERSION="$CLAUDE_VERSION"}
+    --label devbox.image=1 --label devbox.inputs="$(image_inputs)" -t "$tag" -t "$IMAGE")
+  if [ -n "${GITHUB_TOKEN:-}" ] && command -v jq >/dev/null && command -v curl >/dev/null; then
+    local arch nvarch x nv=latest ez=latest at=latest gr="$DEVBOX_DIR/gh-release.sh" nva eza ata
+    arch="$(uname -m)"; nvarch="$arch"; [ "$arch" != aarch64 ] || nvarch=arm64
+    for x in "$@"; do case "$x" in NVIM_VERSION=*) nv="${x#*=}" ;; EZA_VERSION=*) ez="${x#*=}" ;; ATUIN_VERSION=*) at="${x#*=}" ;; esac; done
+    nva="$("$gr" --resolve neovim/neovim "$nv" "^nvim-linux-$nvarch\\.tar\\.gz\$")" \
+      && eza="$("$gr" --resolve eza-community/eza "$ez" "^eza_$arch-unknown-linux-gnu\\.tar\\.gz\$")" \
+      && ata="$("$gr" --resolve atuinsh/atuin "$at" "^atuin-$arch-unknown-linux-gnu\\.tar\\.gz\$")" \
+      || die "build: can't look up the neovim/eza/atuin releases on api.github.com"
+    a+=(--build-arg "NVIM_ASSET=$nva" --build-arg "EZA_ASSET=$eza" --build-arg "ATUIN_ASSET=$ata")
+  fi
+  docker "${a[@]}" "$@" "$DEVBOX_DIR"
+  echo "devbox: built $tag (= $IMAGE)"
+}
+
+# The image, built first when it is missing or (ours only, not a custom IMAGE) older than this checkout.
+need_image() {
+  local have
+  if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+    echo "devbox: no image $IMAGE yet; building it first (a few minutes)" >&2
+  elif [ "$IMAGE" = "$IMAGE_REPO:latest" ] \
+       && have="$(docker image inspect -f '{{index .Config.Labels "devbox.inputs"}}' "$IMAGE")" \
+       && [ -n "$have" ] && [ "$have" != "<no value>" ] && [ "$have" != "$(image_inputs)" ]; then   # unlabelled: can't tell
+    echo "devbox: $IMAGE was built from older files than $DEVBOX_DIR has; building it again first (a few minutes)" >&2
+  else return 0; fi
+  build >&2
+}
+
+ls_boxes() {
+  local cur c img state; cur="$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null || true)"
+  printf '%-36s %-11s %-9s %s\n' CONTAINER STATE IMAGE PROJECT
+  for c in $(all_boxes) $(all_jobs); do
+    img="$(docker inspect -f '{{.Image}}' "$c")"
+    state="$(docker inspect -f '{{.State.Status}}{{if eq .State.Status "exited"}}({{.State.ExitCode}}){{end}}' "$c")"
+    printf '%-36s %-11s %-9s %s\n' "$c" "$state" "$([ "$img" = "$cur" ] && echo current || echo OUTDATED)" \
+      "$(label "$c" devbox.project)"
+  done
+}
+
+stats() {
+  local running; running="$(docker ps --filter label=devbox=1 --format '{{.Names}}')"
+  [ -n "$running" ] || { echo "devbox: nothing running"; return; }
+  # shellcheck disable=SC2086
+  docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.PIDs}}' $running
+  command -v nvidia-smi >/dev/null || return 0
+  echo; echo "GPU processes:"
+  local pid gpu mem c
+  nvidia-smi --query-compute-apps=pid,gpu_uuid,used_memory --format=csv,noheader 2>/dev/null \
+    | while IFS=', ' read -r pid gpu mem _; do
+        c="$(grep -ao 'docker[-/][0-9a-f]\{12\}' "/proc/$pid/cgroup" 2>/dev/null | head -1 | grep -o '[0-9a-f]\{12\}$' || true)"
+        c="${c:+$(docker inspect -f '{{.Name}}' "$c" 2>/dev/null | tr -d /)}"
+        printf '  %-28s pid %-8s %s MiB on %s\n' "${c:-host}" "$pid" "$mem" "${gpu:0:12}"
+      done
+}
+
+images() {
+  local id used
+  docker images "$IMAGE_REPO" --format '{{.Tag}} {{.ID}} {{.Size}} {{.CreatedSince}}' | sort -r \
+    | while read -r tag id size created; do
+        used="$(docker ps -a --filter label=devbox=1 --filter "ancestor=$id" --format '{{.Names}}' | paste -sd, -)"
+        printf '%-28s %s %8s  %-16s %s\n' "$IMAGE_REPO:$tag" "$id" "$size" "$created" "${used:+used by $used}"
+      done
+}
+
+# What prune removes that someone may still want: stopped containers (`devbox stop` keeps them),
+# finished jobs, and with --cache ($1 = 1) the cache volumes.
+prune_plan() {
+  local c
+  for c in $(docker ps -a --filter label=devbox=1 --filter status=exited --filter status=created --format '{{.Names}}'); do
+    echo "  stopped container $c ($(label "$c" devbox.project))"
+  done
+  for c in $(docker ps -a --filter label=devbox.job=1 --filter status=exited --format '{{.Names}}'); do
+    echo "  finished job $c (its log stays)"
+  done
+  [ "$1" = 0 ] || echo "  cache volumes devbox-cache-$(id -un) devbox-vscode-$(id -un) devbox-cursor-$(id -un)"
+  return 0
+}
+
+prune() {
+  local c stopped
+  stopped="$(docker ps -a --filter label=devbox=1 --filter status=exited --filter status=created --format '{{.Names}}')"
+  for c in $stopped; do docker rm "$c" >/dev/null && echo "devbox: removed stopped $c"; done
+  stopped="$(docker ps -a --filter label=devbox.job=1 --filter status=exited --format '{{.Names}}')"
+  for c in $stopped; do docker rm "$c" >/dev/null && echo "devbox: removed finished job $c"; done
+  # dated tags beyond the newest $KEEP_IMAGES; docker refuses to remove ones a container still uses
+  { docker images "$IMAGE_REPO" --format '{{.Tag}}' | grep -E '^[0-9]{8}-[0-9]{4}$' || true; } | sort -r \
+    | tail -n +"$((KEEP_IMAGES + 1))" | while read -r t; do
+        if docker rmi "$IMAGE_REPO:$t" >/dev/null 2>&1; then echo "devbox: removed image $IMAGE_REPO:$t"; fi
+      done
+  docker image prune -f --filter label=devbox.image=1 >/dev/null
+  for d in "$HOME"/.devbox/plugins/*/; do
+    [ -d "$d" ] || continue
+    docker inspect "$(basename "$d")" >/dev/null 2>&1 || { rm -rf "$d" && echo "devbox: removed stale $d"; }
+  done
+  for d in "$PROXY_DIR"/clients/*; do
+    [ -f "$d" ] || continue
+    docker inspect "$(basename "$d")" >/dev/null 2>&1 || { rm -f "$d" && echo "devbox: removed stale proxy client $(basename "$d")"; }
+  done
+  for d in "$HOME"/.devbox/mounts/*/; do
+    [ -d "$d" ] || continue; c="$(basename "$d")"
+    if ! docker inspect "$c" >/dev/null 2>&1 && rmdir "$d" 2>/dev/null; then echo "devbox: removed stale $d"; fi
+  done
+  if [ "${1:-}" = --cache ]; then
+    docker volume rm "devbox-cache-$(id -un)" "devbox-vscode-$(id -un)" "devbox-cursor-$(id -un)" >/dev/null && echo "devbox: removed cache volumes"
+  fi
+}
+
+# clean: every devbox container (projects, jobs, env builds, Telegram daemon, proxy), running or not,
+# every devbox image, and the proxy network. Volumes (conda, envs, caches) and ~/.claude stay.
+DEVBOX_KINDS="devbox devbox.job devbox.setup devbox.tg devbox.proxy"
+clean_containers() {
+  local k; for k in $DEVBOX_KINDS; do docker ps -a --filter "label=$k=1" --format '{{.Names}}'; done | sort -u
+}
+clean_images() {
+  { docker images "$IMAGE_REPO" --format '{{.Tag}}' | grep -vx '<none>' | sed "s|^|$IMAGE_REPO:|" || true
+    docker images -q --filter label=devbox.image=1 --filter dangling=true; } | sort -u
+}
+clean() {
+  local c i rc=0
+  for c in $(clean_containers); do
+    if docker rm -f "$c" >/dev/null; then echo "devbox: removed $c"; else rc=1; fi
+  done
+  for i in $(clean_images); do
+    if docker rmi "$i" >/dev/null; then echo "devbox: removed image $i"; else rc=1; fi
+  done
+  if docker network inspect "$PROXY_NET" >/dev/null 2>&1; then
+    docker network rm "$PROXY_NET" >/dev/null && echo "devbox: removed network $PROXY_NET" || rc=1
+  fi
+  rm -rf "$HOME"/.devbox/plugins/*/ "$PROXY_DIR"/clients/*
+  for d in "$HOME"/.devbox/mounts/*/; do rmdir "$d" 2>/dev/null || true; done
+  echo "devbox: volumes kept (conda, envs, caches): docker volume ls --filter label=devbox.volume=1; devbox build makes a new image"
+  return $rc
+}
+
+# reset: this project back to before its first `devbox up` (every session and job of it, by label).
+reset_containers() { docker ps -a --filter "label=devbox.project=$PROJECT" --format '{{.Names}}' | sort -u; }
+reset_volumes() {
+  docker volume ls -q --filter label=devbox.volume=1 --filter "label=devbox.project=$PROJECT" | sort -u
+  [ "$1" = 0 ] || ! docker volume inspect "devbox-conda-$(id -un)" >/dev/null 2>&1 || echo "devbox-conda-$(id -un)"
+}
+reset_files() {
+  local f; for f in "$PROJECT/.devbox.conf" "$PROJECT/.devbox" "$PROJECT/${SAMPLES_DEST:?}"; do
+    [ ! -e "$f" ] || echo "$f"; done
+  [ "$1" = 0 ] || [ ! -f "$GLOBAL_CONF" ] || echo "$GLOBAL_CONF"
+}
+reset() {
+  local c v f rc=0
+  for c in $(reset_containers); do
+    if docker rm -f "$c" >/dev/null; then echo "devbox: removed $c"; else rc=1; fi
+    rm -f "$PROXY_DIR/clients/$c"; gh_stop "$c"
+  done
+  for v in $(reset_volumes "$1"); do
+    if docker volume rm "$v" >/dev/null; then echo "devbox: removed volume $v"; else rc=1; fi
+    rm -f "$STATE_DIR/$v.setup"
+  done
+  while IFS= read -r f; do
+    [ -z "$f" ] || { rm -rf "$f" && echo "devbox: removed $f"; } || rc=1
+  done <<<"$(reset_files "$1")"
+  echo "devbox: kept the Claude login, Telegram, the image and caches; devbox up starts as the first time"
+  return $rc
+}

@@ -17,6 +17,11 @@ Everything is mounted at the **same absolute path** as on the host, and the cont
 | File ownership | Outputs are owned by you, not root. No `chown` afterwards. |
 
 ## 2. Components
+`devbox` itself is the help text (its header), the settings and the dispatch; the commands' code is in
+`lib/*.sh` by topic (`box`: the project's container and `up`; `fleet`; `samples`; `setup`: setup
+flags and roles; `tg`; `proxy`; `env`; `jobs`; `gh`; `doctor`). It sources them after the settings
+are read, so their constants (`TG_STATE`, `CONDA_VOL`, …) see the configuration. `wizard.sh` and
+`ide.sh` are sourced the same way.
 
 ```
 host                                         container  <project folder>[-<session>]

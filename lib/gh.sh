@@ -1,0 +1,34 @@
+# shellcheck shell=bash
+# devbox-gh: pull requests from the container, credentials on the host (GH_PR=on). Sourced by devbox.
+
+# --- devbox-gh: PRs from the container, credentials on the host (GH_PR=on) -----------------------
+# A detached host process per container (gh-mcp.py serve) runs git push and gh in the project folder
+# with your login; the container gets only its socket's folder, and Claude an MCP server
+# (devbox-gh-mcp bridge) that relays to it.
+gh_dir() { echo "$HOME/.devbox/gh/$1"; }
+gh_running() { command -v python3 >/dev/null && python3 -I "$DEVBOX_DIR/gh-mcp.py" ping "$(gh_dir "$1")/sock"; }
+gh_up() {
+  [ "$GH_PR" = on ] || return 0
+  local d t; d="$(gh_dir "$NAME")"
+  for t in python3 gh git; do
+    command -v $t >/dev/null || die "GH_PR=on needs $t on the host (devbox-gh runs there): install it, or GH_PR=off"
+  done
+  gh_running "$NAME" && return 0
+  mkdir -p "$d" "$PROJECT/.devbox/logs"; chmod 700 "$d"
+  # A watchdog loop starts the server again if it dies; the bridge in the container reconnects.
+  (cd "$PROJECT" || exit; setsid bash -c 'while :; do python3 -I "$0" serve --project "$1" --sock "$2" --branches "$3"
+    echo "$(date -Is) devbox-gh exited ($?), starting it again"; sleep 2; done' \
+    "$DEVBOX_DIR/gh-mcp.py" "$PROJECT" "$d/sock" "$GH_PUSH_BRANCHES" </dev/null >>"$PROJECT/.devbox/logs/gh.log" 2>&1 & echo $! > "$d/pid")
+  local _; for _ in $(seq 20); do gh_running "$NAME" && return 0; sleep 0.1; done
+  echo "devbox: devbox-gh didn't start: $PROJECT/.devbox/logs/gh.log" >&2
+}
+gh_stop() {
+  local d p=""; d="$(gh_dir "$1")"; [ ! -f "$d/pid" ] || p="$(cat "$d/pid")"
+  # setsid made the watchdog a process group leader: the group is it and its server.
+  if [ -n "$p" ] && grep -qs gh-mcp.py "/proc/$p/cmdline"; then kill -- "-$p"; fi
+  rm -rf "$d"
+}
+# A container made before GH_PR=on has no socket mount.
+gh_missing() {
+  [ "$GH_PR" = on ] && ! docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$NAME" | grep -q '^DEVBOX_GH_SOCK='
+}

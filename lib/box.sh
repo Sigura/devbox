@@ -1,0 +1,367 @@
+# shellcheck shell=bash
+# The project's container: its docker run arguments, Claude home and login, approvals, dotfiles, up. Sourced by devbox.
+
+exists()  { docker inspect "$NAME" >/dev/null 2>&1; }
+running() { [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = true ]; }
+# Your home (or /) is never a project: from there, devbox code/attach would start a container
+# with all of ~ mounted read-write. A new VS Code or ssh terminal opens in ~, so this is easy to hit.
+in_project() {
+  case "$PROJECT" in "$HOME"|/) die "$PROJECT is not a project folder: cd to the project first (cd ~/<project>); devbox ls lists the containers and their folders" ;; esac
+}
+need() {   # attach, sh, run…: a stopped or missing container is started first
+  in_project
+  running && return 0
+  echo "devbox: $NAME is not running; starting it" >&2
+  "$SELF" ${SESSION:+-s "$SESSION"} up >&2 || exit 1
+}
+# Without a prefix the name can clash (a "postgres" folder, two clones of ml2cv): never touch a
+# container that isn't this project's devbox.
+mine() {
+  exists || return 0
+  local owner; owner="$(docker inspect -f '{{index .Config.Labels "devbox.project"}}' "$NAME")"
+  [ "$owner" = "$PROJECT" ] || die "container '$NAME' belongs to ${owner:-something that is not a devbox}; set CONTAINER_NAME in $PROJECT/.devbox.conf or use -s NAME"
+}
+
+# Where Claude keeps history, sessions and login inside the container.
+claude_home() {
+  case "$CLAUDE_HOME" in
+    host)      echo "$HOME/.claude" ;;
+    devbox)    echo "$HOME/.claude-devbox/shared" ;;
+    container) echo "$HOME/.claude-devbox/$NAME" ;;
+    *) die "CLAUDE_HOME must be devbox, container or host" ;;
+  esac
+}
+
+# Appends the ~/.claude mounts to a: the Claude home, plus (outside host mode) what stays shared with
+# the host: settings, your CLAUDE.md, hooks, scripts, plugins, agents, commands, skills (read-only
+# with PROTECT_HOST, since the host runs them) and the Telegram state (writable).
+claude_mounts() {
+  local ch item ro
+  ch="$(claude_home)"; mkdir -p "$ch" "$HOME/.claude"
+  a+=(-v "$ch:$HOME/.claude")
+  if [ "$CLAUDE_HOME" = host ]; then
+    [ "$PROTECT_HOST" = 1 ] || return 0
+    for item in settings.json hooks scripts; do
+      [ -e "$HOME/.claude/$item" ] && a+=(-v "$HOME/.claude/$item:$HOME/.claude/$item:ro")
+    done
+  else
+    [ -f "$ch/.claude.json" ] || echo '{"hasCompletedOnboarding": true}' > "$ch/.claude.json"
+    mkdir -p "$HOME/.claude/channels"; a+=(-v "$HOME/.claude/channels:$HOME/.claude/channels")
+    for item in settings.json CLAUDE.md hooks scripts agents commands skills output-styles; do
+      ro=""; [ "$PROTECT_HOST" = 1 ] && ro=":ro"
+      [ -e "$HOME/.claude/$item" ] && a+=(-v "$HOME/.claude/$item:$HOME/.claude/$item$ro")
+    done
+    [ -f "$CLAUDE_LOGIN_ENV" ] && a+=(--env-file "$CLAUDE_LOGIN_ENV")
+  fi
+  [ -d "$HOME/.claude/plugins" ] || return 0
+  if [ "$PROTECT_HOST" = 1 ] && [ "$PROTECT_PLUGINS" = 1 ]; then
+    a+=(-v "$HOME/.claude/plugins:$HOME/.claude/plugins:ro")
+    # Plugins whose start writes their own dir (`bun install`) get a fresh private copy, so
+    # nothing a container writes reaches the plugin code the host runs.
+    local id src dst
+    for id in $PLUGINS_RW; do
+      src="$(plugin_path "$id")"; [ -n "$src" ] && [ -d "$src" ] || continue
+      dst="$HOME/.devbox/plugins/$NAME/${id%%@*}"
+      rm -rf "$dst"; mkdir -p "$(dirname "$dst")"; cp -a "$src" "$dst"
+      a+=(-v "$dst:$src")
+    done
+  elif [ "$CLAUDE_HOME" != host ]; then
+    a+=(-v "$HOME/.claude/plugins:$HOME/.claude/plugins")
+  fi
+}
+
+# Long-lived login for containers (CLAUDE_HOME devbox/container): `claude setup-token` in a one-off
+# container, then the token goes to $CLAUDE_LOGIN_ENV (mode 600), passed to every container.
+claude_login() {
+  need_image
+  echo "devbox: claude setup-token opens a login link; copy the token it prints at the end." >&2
+  docker run --rm -it --init --security-opt no-new-privileges --cap-drop ALL \
+    --cap-add SETUID --cap-add SETGID --cap-add CHOWN --cap-add KILL \
+    -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)" \
+    "$IMAGE" claude setup-token || true
+  local tok; read -r -s -p "  Paste the token (Enter to skip): " tok; echo >&2
+  [ -n "$tok" ] || { echo "devbox: no token saved; log in inside the container on first attach" >&2; return 0; }
+  mkdir -p "$(dirname "$CLAUDE_LOGIN_ENV")"
+  (umask 077; printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$tok" > "$CLAUDE_LOGIN_ENV")
+  echo "devbox: saved $CLAUDE_LOGIN_ENV; containers pick it up on the next devbox up/restart" >&2
+}
+
+# The env the containers activate (a path), or nothing.
+env_prefix() { if [[ $CONDA_ENV == /* ]]; then echo "$CONDA_ENV"; fi; }
+# The host's own conda install that PATH is (its base) or is in (under its envs/) → its folder.
+# devbox's conda is not one.
+host_conda_of() {
+  local p="${1%/}" r
+  [ ! -f "$(dirname "$p")/.devbox-env" ] || return 1   # an env devbox built (it may hold a conda package)
+  for r in "$p" "${p%/envs/*}"; do
+    [ "$r" != "$CONDA_ROOT" ] && { [ -e "$r/bin/conda" ] || [ -e "$r/condabin/conda" ]; } && { echo "$r"; return 0; }
+  done
+  return 1
+}
+
+# Appends to the caller's a the docker run args every container of this project shares (Claude's,
+# jobs, env setup): your user, the project and data at the same paths, conda, GPU, limits, firewall,
+# secrets. $1 = claude | job | setup (setup gets the env's folder writable and no GPU); $2 = the
+# container's name, which is also its identity at the proxy.
+box_args() {
+  local kind="$1" envp m r; envp="$(env_prefix)"
+  ! r="$(host_conda_of "${envp:-/nonexistent}")" || die "CONDA_ENV $envp is in your own conda ($r), which devbox never mounts: devbox up builds the project its own env"
+  a+=(--init --label devbox.project="$PROJECT"
+    --security-opt no-new-privileges --cap-drop ALL --pids-limit 8192 --shm-size "$SHM_SIZE"
+    -w "$PROJECT" -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)"
+    --cap-add SETUID --cap-add SETGID --cap-add CHOWN --cap-add KILL -e TERM=xterm-256color -e TZ="$(cat /etc/timezone 2>/dev/null || echo UTC)"
+    -e DEVBOX_PROJECT="$PROJECT" -e DEVBOX_CONDA_ROOT="$CONDA_ROOT" -e CONDA_PKGS_DIRS="$HOME/.cache/conda/pkgs"
+    -v "$PROJECT:$PROJECT"
+    -v "devbox-cache-$(id -un):$HOME/.cache")
+  case "$FIREWALL" in
+    1)     a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=1 -e DEVBOX_ALLOW_DOMAINS="$ALLOW_DOMAINS") ;;
+    proxy) proxy_up; a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=proxy); proxy_client "$2" ;;
+  esac
+  # devbox's own conda (never the host's), in its volume: written only by its install.
+  if [ "$kind" = conda ]; then a+=(-v "$CONDA_VOL:$CONDA_ROOT")
+  elif conda_ready; then a+=(-v "$CONDA_VOL:$CONDA_ROOT:ro"); fi
+  a+=(-e DEVBOX_CONDA_VOL="$CONDA_VOL")   # made with devbox's volumes (conda_stale)
+  # The env: devbox's (ENV_SETUP) in its volume, written by its build (and Claude with CONDA_MODE=rw);
+  # or a folder of yours.
+  if [ -z "$envp" ] || [ "$kind" = conda ]; then :
+  elif [ -n "$ENV_SETUP" ]; then
+    m="$(env_volume):$(dirname "$envp")"
+    if [ "$kind" = setup ] || { [ "$kind" = claude ] && [ "$CONDA_MODE" = rw ]; }; then a+=(-v "$m"); else a+=(-v "$m:ro"); fi
+  elif [ -d "$envp" ]; then
+    if [ "$kind" = claude ] && [ "$CONDA_MODE" = rw ]; then a+=(-v "$envp:$envp"); else a+=(-v "$envp:$envp:ro"); fi
+  fi
+  { [ "$kind" = claude ] || [ "$kind" = job ]; } && [ "$GPUS" != none ] && a+=(--gpus "$GPUS" -e NVIDIA_DRIVER_CAPABILITIES="$NVIDIA_CAPS")
+  [ -n "$MEMORY" ] && a+=(--memory "$MEMORY")
+  [ -n "$CPUS" ] && a+=(--cpus "$CPUS")
+  [ -n "$ENV_FILE" ] && a+=(--env-file "$ENV_FILE")
+  # Your git identity (name, email) from either place git reads it.
+  for m in "$HOME/.gitconfig" "$HOME/.config/git/config"; do [ -f "$m" ] && a+=(-v "$m:$m:ro"); done
+  # Signing keys never enter a container; GIT_SIGNING=off turns signing off there (git's env config).
+  [ "$GIT_SIGNING" = off ] && a+=(-e GIT_CONFIG_COUNT=2 -e GIT_CONFIG_KEY_0=commit.gpgsign -e GIT_CONFIG_VALUE_0=false
+    -e GIT_CONFIG_KEY_1=tag.gpgSign -e GIT_CONFIG_VALUE_1=false)
+  for m in "${RO_MOUNTS[@]}"; do [ -e "$m" ] || die "missing $m"; a+=(-v "$m:$m:ro"); done
+  for m in "${RW_MOUNTS[@]}"; do [ -e "$m" ] || die "missing $m"; a+=(-v "$m:$m"); done
+  if [ "$PROTECT_HOST" = 1 ]; then
+    # Git files the container could edit that later execute on the host outside the sandbox.
+    for m in "$PROJECT/.git/hooks" "$PROJECT/.git/config"; do
+      [ -e "$m" ] && a+=(-v "$m:$m:ro")
+    done
+  fi
+  return 0
+}
+
+# Bypass mode from CLAUDE_ARGS, and what answers the prompts Claude Code still shows (APPROVALS).
+bypass() { [[ " $CLAUDE_ARGS " == *" --dangerously-skip-permissions "* || " $CLAUDE_ARGS " == *bypassPermissions* ]]; }
+approvals() {
+  if [ "$APPROVALS" != auto ]; then echo "$APPROVALS"; elif bypass; then echo allow; else echo ask; fi
+}
+# The settings files Claude's container loads, for `devbox approvals`.
+claude_settings_files() {
+  echo "$HOME/.claude/settings.json"
+  echo "$PROJECT/.claude/settings.json"
+  echo "$PROJECT/.claude/settings.local.json"
+}
+# devbox-approve.py with the host's python3, else in the image (read-only mounts of what it reads).
+approve_py() {
+  if command -v python3 >/dev/null; then
+    DEVBOX_PROJECT="$PROJECT" python3 -I "$DEVBOX_DIR/devbox-approve.py" "$@"
+  else
+    local m=() f; for f in "$HOME/.claude" "$(claude_home)"; do [ -e "$f" ] && m+=(-v "$f:$f:ro"); done
+    docker run --rm --entrypoint python3 -e DEVBOX_PROJECT="$PROJECT" -e HOME="$HOME" -v "$PROJECT:$PROJECT:ro" "${m[@]}" "$IMAGE" \
+      -I /usr/local/bin/devbox-approve "$@"
+  fi
+}
+# What Claude in this project's container loads: devbox's own part, then the settings, hooks, skills,
+# commands, agents, MCP servers and CLAUDE.md files (devbox-approve.py inventory).
+inspect() {
+  local files=() rules
+  mapfile -t files < <(claude_settings_files)
+  case "$CLAUDE_RULES" in default) rules="devbox-rules.md, appended to the system prompt" ;; none) rules="none" ;; *) rules="$CLAUDE_RULES, appended" ;; esac
+  echo "devbox ($NAME):"
+  echo "  Claude: ${CLAUDE_ARGS:-(default mode)}$(bypass && echo ', bypass: no permission prompts but hook and ask-rule ones')"
+  echo "  Approvals: $(approvals) (PermissionRequest hook devbox-approve, managed settings: Claude can't change it)"
+  echo "  Claude home: CLAUDE_HOME=$CLAUDE_HOME ($(claude_home)); rules: $rules"
+  echo "  Network: FIREWALL=$FIREWALL${ALLOW_DOMAINS:+, ALLOW_DOMAINS=$ALLOW_DOMAINS}"
+  if [ "$GH_PR" = on ]; then echo "  MCP from devbox: devbox-gh (GH_PR=on, pushes to $GH_PUSH_BRANCHES)"; fi
+  echo
+  approve_py inventory --plugins "$HOME/.claude/plugins/installed_plugins.json" --project "$PROJECT" \
+    --claude-json "$(claude_home)/.claude.json" "${files[@]}"
+}
+approvals_audit() {
+  local mode files=() rc=0 out
+  mode="$(approvals)"; mapfile -t files < <(claude_settings_files)
+  echo "Claude: ${CLAUDE_ARGS:-(default mode)}"
+  case "$mode" in
+    allow) echo "Approvals: allow: devbox approves what Claude Code still asks, logged" ;;
+    deny)  echo "Approvals: deny: devbox refuses what Claude Code still asks, logged" ;;
+    ask)   echo "Approvals: ask: prompts wait for you (devbox attach / Telegram)" ;;
+  esac
+  bypass || echo "  not bypass mode: every command${CLAUDE_ARGS:+ outside the allow rules} is a prompt, and writes to .git/.claude too"
+  echo "What makes Claude Code ask, in the settings the container loads:"
+  out="$(approve_py audit --plugins "$HOME/.claude/plugins/installed_plugins.json" "${files[@]}")" || rc=1
+  [ -z "$out" ] || sed 's/^/  /' <<<"$out"
+  echo "  (plus Claude Code's own: flagged rm, AskUserQuestion)"
+  if [ -f "$PROJECT/.devbox/logs/approvals.log" ]; then
+    echo "Last answers (.devbox/logs/approvals.log):"; tail -n 10 "$PROJECT/.devbox/logs/approvals.log" | sed 's/^/  /'
+  fi
+  [ "$mode" = ask ] && echo "Set APPROVALS=allow (or deny) in .devbox.conf and devbox restart, so nothing waits for you."
+  return $rc
+}
+
+# DOTFILES: your shell and editor config, read-only at the same path, so the container can't change
+# what later runs on the host. Credentials, history and devbox's own state never go in, whatever the
+# list (or a symlink in it) says. Missing entries are skipped: one list in default.conf fits every machine.
+dotfile_secret() {
+  case "${1#"$HOME"/}" in
+    ""|"$HOME"|.config|.local|.local/share|.ssh|.ssh/*|.aws|.aws/*|.gnupg|.gnupg/*|.docker|.docker/*|.kube|.kube/*|\
+    .netrc|.git-credentials|.pgpass|.config/gh|.config/gh/*|.config/gcloud|.config/gcloud/*|.azure|.azure/*|\
+    .config/devbox|.config/devbox/*|.devbox|.devbox/*|.claude|.claude/*|.claude-devbox|.claude-devbox/*|\
+    .local/share/keyrings*|.local/share/atuin*|*history*|*histfile*) return 0 ;;
+  esac
+  return 1
+}
+dotfile_mounts() {
+  local f p
+  for f in "${DOTFILES[@]}"; do
+    if [[ $f == /* ]]; then p="${f%/}"; else p="$HOME/${f%/}"; fi
+    if dotfile_secret "$p" || dotfile_secret "$(readlink -f "$p")"; then
+      die "DOTFILES: $f holds credentials, history or devbox state; it stays out of the container"
+    fi
+    [ -e "$p" ] && a+=(-v "$p:$p:ro")
+  done
+  # What those rc files source from ~ comes too, read-only (a theme cloned to ~/powerlevel10k),
+  # except a sourced file that seems to set a secret: that one belongs in ENV_FILE.
+  local rc top ref
+  while read -r rc top ref; do
+    p="$HOME/$top"
+    if dotfile_secret "$(readlink -f "$p")" || dotfile_secret "$(readlink -f "$HOME/$ref")"; then continue; fi
+    if [ -f "$HOME/$ref" ] && grep -qsIE "$SECRET_RE" "$HOME/$ref"; then
+      echo "devbox: $rc sources ~/$ref, which seems to set a secret: not mounted (secrets go in ENV_FILE)" >&2; continue
+    fi
+    a+=(-v "$p:$p:ro"); echo "devbox: ~/$top read-only too: $rc sources it" >&2
+  done < <(dotfile_unmounted)
+  return 0
+}
+SECRET_RE='(TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|ACCESS_KEY)[A-Za-z0-9_]*='
+
+
+# What the DOTFILES rc files source from your home (source ~/X, . "$HOME/X") that exists here but isn't
+# in DOTFILES (powerlevel10k cloned to ~/powerlevel10k, ~/.p10k.zsh): "rcfile top path" lines, one per
+# folder or file directly under ~ (top), with the sourced path (relative to ~).
+dotfile_unmounted() {
+  local f p ref top e ok seen=" "
+  for f in "${DOTFILES[@]}"; do
+    if [[ $f == /* ]]; then p="${f%/}"; else p="$HOME/${f%/}"; fi
+    [ -f "$p" ] || continue
+    while read -r ref; do
+      [ -n "$ref" ] && [ -e "$HOME/$ref" ] || continue
+      top="${ref%%/*}"; ok=0
+      for e in "${DOTFILES[@]}"; do
+        e="${e%/}"; e="${e#"$HOME"/}"
+        if [ "$ref" = "$e" ] || [[ $ref == "$e"/* ]]; then ok=1; break; fi
+      done
+      [ "$ok" = 1 ] || dotfile_secret "$HOME/$top" || [[ $seen == *" $top "* ]] || { seen+="$top "; echo "$f $top $ref"; }
+    done < <(grep -oE '(^|[;&|[:space:]])(source|\.)[[:space:]]+["'\'']?(~|\$HOME|\$\{HOME\})/[^[:space:]"'\'';)]+' "$p" 2>/dev/null \
+               | sed -E 's#.*(~|\$HOME|\$\{HOME\})/##')
+  done
+}
+
+# Your git config signs commits, but the keys stay on the host: say so once per container start.
+git_signing_note() {
+  [ "$GIT_SIGNING" = host ] && command -v git >/dev/null || return 0
+  [ "$(git -C "$PROJECT" config --bool commit.gpgsign 2>/dev/null)" = true ] || return 0
+  { echo "devbox: your git config signs commits (commit.gpgsign), but signing keys never enter the container,"
+    echo "        so commits made there fail. Commit on the host, or set GIT_SIGNING=off in .devbox.conf"
+    echo "        (unsigned commits in containers only) and devbox restart."; } >&2
+}
+
+# WSL2: Docker refuses the rslave live-mount bind (up) when / is a private mount, which it is without systemd.
+on_wsl() { [[ "$(uname -r)" == *[Mm]icrosoft* ]]; }
+PROPAGATION_FIX="[boot] systemd=true in /etc/wsl.conf, then wsl --shutdown (or sudo mount --make-rshared / after each start)"
+
+# A container made with another conda or env (devbox mounted the host's, or a host folder, before) → 0.
+conda_stale() {
+  local e; e="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$NAME" 2>/dev/null || true)"
+  { grep -q '^DEVBOX_CONDA_ROOT=' <<<"$e" && ! grep -qxF "DEVBOX_CONDA_ROOT=$CONDA_ROOT" <<<"$e"; } \
+    || { grep -q '^DEVBOX_CONDA_ROOT=' <<<"$e" && ! grep -qxF "DEVBOX_CONDA_VOL=$CONDA_VOL" <<<"$e"; } \
+    || { grep -q '^DEVBOX_CONDA_ENV=' <<<"$e" && ! grep -qxF "DEVBOX_CONDA_ENV=$CONDA_ENV" <<<"$e"; }
+}
+
+up() {
+  [ ${#REST[@]} -eq 0 ] || die "$cmd: unexpected ${REST[*]}"
+  in_project
+  conda_migrate
+  exists || role_apply
+  fill_samples
+  local resume="$RESUME"
+  [ "$REBUILD" = 0 ] || [ -n "$ENV_SETUP" ] || die "--rebuild: this project has no ENV_SETUP to build its env with (devbox up --conda-env new sets one)"
+  if exists && [ ${#REMOUNT[@]} -gt 0 ]; then
+    echo "devbox: $NAME has no mount for the samples in ${REMOUNT[*]}: restarting it with them (Claude continues)" >&2
+    docker rm -f "$NAME" >/dev/null; resume="${RESUME:---continue}"
+  elif exists && [ "$REBUILD" = 1 ]; then   # the env is mounted read-only: it is built with no container on it
+    echo "devbox: rebuilding the env of $NAME and restarting it (Claude continues)" >&2
+    docker rm -f "$NAME" >/dev/null; resume="${RESUME:---continue}"
+  elif exists && conda_stale; then
+    echo "devbox: $NAME was made with another conda or env: restarting it with devbox's conda and env ${CONDA_ENV:-(none)} (Claude continues)" >&2
+    docker rm -f "$NAME" >/dev/null; resume="${RESUME:---continue}"
+  fi
+  # A stopped container is started anyway: when its image, env or firewall is behind, it is made
+  # again instead (Claude continues). A running one isn't interrupted, only told about it.
+  if exists && ! running; then
+    need_image
+    local why="" fw
+    fw="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$NAME" | sed -n 's/^DEVBOX_FIREWALL=//p')"
+    if [ "$(docker inspect -f '{{.Image}}' "$NAME")" != "$(docker image inspect -f '{{.Id}}' "$IMAGE")" ]; then why="an older image"
+    elif ! env_current; then why="an env older than $(env_files)"
+    elif [ "${fw:-0}" != "$FIREWALL" ]; then why="FIREWALL=${fw:-0} (now $FIREWALL)"
+    elif gh_missing; then why="no devbox-gh (now GH_PR=on)"; fi
+    if [ -n "$why" ]; then
+      echo "devbox: $NAME was made with $why: making it again (Claude continues)" >&2
+      docker rm -f "$NAME" >/dev/null; resume="${RESUME:---continue}"
+    fi
+  fi
+  gh_up
+  if exists; then
+    running || docker start "$NAME" >/dev/null
+    env_current || {
+      echo "devbox: warning: $(env_files) changed since the env was built; $NAME still runs the old env." >&2
+      echo "devbox: to build it again and restart (Claude continues): devbox ${SESSION:+-s $SESSION }up --rebuild" >&2; }
+    ! gh_missing || echo "devbox: GH_PR=on, but $NAME was made without devbox-gh: devbox ${SESSION:+-s $SESSION }restart gives it (Claude continues)" >&2
+    echo "devbox: $NAME is up — devbox ${SESSION:+-s $SESSION }attach"; return
+  fi
+  need_image
+  [ "$REBUILD" = 0 ] || env_setup
+  env_ready
+  mkdir -p "$LIVE_DIR"
+
+  local a=(run -d --name "$NAME" --hostname "$NAME" --label devbox=1 --label devbox.session="$SESSION"
+    -e CLAUDE_CONFIG_DIR="$HOME/.claude" -e DEVBOX_CONDA_ENV="$CONDA_ENV"
+    -e DEVBOX_TG_BOT="$TG_BOT" -e DEVBOX_CLAUDE_ARGS="$CLAUDE_ARGS" -e DEVBOX_RESUME="$resume" -e DEVBOX_SHELL="$LOGIN_SHELL"
+    -e DEVBOX_APPROVALS="$(approvals)" -e DEVBOX_BYPASS="$(bypass && echo 1 || echo 0)"
+    -v "devbox-vscode-$(id -un):$HOME/.vscode-server" -v "devbox-cursor-$(id -un):$HOME/.cursor-server"
+    -e DEVBOX_IDE_EXTENSIONS="$(ide_wanted | paste -sd' ' -)" --label devcontainer.metadata="$(ide_metadata)"
+    --mount "type=bind,src=$LIVE_DIR,dst=/mnt/devbox,bind-propagation=rslave")
+  box_args claude "$NAME"
+  local p; for p in "${PORTS[@]}"; do a+=(-p "$p"); done
+  claude_mounts
+  dotfile_mounts
+
+  if tg_wanted; then tg_up; a+=(-e TG_DAEMON_EXTERNAL=1)
+  elif [ -n "$TG_BOT" ] && [ "$TG_DAEMON" != off ]; then
+    echo "devbox: TG_BOT=$TG_BOT isn't set up yet, so this project has no Telegram: devbox tg setup (it offers your existing pairing)" >&2
+  fi
+  [ "$GH_PR" != on ] || a+=(-e DEVBOX_GH_SOCK="$(gh_dir "$NAME")/sock" -v "$(gh_dir "$NAME"):$(gh_dir "$NAME")")
+  git_signing_note
+  case "$CLAUDE_RULES" in
+    default) ;;
+    none) a+=(-e DEVBOX_RULES=none) ;;
+    *) [ -f "$CLAUDE_RULES" ] || die "CLAUDE_RULES: no file $CLAUDE_RULES"
+       a+=(-e DEVBOX_RULES="$CLAUDE_RULES" -v "$CLAUDE_RULES:$CLAUDE_RULES:ro") ;;
+  esac
+
+  local err; err="$(docker "${a[@]}" "$IMAGE" 2>&1 >/dev/null)" || {
+    echo "$err" >&2
+    [[ $err != *"not a shared or slave mount"* ]] || die "the live mounts (/mnt/devbox) need a shared mount: $PROPAGATION_FIX"
+    exit 1; }
+  echo "devbox: started $NAME — devbox ${SESSION:+-s $SESSION }attach"
+}
