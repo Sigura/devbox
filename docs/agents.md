@@ -40,6 +40,59 @@ They're less suited: closed source, a younger CLI, or the same shape as one abov
 *To verify* for all of them: exact flags, the config keys for extra instructions, and the domains
 their login and API use.
 
+## Open source: agents and models
+Claude Code is closed source and talks only to Anthropic. The question has two halves: an
+open-source **agent** (the CLI loop that reads files, runs commands and calls tools), and
+open-weight **models** behind it. Any open agent above can also use a hosted model; only the second
+half keeps everything on the workstation.
+
+**Open-source agents** (licenses *to verify*):
+
+| Agent | License | Shape | Fit for devbox |
+|---|---|---|---|
+| Codex CLI | Apache-2.0 | terminal TUI + `exec` | good: MCP, `AGENTS.md`, bypass flag; best with OpenAI models, others through config |
+| Gemini CLI | Apache-2.0 | terminal TUI + `-p` | good: MCP, `--yolo`; Gemini-first, other models through forks (Qwen Code) |
+| Qwen Code | Apache-2.0 | a Gemini CLI fork for Qwen models / OpenAI-compatible APIs | good for local models, same shape as Gemini CLI |
+| OpenCode | MIT | TUI + HTTP server API + `run` | very good: any provider (Anthropic, OpenAI, local OpenAI-compatible), MCP, `AGENTS.md`; the server API suits Telegram |
+| Aider | Apache-2.0 | terminal chat, git-first | fair: any model through litellm, auto-commits; weak MCP and tool use, no events |
+| Goose | Apache-2.0 | CLI sessions + recipes | good: MCP-native, any provider |
+| OpenHands | MIT | agent server + web UI + headless CLI; runs its own sandbox containers | poor here: it wants a docker socket (an invariant forbids it), or its own runtime outside devbox |
+| Cline / Roo Code / Kilo Code | Apache-2.0 | VS Code extensions (Cline also has a CLI) | already possible: they run in the attached VS Code window, inside the container, with devbox's sandbox and network; no Telegram |
+| Continue | Apache-2.0 | VS Code/JetBrains extension + CLI | same as Cline |
+| Crush (Charm) | source-available (FSL, *to verify*) | terminal TUI | fair: any provider, MCP; licensing to check |
+
+**Local models on the workstation's GPUs.** devbox already runs GPU jobs, so a model server can
+be one more devbox service, next to `devbox-proxy` and `devbox-tg`:
+- **Server:** vLLM, SGLang, llama.cpp `server` or Ollama, giving an OpenAI-compatible
+  `/v1/chat/completions` with tool calling. It runs in a `devbox-llm` container on `devbox-net`
+  with `--gpus` and the weights in a volume.
+- **Agents** point at `http://devbox-llm:8000/v1` (OpenCode, Codex, Qwen Code, Goose, Aider,
+  Cline, Continue all take a base URL). With `FIREWALL=proxy`, that's the only host a project's
+  container needs: no code, data or prompts leave the machine. This lifts the README's rule that
+  patient data must be anonymised before Claude reads it, as far as the model is concerned (still
+  check the agent's telemetry and turn it off).
+- **Models** suited to agentic coding with tool calls (sizes and VRAM *to verify* at the time):
+  - Qwen3-Coder (the 30B-A3B MoE fits one 48 GB GPU quantised; larger ones need several);
+  - gpt-oss-20b/120b;
+  - DeepSeek-V3.x / GLM-4.x and Kimi-K2 (large, many GPUs);
+  - Devstral (small, Mistral).
+  
+  A workstation with two RTX A6000 (2×48 GB) runs the 20–35B class well. The largest ones belong
+  on a server.
+- **Trade-off:** today's open models are behind Claude on long agentic tasks (multi-file refactors,
+  long tool chains), and a GPU serving the model isn't free for training. Good uses: work on
+  sensitive data, offline work, and cheap bulk jobs (docstrings, test scaffolds, data-cleaning
+  scripts).
+
+**What devbox would add for it:**
+- `LLM=local` with `LLM_MODEL=…`: `devbox llm up|down|status|logs` manages the server container
+  (weights pulled once into a `devbox-llm-<you>` volume; Hugging Face on the allowlist only for that
+  pull).
+- The agent adapters get `agent_model local`: the base URL, the model name and no API key.
+- `devbox doctor` checks GPU memory and that the server answers. `devbox inspect` shows which
+  model the agent talks to.
+- `devbox job` stays as it is: a full run can use the same local server (`--gpus` permitting).
+
 ## How devbox could run them
 **One setting:** `AGENT=claude|codex|gemini|opencode` (machine or project), default `claude`.
 Everything Claude-specific goes behind a small **adapter** per agent, a bash file
@@ -93,8 +146,12 @@ changes or breaks.
 3. **Telegram for non-Claude agents:** typed prompts in, the plugin as an MCP server for replies,
    status from `notify` (one PR).
 4. **OpenCode** through its server API, if a tmux-free path is wanted; Gemini CLI similar to Codex.
+5. **Local models:** `devbox-llm` (vLLM or llama.cpp) on `devbox-net`, and `LLM=local` for the
+   adapters: an open agent with an open model, with nothing leaving the workstation.
 
 ## Open questions
+- Is a fully local setup (open agent + open model on the GPUs) wanted for sensitive data, and on
+  which GPUs (shared with training)?
 - Which agent matters first: Codex, Gemini, or OpenCode with Anthropic models?
 - Install agents into a volume (proposed), or a second image tag per agent?
 - Is Telegram needed for the other agents from the start, or only the terminal and VS Code first?
