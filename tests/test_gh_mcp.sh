@@ -128,6 +128,11 @@ has "up: only the socket's folder mounted" "$run" "-v $d:$d "
 python3 -I "$GHMCP" ping "$d/sock" && ok "up: server running" || fail "up: server running"
 eq "up: folder yours only" "$(stat -c %a "$d")" 700
 pid="$(cat "$d/pid")"
+"$DEVBOX" restart >/dev/null 2>&1 || fail "restart with GH_PR=on"
+for _ in $(seq 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+! kill -0 "$pid" 2>/dev/null && ok "restart: old server stopped" || fail "restart: old server stopped"
+python3 -I "$GHMCP" ping "$d/sock" && ok "restart: new server running" || fail "restart: new server running"
+pid="$(cat "$d/pid")"
 "$DEVBOX" down >/dev/null 2>&1
 for _ in $(seq 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
 ! kill -0 "$pid" 2>/dev/null && ok "down: server stopped" || fail "down: server stopped"

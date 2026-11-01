@@ -2209,7 +2209,7 @@ case "$cmd" in
     ux "$NAME" tmux new-window -d -n "job-$ts" -c "$PROJECT" \
       bash -c "bash -lc $(printf '%q' "$(printf '%q ' "$@") 2>&1 | tee $(printf '%q' "$log")"); exec bash -l"
     echo "devbox: job-$ts started, log: $log" ;;
-  restart) docker rm -f "$NAME" >/dev/null 2>&1 || true; RESUME="${RESUME:---continue}"; up ;;
+  restart) docker rm -f "$NAME" >/dev/null 2>&1 || true; gh_stop "$NAME"; RESUME="${RESUME:---continue}"; up ;;
   job)     case "${1:-}" in
              logs) shift; job_logs "$@" ;;
              stop) shift; job_stop "$@" ;;
