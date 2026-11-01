@@ -19,7 +19,7 @@ import { z } from 'zod'
 import { Bot, InlineKeyboard, InputFile, type Context } from 'grammy'
 import type { ReactionTypeEmoji } from 'grammy/types'
 import { randomBytes } from 'crypto'
-import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, statSync, renameSync, realpathSync, chmodSync, openSync, closeSync, existsSync } from 'fs'
+import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, statSync, renameSync, realpathSync, chmodSync, openSync, closeSync, existsSync, readSync } from 'fs'
 import { homedir, hostname, tmpdir } from 'os'
 import { execFileSync, spawn, spawnSync } from 'child_process'
 import { connect, type Socket } from 'net'
@@ -768,6 +768,10 @@ type Turn = {
   finished: Set<string>
   files: Set<string>
   waiting?: string
+  // Claude's todo list (TodoWrite): "3/7 · Writing tests".
+  todo?: string
+  // Started by a prompt Claude Code made itself (a background task ended), not by a message.
+  auto: boolean
   replied: boolean
   // A reply landed below the status message; the next tool call reposts it under the reply.
   stale: boolean
@@ -789,7 +793,8 @@ const BRIDGE_SECRET = randomBytes(16).toString('hex')
 const STATUS_DELAY_MS = 8000
 const STATUS_EDIT_MS = 3000
 const STATUS_TICK_MS = 15_000
-const TURN_MAX_MS = 60 * 60_000
+const TURN_MAX_MS = 4 * 60 * 60_000
+const TRANSCRIPT_TAIL = 256 << 10
 const CONTEXT_WARN_PCT = 85
 const EDITING_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 // Permission prompts are relayed already; idle_prompt follows every finished turn.
@@ -839,10 +844,56 @@ function statusText(t: Turn): string {
   const running = [...t.running.values()]
   const now = t.waiting
     ?? (running.length ? `⚙️ ${running[running.length - 1]}${running.length > 1 ? ` (+${running.length - 1} more)` : ''}` : '💭 Thinking')
-  return `${now}\n${clock(Date.now() - t.started)} · ${plural(t.tools, 'tool')}${t.failed ? ` · ${t.failed} failed` : ''}`
+  const said = lastSaid()
+  return [
+    ...(t.todo ? [`📋 ${t.todo}`] : []),
+    ...(said ? [`💬 ${said}`] : []),
+    now,
+    `${clock(Date.now() - t.started)} · ${plural(t.tools, 'tool')}${t.failed ? ` · ${t.failed} failed` : ''}`,
+  ].join('\n')
 }
 
-function startTurn(chat_id: string): void {
+function todoProgress(input: Record<string, unknown>): string | undefined {
+  const todos = Array.isArray(input.todos) ? input.todos as Record<string, unknown>[] : []
+  if (!todos.length) return undefined
+  const done = todos.filter(x => x.status === 'completed').length
+  const cur = todos.find(x => x.status === 'in_progress')
+  const what = cur && (str(cur.activeForm) ?? str(cur.content))
+  return `${done}/${todos.length}${what ? ` · ${oneLine(what, 60)}` : ''}`
+}
+
+// The last thing Claude wrote this turn, from the transcript's tail: what it says it is doing.
+function lastSaid(): string | undefined {
+  if (!hookSession) return undefined
+  let text: string
+  try {
+    const fd = openSync(hookSession.transcript, 'r')
+    try {
+      const size = statSync(hookSession.transcript).size
+      const len = Math.min(size, TRANSCRIPT_TAIL)
+      const buf = Buffer.alloc(len)
+      readSync(fd, buf, 0, len, size - len)
+      text = buf.toString('utf8')
+    } finally {
+      closeSync(fd)
+    }
+  } catch {
+    return undefined
+  }
+  for (const line of text.trimEnd().split('\n').reverse()) {
+    let entry: any
+    try { entry = JSON.parse(line) } catch { continue }
+    if (entry.isSidechain) continue
+    // A prompt before any text means Claude hasn't said anything this turn yet.
+    if (entry.type === 'user' && typeof entry.message?.content === 'string') return undefined
+    if (entry.type !== 'assistant' || !Array.isArray(entry.message?.content)) continue
+    const said = entry.message.content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join(' ').trim()
+    if (said) return oneLine(said.split(/(?<=[.!?:])\s+(?=\S)/).filter(Boolean).pop() ?? said, 120)
+  }
+  return undefined
+}
+
+function startTurn(chat_id: string, auto = false): void {
   if (turn && Date.now() - turn.started < TURN_MAX_MS) {
     // Nothing has happened yet, so this is the same prompt (or a batch of them).
     if (turn.tools === 0 && turn.running.size === 0 && turn.msgId == null) return
@@ -852,7 +903,7 @@ function startTurn(chat_id: string): void {
   if (turn) abandonTurn(turn)
   turn = {
     chat_id, started: Date.now(), tools: 0, failed: 0, running: new Map(), finished: new Set(), files: new Set(),
-    replied: false, stale: false, queued: 0, sentAt: 0, sending: false, base: gitSnapshot(),
+    auto, replied: false, stale: false, queued: 0, sentAt: 0, sending: false, base: gitSnapshot(),
   }
 }
 
@@ -1239,6 +1290,7 @@ function onToolEvent(d: HookEvent): void {
     if (!t || t.finished.delete(id)) return
     repostIfStale(t)
     t.running.set(id, toolLabel(name, input))
+    if (name === 'TodoWrite') t.todo = todoProgress(input) ?? t.todo
     t.waiting = prompt ? '❓ Waiting for an answer' : undefined
     if (!prompt && !typingTimers.has(t.chat_id)) startTyping(t.chat_id)
   } else {
@@ -1275,7 +1327,7 @@ function onStop(d: HookEvent): void {
   ].join(' · ')
   if (!t.sending) void finalizeStatus(t)
 
-  if (!t.replied) {
+  if (!t.replied && !t.auto) {
     const last = str(d.last_assistant_message)
     send(t.chat_id, `${escapeHtml(t.final)}\nNo reply was sent to Telegram.${last ? `\n${quote(last)}` : ''}`, 'turn summary')
   }
@@ -1306,7 +1358,11 @@ function onPrompt(d: HookEvent): void {
   }
   // Prompts Claude Code generates itself (task notifications, subagent
   // reports) are tag-wrapped; only plain text means someone typed in the terminal.
-  if (prompt.trimStart().startsWith('<')) return
+  // Work they start for a Telegram conversation gets a status message too.
+  if (prompt.trimStart().startsWith('<')) {
+    if (remoteChat && !turn) startTurn(remoteChat, true)
+    return
+  }
   remoteChat = undefined
   if (turn && turn.tools === 0 && turn.msgId == null) {
     clearTurnTimers(turn)
