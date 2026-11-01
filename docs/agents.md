@@ -133,6 +133,9 @@ ask). `devbox approvals`/`inspect` report per agent.
 - **OpenCode** is the cleanest case: its server API takes prompts and streams events, so a small
   daemon adapter could drive it without tmux paste at all.
 
+**Claude Code itself with another model:** see [llm.md](llm.md) (`LLM_URL`): Claude Code
+talks to any Anthropic-compatible endpoint, such as LiteLLM in front of a local vLLM.
+
 **Model choice inside OpenCode:** OpenCode can use Anthropic models too, with an API key. That
 gives a second, open-source client for the same models, a useful fallback when Claude Code itself
 changes or breaks.

@@ -171,6 +171,30 @@ approve_py() {
       -I /usr/local/bin/devbox-approve "$@"
   fi
 }
+# LLM_URL: Claude Code talks to that endpoint instead of Anthropic. Its host is resolved here, on the
+# host (proxy-mode containers have no DNS), pinned with --add-host, and the firewall lets that one
+# address and port through directly: the proxy only does 80/443, and the endpoint is often plain HTTP.
+llm_args() {
+  [ -n "$LLM_URL" ] || return 0
+  local re='^(https?)://([^/:]+)(:([0-9]+))?(/.*)?$'   # in a variable: extglob would read ?( as a pattern
+  [[ $LLM_URL =~ $re ]] || die "LLM_URL must be http(s)://HOST[:PORT][/PATH], got: $LLM_URL"
+  local scheme="${BASH_REMATCH[1]}" host="${BASH_REMATCH[2]}" port="${BASH_REMATCH[4]}" ip
+  port="${port:-$([ "$scheme" = https ] && echo 443 || echo 80)}"
+  if [ "$host" = host.docker.internal ]; then
+    a+=(--add-host host.docker.internal:host-gateway)
+    ip="$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || true)"
+    [ "$FIREWALL" != proxy ] || ip="$(docker network inspect "$PROXY_NET" -f '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || true)"
+  elif [[ $host =~ ^[0-9.]+$ ]]; then ip="$host"
+  else
+    ip="$(getent ahostsv4 "$host" 2>/dev/null | awk 'NR == 1 {print $1}')"
+    [ -n "$ip" ] && a+=(--add-host "$host:$ip")
+  fi
+  [ -n "$ip" ] || die "LLM_URL: can't resolve $host on this machine"
+  a+=(-e ANTHROPIC_BASE_URL="$LLM_URL" -e DEVBOX_LLM_ALLOW="$ip:$port")
+  [ -z "$LLM_MODEL" ] || a+=(-e ANTHROPIC_MODEL="$LLM_MODEL" -e ANTHROPIC_SMALL_FAST_MODEL="${LLM_SMALL_MODEL:-$LLM_MODEL}")
+  [ "$FIREWALL" != proxy ] || a+=(-e NO_PROXY="localhost,127.0.0.1,$host" -e no_proxy="localhost,127.0.0.1,$host")
+}
+
 # What Claude in this project's container loads: devbox's own part, then the settings, hooks, skills,
 # commands, agents, MCP servers and CLAUDE.md files (devbox-approve.py inventory).
 inspect() {
@@ -183,6 +207,8 @@ inspect() {
   echo "  Claude home: CLAUDE_HOME=$CLAUDE_HOME ($(claude_home)); rules: $rules"
   echo "  Network: FIREWALL=$FIREWALL${ALLOW_DOMAINS:+, ALLOW_DOMAINS=$ALLOW_DOMAINS}"
   if [ "$GH_PR" = on ]; then echo "  MCP from devbox: devbox-gh (GH_PR=on, pushes to $GH_PUSH_BRANCHES)"; fi
+  if [ -n "$LLM_URL" ]; then echo "  Model: ${LLM_MODEL:-(the endpoint default)} at $LLM_URL (LLM_URL), not Anthropic"
+  else echo "  Model: Anthropic (Claude Code's default, or --model in CLAUDE_ARGS)"; fi
   echo
   approve_py inventory --plugins "$HOME/.claude/plugins/installed_plugins.json" --project "$PROJECT" \
     --claude-json "$(claude_home)/.claude.json" "${files[@]}"
@@ -351,6 +377,7 @@ up() {
     echo "devbox: TG_BOT=$TG_BOT isn't set up yet, so this project has no Telegram: devbox tg setup (it offers your existing pairing)" >&2
   fi
   [ "$GH_PR" != on ] || a+=(-e DEVBOX_GH_SOCK="$(gh_dir "$NAME")/sock" -v "$(gh_dir "$NAME"):$(gh_dir "$NAME")")
+  llm_args
   git_signing_note
   case "$CLAUDE_RULES" in
     default) ;;

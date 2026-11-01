@@ -339,6 +339,11 @@ GH_PR=off                # on: Claude pushes branches and opens/updates PRs of t
                          # through devbox-gh, an MCP server on the host using your gh login and git
                          # credentials (gh-mcp.py); none of them enter the container
 GH_PUSH_BRANCHES="feat/* fix/* claude/*"   # branches devbox-gh may push (never master, main, the default branch)
+LLM_URL=""               # another model behind Claude Code: an Anthropic-compatible endpoint (a LiteLLM gateway in
+                         # front of vLLM, a GPU server, a hosted API), e.g. http://gpu-box:4000; its key goes in
+                         # ENV_FILE as ANTHROPIC_AUTH_TOKEN. Empty: Anthropic (docs/llm.md)
+LLM_MODEL=""             # the model name the endpoint knows, for Claude's main and background work
+LLM_SMALL_MODEL=""       # a smaller one for background work (titles, summaries); default LLM_MODEL
 GIT_SIGNING=host         # host: your git config as is (signed commits fail in containers: no keys there);
                          # off: commit.gpgsign/tag.gpgSign false in containers only
 DOTFILES=()              # your shell/editor config, read-only at the same path: paths relative to ~ (or absolute),

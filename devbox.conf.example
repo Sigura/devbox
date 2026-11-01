@@ -53,6 +53,9 @@ ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com
 # GH_PR=on                      # devbox-gh: Claude pushes feature branches and opens/updates PRs through
 #                               # a server on the host with your gh login (docs/gh.md); default: off
 # GH_PUSH_BRANCHES="feat/* fix/* claude/*"   # branches it may push (never master/main/default)
+# LLM_URL=http://host.docker.internal:4000   # another model behind Claude Code: an Anthropic-compatible
+#                               # endpoint (e.g. LiteLLM in front of vLLM); key: ANTHROPIC_AUTH_TOKEN in ENV_FILE (docs/llm.md)
+# LLM_MODEL=local-coder         # its model name; LLM_SMALL_MODEL for background work (default: LLM_MODEL)
 # GIT_SIGNING=off               # your git config signs commits: turn signing off in containers only
 #                               # (keys never enter them); default host = your config as is
 # ROLE=none                     # an empty folder's first `up` adds no agent template (default ml; --role on up)

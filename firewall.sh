@@ -14,6 +14,10 @@ reject_rest() {
 iptables -F OUTPUT
 iptables -A OUTPUT -o lo -j ACCEPT    # also Docker's DNS at 127.0.0.11 (container names)
 iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+# LLM_URL: the one model endpoint, by address and port (devbox resolved it on the host)
+if [ -n "${DEVBOX_LLM_ALLOW:-}" ]; then
+  iptables -A OUTPUT -d "${DEVBOX_LLM_ALLOW%:*}" -p tcp --dport "${DEVBOX_LLM_ALLOW##*:}" -j ACCEPT
+fi
 
 if [ "${DEVBOX_FIREWALL:-}" = proxy ]; then
   : "${DEVBOX_PROXY_NET:?}"

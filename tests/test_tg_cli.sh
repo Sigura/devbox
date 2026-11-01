@@ -123,6 +123,23 @@ eq "signing off: no notice" "$(grep -c 'signs commits' <<<"$out" || true)" 0
 eq "signing: host file untouched" "$(git config -f "$HOME/.gitconfig" commit.gpgsign)" true
 sed -i '/^GIT_SIGNING=/d' .devbox.conf; rm "$HOME/.gitconfig"
 
+# LLM_URL: Claude Code gets the endpoint and models; the host is pinned and its one port let through.
+printf 'LLM_URL=http://localhost:4000\nLLM_MODEL=local-coder\n' >> .devbox.conf
+: > "$STUB_LOG"; "$DEVBOX" up >/dev/null 2>&1; prj="$(grep -- '--name proj ' "$STUB_LOG")"
+has "llm: endpoint" "$prj" "-e ANTHROPIC_BASE_URL=http://localhost:4000 "
+has "llm: model" "$prj" "-e ANTHROPIC_MODEL=local-coder -e ANTHROPIC_SMALL_FAST_MODEL=local-coder "
+has "llm: host pinned" "$prj" "--add-host localhost:127.0.0.1 "
+has "llm: firewall opening" "$prj" "-e DEVBOX_LLM_ALLOW=127.0.0.1:4000 "
+sed -i 's#^LLM_URL=.*#LLM_URL=https://10.1.2.3/v1#' .devbox.conf
+: > "$STUB_LOG"; "$DEVBOX" up >/dev/null 2>&1; prj="$(grep -- '--name proj ' "$STUB_LOG")"
+has "llm: an address, default https port" "$prj" "-e DEVBOX_LLM_ALLOW=10.1.2.3:443 "
+eq "llm: an address needs no pin" "$(grep -c -- '--add-host' <<<"$prj" || true)" 0
+sed -i 's#^LLM_URL=.*#LLM_URL=gpu-box:4000#' .devbox.conf
+has "llm: a bad URL refused" "$("$DEVBOX" up 2>&1 || true)" "LLM_URL must be http(s)://HOST[:PORT][/PATH]"
+sed -i '/^LLM_/d' .devbox.conf
+: > "$STUB_LOG"; "$DEVBOX" up >/dev/null 2>&1
+eq "llm: none by default" "$(grep -c ANTHROPIC_BASE_URL "$STUB_LOG" || true)" 0
+
 # help works anywhere; a typo is an error with the list, not a silent `up`.
 out="$(cd / && "$DEVBOX" help)" && ok "help exits 0" || fail "help exits 0"
 has "help lists commands" "$out" "devbox tg setup"
