@@ -516,6 +516,8 @@ function permissionExpanded(d: PermissionDetails): string {
     `${escapeHtml(d.description)}\n${quote(prettyInput)}`
 }
 
+const AUTO_APPROVALS = ['allow', 'deny'].includes(process.env.DEVBOX_APPROVALS ?? '')
+
 // Stores full permission details for "See more" expansion keyed by request_id.
 const pendingPermissions = new Map<string, PermissionDetails>()
 
@@ -535,6 +537,9 @@ mcp.setNotificationHandler(
   }),
   async ({ params }) => {
     const { request_id, tool_name, description, input_preview } = params
+    // In a devbox container with APPROVALS allow or deny, its PermissionRequest hook answers every
+    // prompt at once; relaying it would leave a stale "Allow / Deny" message in the chat.
+    if (AUTO_APPROVALS) return
     pendingPermissions.set(request_id, { tool_name, description, input_preview })
     const access = loadAccess()
     const text = permissionSummary(params)
