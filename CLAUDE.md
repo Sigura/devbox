@@ -2,7 +2,7 @@
 
 Bash tooling that runs Claude Code per project in a Docker container: `devbox` (host CLI; `wizard.sh` holds
 the first-run menus, `ide.sh` the editor extensions, telegram/tg-setup.sh the in-container Telegram setup,
-proxy/ the egress proxy for FIREWALL=proxy),
+proxy/ the egress proxy for FIREWALL=proxy, gh-mcp.py devbox-gh: PRs through the host for GH_PR=on),
 `Dockerfile`, and in-container `entrypoint.sh` (root: create user, firewall, drop) → `session.sh`
 (user: tmux + `tg-claude.sh`), `profile.sh` (conda in every shell), `firewall.sh`.
 Design and rationale: docs/design.md. Symptoms → why → fix: docs/faq.md (keep it in step with doctor/tg check messages).

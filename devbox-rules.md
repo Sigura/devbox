@@ -15,8 +15,9 @@ where they say otherwise, follow them.
   `.devbox/logs/`.
 - Dependencies: change the project's files (`requirements.txt`, `environment.yaml`, `pyproject.toml`), not the env.
   If the project uses `ENV_SETUP`, the user's `devbox restart` rebuilds the env from them.
-- Git: commit on a feature branch when asked. Don't push. The container has no push credentials,
-  and the user pushes from the host. Never rewrite published history.
+- Git: commit on a feature branch when asked. Don't push with git: the container has no push
+  credentials. With the devbox-gh tools, push and open or update PRs through them when asked;
+  without them, the user pushes from the host. Never rewrite published history.
 - Don't edit Claude settings, hooks, plugins, `~/.claude/scripts`, `.git/hooks` or `.git/config`.
   They are read-only here because they run on the host.
 - When you ask the user something (often through Telegram), make the question self-contained and

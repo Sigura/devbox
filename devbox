@@ -120,6 +120,9 @@
 #           /resume there; Claude's questions and tool events arrive in it; a finished job posts there.
 #           Settings (.devbox.conf): TG_BOT=NAME a bot of its own for this project (then tg setup in
 #           it); TG_DAEMON=off no daemon; JOB_NOTIFY=off no message when a job ends. More: telegram/README.md
+# Pull requests (GH_PR=on, docs/gh.md): Claude pushes feature branches (GH_PUSH_BRANCHES) and opens,
+#         updates and watches PRs of the project's GitHub origin through devbox-gh, an MCP server on
+#         the host with your gh login (gh-mcp.py; devbox up starts it, down stops it, doctor checks it)
 # Network (FIREWALL=proxy): one egress proxy container, hostname allowlist per container, request log
 #         devbox net allow HOST...     add to this project's ALLOW_DOMAINS (applies at once with the proxy)
 #         devbox net denied            hosts the proxy refused for this project's containers
@@ -330,6 +333,10 @@ LOGIN_SHELL=bash         # bash | zsh | fish: your shell in Claude's container (
                          # tool runs bash with fish)
 SSH_NAME=""              # this machine's name in your laptop's ~/.ssh/config (the Host your Remote-SSH window
                          # connects to): devbox code there opens the container through it. Empty: hostname -s
+GH_PR=off                # on: Claude pushes branches and opens/updates PRs of the project's GitHub origin
+                         # through devbox-gh, an MCP server on the host using your gh login and git
+                         # credentials (gh-mcp.py); none of them enter the container
+GH_PUSH_BRANCHES="feat/* fix/* claude/*"   # branches devbox-gh may push (never master, main, the default branch)
 GIT_SIGNING=host         # host: your git config as is (signed commits fail in containers: no keys there);
                          # off: commit.gpgsign/tag.gpgSign false in containers only
 DOTFILES=()              # your shell/editor config, read-only at the same path: paths relative to ~ (or absolute),
@@ -541,7 +548,7 @@ reset() {
   local c v f rc=0
   for c in $(reset_containers); do
     if docker rm -f "$c" >/dev/null; then echo "devbox: removed $c"; else rc=1; fi
-    rm -f "$PROXY_DIR/clients/$c"
+    rm -f "$PROXY_DIR/clients/$c"; gh_stop "$c"
   done
   for v in $(reset_volumes "$1"); do
     if docker volume rm "$v" >/dev/null; then echo "devbox: removed volume $v"; else rc=1; fi
@@ -1555,6 +1562,35 @@ job_notify() {
   job_report "$1" | tg_post && echo "$(date -Is) $1: exit $code, posted to Telegram"
 }
 
+# --- devbox-gh: PRs from the container, credentials on the host (GH_PR=on) -----------------------
+# A detached host process per container (gh-mcp.py serve) runs git push and gh in the project folder
+# with your login; the container gets only its socket's folder, and Claude an MCP server
+# (devbox-gh-mcp bridge) that relays to it.
+gh_dir() { echo "$HOME/.devbox/gh/$1"; }
+gh_running() { command -v python3 >/dev/null && python3 -I "$DEVBOX_DIR/gh-mcp.py" ping "$(gh_dir "$1")/sock"; }
+gh_up() {
+  [ "$GH_PR" = on ] || return 0
+  local d t; d="$(gh_dir "$NAME")"
+  for t in python3 gh git; do
+    command -v $t >/dev/null || die "GH_PR=on needs $t on the host (devbox-gh runs there): install it, or GH_PR=off"
+  done
+  gh_running "$NAME" && return 0
+  mkdir -p "$d" "$PROJECT/.devbox/logs"; chmod 700 "$d"
+  (cd "$PROJECT" || exit; setsid python3 -I "$DEVBOX_DIR/gh-mcp.py" serve --project "$PROJECT" --sock "$d/sock" \
+    --branches "$GH_PUSH_BRANCHES" </dev/null >>"$PROJECT/.devbox/logs/gh.log" 2>&1 & echo $! > "$d/pid")
+  local _; for _ in $(seq 20); do gh_running "$NAME" && return 0; sleep 0.1; done
+  echo "devbox: devbox-gh didn't start: $PROJECT/.devbox/logs/gh.log" >&2
+}
+gh_stop() {
+  local d p=""; d="$(gh_dir "$1")"; [ ! -f "$d/pid" ] || p="$(cat "$d/pid")"
+  if [ -n "$p" ] && grep -qs gh-mcp.py "/proc/$p/cmdline"; then kill "$p"; fi
+  rm -rf "$d"
+}
+# A container made before GH_PR=on has no socket mount.
+gh_missing() {
+  [ "$GH_PR" = on ] && ! docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$NAME" | grep -q '^DEVBOX_GH_SOCK='
+}
+
 # Your git config signs commits, but the keys stay on the host: say so once per container start.
 git_signing_note() {
   [ "$GIT_SIGNING" = host ] && command -v git >/dev/null || return 0
@@ -1855,6 +1891,14 @@ doctor() {
     d_note "  (/restart, /new, /resume there). TG_BOT=NAME in .devbox.conf: a bot of its own for a project"
   fi
 
+  if [ "$GH_PR" = on ]; then
+    if ! command -v gh >/dev/null || ! command -v python3 >/dev/null; then d_fail "devbox-gh: GH_PR=on needs gh and python3 on the host"
+    elif ! gh auth status >/dev/null 2>&1; then d_fail "devbox-gh: gh isn't logged in on the host: gh auth login"
+    elif ! git -C "$PROJECT" remote get-url origin 2>/dev/null | grep -q 'github\.com'; then d_note "devbox-gh: the project's origin isn't on GitHub, so its tools refuse"
+    elif gh_running "$NAME"; then d_ok "devbox-gh: running for $NAME, pushes to $GH_PUSH_BRANCHES (log: .devbox/logs/gh.log)"
+    else d_note "devbox-gh: not running for $NAME: devbox up starts it"; fi
+  fi
+
   case "$FIREWALL" in
     0)     d_note "network: FIREWALL=0, egress open; Claude runs with ${CLAUDE_ARGS:-default permissions}" ;;
     1)     d_ok "network: FIREWALL=1, IP allowlist (allowlist.txt${ALLOW_DOMAINS:+ + ALLOW_DOMAINS}), resolved at container start" ;;
@@ -1952,17 +1996,20 @@ up() {
     fw="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$NAME" | sed -n 's/^DEVBOX_FIREWALL=//p')"
     if [ "$(docker inspect -f '{{.Image}}' "$NAME")" != "$(docker image inspect -f '{{.Id}}' "$IMAGE")" ]; then why="an older image"
     elif ! env_current; then why="an env older than $(env_files)"
-    elif [ "${fw:-0}" != "$FIREWALL" ]; then why="FIREWALL=${fw:-0} (now $FIREWALL)"; fi
+    elif [ "${fw:-0}" != "$FIREWALL" ]; then why="FIREWALL=${fw:-0} (now $FIREWALL)"
+    elif gh_missing; then why="no devbox-gh (now GH_PR=on)"; fi
     if [ -n "$why" ]; then
       echo "devbox: $NAME was made with $why: making it again (Claude continues)" >&2
       docker rm -f "$NAME" >/dev/null; resume="${RESUME:---continue}"
     fi
   fi
+  gh_up
   if exists; then
     running || docker start "$NAME" >/dev/null
     env_current || {
       echo "devbox: warning: $(env_files) changed since the env was built; $NAME still runs the old env." >&2
       echo "devbox: to build it again and restart (Claude continues): devbox ${SESSION:+-s $SESSION }up --rebuild" >&2; }
+    ! gh_missing || echo "devbox: GH_PR=on, but $NAME was made without devbox-gh: devbox ${SESSION:+-s $SESSION }restart gives it (Claude continues)" >&2
     echo "devbox: $NAME is up — devbox ${SESSION:+-s $SESSION }attach"; return
   fi
   need_image
@@ -1986,6 +2033,7 @@ up() {
   elif [ -n "$TG_BOT" ] && [ "$TG_DAEMON" != off ]; then
     echo "devbox: TG_BOT=$TG_BOT isn't set up yet, so this project has no Telegram: devbox tg setup (it offers your existing pairing)" >&2
   fi
+  [ "$GH_PR" != on ] || a+=(-e DEVBOX_GH_SOCK="$(gh_dir "$NAME")/sock" -v "$(gh_dir "$NAME"):$(gh_dir "$NAME")")
   git_signing_note
   case "$CLAUDE_RULES" in
     default) ;;
@@ -2175,7 +2223,7 @@ case "$cmd" in
            else env_setup; fi ;;
   samples) for d in "${REST[@]}"; do SAMPLES+=("$d"); done
            [ ${#SAMPLES[@]} -gt 0 ] || die "samples DIR[:N] (or SAMPLES=() in .devbox.conf)"; fill_samples ;;
-  down)    docker rm -f "$NAME" >/dev/null && echo "devbox: removed $NAME"; rm -f "$PROXY_DIR/clients/$NAME" ;;
+  down)    docker rm -f "$NAME" >/dev/null && echo "devbox: removed $NAME"; rm -f "$PROXY_DIR/clients/$NAME"; gh_stop "$NAME" ;;
   reset)   dry=0 machine=0; in_project
            for x in "$@"; do case "$x" in --dry-run) dry=1 ;; --machine) machine=1 ;; *) die "reset [--machine] [--dry-run] [-y]" ;; esac; done
            boxes="$(reset_containers)" vols="$(reset_volumes $machine)" files="$(reset_files $machine)"

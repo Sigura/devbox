@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# devbox-gh (gh-mcp.py): the host server and the container's bridge, against a stub gh and a local
+# bare repo as origin's push URL.
+. "$(dirname "$0")/lib.sh"
+echo "test_gh_mcp"
+command -v python3 >/dev/null || { echo "  skip: no python3"; exit 0; }
+GHMCP="$ROOT/gh-mcp.py"
+
+mkdir -p "$T/bin" "$T/s"
+git init -q --bare "$T/origin.git"
+p="$T/proj"; git init -q -b master "$p"; cd "$p" || exit 1
+git -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+git remote add origin https://github.com/o/r.git; git config url."$T/origin.git".insteadOf https://github.com/o/r.git
+git push -q origin master 2>/dev/null
+git checkout -q -b feat/x; git -c user.name=t -c user.email=t@t commit -q --allow-empty -m x
+sha="$(git rev-parse HEAD)"
+printf '#!/bin/sh\ntouch %s/hook-ran\n' "$T" > .git/hooks/pre-push; chmod +x .git/hooks/pre-push
+
+export GH_LOG="$T/gh.log" SHA="$sha"
+cat > "$T/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+{ echo "gh $*"; [ -t 0 ] || sed 's/^/  stdin: /'; } >> "$GH_LOG"
+case "$*" in
+  "repo view"*) echo master ;;
+  "pr create"*) echo "https://github.com/o/r/pull/7" ;;
+  "pr view 7 -R o/r --json headRefName,headRefOid") echo "{\"headRefName\":\"feat/x\",\"headRefOid\":\"$SHA\"}" ;;
+  "run list"*) echo "[{\"databaseId\":11,\"name\":\"CI\",\"status\":\"completed\",\"conclusion\":\"failure\",\"headSha\":\"$SHA\",\"url\":\"u\"},
+                     {\"databaseId\":12,\"name\":\"old\",\"status\":\"completed\",\"conclusion\":\"failure\",\"headSha\":\"other\",\"url\":\"u\"}]" ;;
+  "run view 11"*) seq 1 300 | sed 's/^/log line /' ;;
+  "run view"*) echo "wrong run" ;;
+esac
+EOF
+chmod +x "$T/bin/gh"; export PATH="$T/bin:$PATH"
+
+sock="$T/s/sock"
+python3 -I "$GHMCP" serve --project "$p" --sock "$sock" --branches 'feat/* fix/*' >"$T/serve.log" 2>&1 &
+srv=$!; trap 'kill $srv 2>/dev/null; rm -rf "$T"' EXIT
+for _ in $(seq 50); do python3 -I "$GHMCP" ping "$sock" && break; sleep 0.1; done
+python3 -I "$GHMCP" ping "$sock" && ok "server answers ping" || fail "server answers ping"
+eq "socket: yours only" "$(stat -c %a "$sock")" 700
+
+# One MCP session through the bridge: initialize, then each message given; prints the replies.
+mcp() {
+  { echo '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}'
+    echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+    printf '%s\n' "$@"; } | python3 -I "$GHMCP" bridge "$sock"
+}
+call() {   # call TOOL ARGS_JSON → the tool's text, prefixed "ERROR: " when isError
+  mcp "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}" \
+    | python3 -c 'import json,sys
+for l in sys.stdin:
+    m = json.loads(l)
+    if m.get("id") == 1:
+        r = m["result"]; print(("ERROR: " if r["isError"] else "") + r["content"][0]["text"])'
+}
+
+out="$(mcp '{"jsonrpc":"2.0","id":1,"method":"tools/list"}')"
+has "initialize: server name" "$out" '"name": "devbox-gh"'
+eq "tools listed" "$(sed -n 2p <<<"$out" | python3 -c 'import json,sys; print(" ".join(t["name"] for t in json.load(sys.stdin)["result"]["tools"]))')" \
+  "push fetch create_pr update_pr comment list_prs pr_status ci_logs review_comments reply_review_comment"
+
+has "push: current branch" "$(call push '{}')" "pushed feat/x to o/r"
+eq "push: on origin" "$(git --git-dir="$T/origin.git" rev-parse feat/x)" "$sha"
+[ ! -e "$T/hook-ran" ] && ok "push: hooks don't run on the host" || fail "push: hooks don't run on the host"
+has "push: master refused" "$(call push '{"branch":"master"}')" "ERROR: master is protected"
+has "push: main refused" "$(call push '{"branch":"main"}')" "ERROR: main is protected"
+has "push: other pattern refused" "$(call push '{"branch":"exp/y"}')" "doesn't match the branches devbox may push (feat/* fix/*)"
+has "push: odd name refused" "$(call push '{"branch":"feat/../x"}')" "ERROR: not a branch name"
+has "push: option as name refused" "$(call push '{"branch":"--force"}')" "ERROR: not a branch name"
+git checkout -q -b feat/z master; git -c user.name=t -c user.email=t@t commit -q --allow-empty -m z
+git branch -q -f feat/x feat/z
+has "push: never forced" "$(call push '{"branch":"feat/x"}')" "ERROR: push of feat/x refused or failed"
+eq "push: origin unchanged" "$(git --git-dir="$T/origin.git" rev-parse feat/x)" "$sha"
+git update-ref -d refs/remotes/origin/feat/x
+has "fetch" "$(call fetch '{}')" "fetched o/r"
+eq "fetch: origin/* updated" "$(git rev-parse origin/feat/x)" "$sha"
+
+: > "$GH_LOG"
+out="$(call create_pr '{"branch":"feat/z","title":"T","body":"line1\nline2"}')"
+eq "create_pr: number and url" "$out" '{"number": 7, "url": "https://github.com/o/r/pull/7"}'
+has "create_pr: this repo, default base" "$(cat "$GH_LOG")" "gh pr create -R o/r --head feat/z --base master --title T --body-file -"
+has "create_pr: body on stdin" "$(cat "$GH_LOG")" "  stdin: line2"
+has "create_pr: master as head refused" "$(call create_pr '{"branch":"master","title":"T"}')" "ERROR: master is protected"
+
+has "update_pr: needs a field" "$(call update_pr '{"number":7}')" "ERROR: give a title, a body or both"
+has "update_pr: number checked" "$(call update_pr '{"number":"7; rm -rf /","title":"x"}')" "ERROR: number must be a positive integer"
+: > "$GH_LOG"; call update_pr '{"number":7,"body":"- [x] done"}' >/dev/null
+has "update_pr: body replaced" "$(cat "$GH_LOG")" "gh pr edit 7 -R o/r --body-file -"
+
+out="$(call ci_logs '{"number":7}')"
+has "ci_logs: the head commit's run" "$out" "CI: completed failure u"
+eq "ci_logs: other commits' runs left out" "$(grep -c 'old:' <<<"$out" || true)" 0
+has "ci_logs: last lines" "$out" "log line 300"
+eq "ci_logs: only the tail" "$(grep -c 'log line' <<<"$out")" 150
+
+has "unknown tool" "$(mcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"merge","arguments":{}}}')" "unknown tool merge"
+has "calls logged without bodies" "$(cat "$p/../serve.log")" 'update_pr {"number": 7}: ok'
+
+# Not a GitHub origin: every tool refuses.
+git remote set-url origin "$T/origin.git"
+has "non-GitHub origin refused" "$(call list_prs '{}')" "ERROR: origin is not a GitHub repo"
+
+has "bridge without a server" "$(python3 -I "$GHMCP" bridge "$T/s/none" </dev/null 2>&1 || true)" "no server on $T/s/none"
+# devbox wiring (stub docker): up starts the server and mounts only its folder; down stops it.
+mkdir -p "$T/dbin"; export PATH="$T/dbin:$PATH"
+cat > "$T/dbin/docker" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "docker $*" >> "$STUB_LOG"
+case "$1 ${2:-}" in
+  "image inspect") exit 0 ;;
+  "inspect "*) exit 1 ;;
+esac
+exit 0
+STUB
+chmod +x "$T/dbin/docker"; export STUB_LOG="$T/docker.log"
+mkdir -p "$T/box"; cd "$T/box" || exit 1; git init -q; touch README.md
+git remote add origin https://github.com/o/r.git
+printf 'GPUS=none\nGH_PR=on\n' > .devbox.conf
+"$DEVBOX" up >/dev/null 2>&1 || fail "up with GH_PR=on"
+d="$HOME/.devbox/gh/box"
+run="$(grep -- '--name box ' "$STUB_LOG" || true)"
+has "up: socket path for Claude" "$run" "DEVBOX_GH_SOCK=$d/sock"
+has "up: only the socket's folder mounted" "$run" "-v $d:$d "
+python3 -I "$GHMCP" ping "$d/sock" && ok "up: server running" || fail "up: server running"
+eq "up: folder yours only" "$(stat -c %a "$d")" 700
+pid="$(cat "$d/pid")"
+"$DEVBOX" down >/dev/null 2>&1
+for _ in $(seq 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+! kill -0 "$pid" 2>/dev/null && ok "down: server stopped" || fail "down: server stopped"
+[ ! -e "$d" ] && ok "down: folder removed" || fail "down: folder removed"
+has "GH_PR=on without gh: says so" "$(PATH="$(sed "s|$T/bin:||" <<<"$PATH")" "$DEVBOX" up 2>&1 || true)" "GH_PR=on needs gh on the host"
+done_

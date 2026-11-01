@@ -34,6 +34,10 @@ from VS Code.
   own files (`environment.yaml`, `requirements.txt`, `pyproject.toml`) inside a sandboxed container,
   into a Docker volume, with devbox's own conda, and rebuilds it when they change. `uv` is in the image. See [Project env](docs/env.md).
 - **GPU-ready.** `--gpus`, EGL/video capabilities for rendering, and a large `/dev/shm` for PyTorch.
+- **Pull requests from the container, no credentials in it.** With `GH_PR=on`, Claude pushes
+  feature branches and opens, updates and watches PRs (CI status and failed logs, review comments)
+  through **devbox-gh**, an MCP server on the host that uses your own `gh` login, for the
+  project's repo only. See [Pull requests](docs/gh.md).
 - **VS Code and Cursor.** `devbox code` attaches through Dev Containers, with no SSH into the
   container. Your extensions come along: pick them once from your editor's list (`devbox init` or
   `devbox ide import code`), and each one is installed once per machine. See
@@ -151,7 +155,7 @@ The container name is the project folder name (plus `-<session>` with `-s`). Eve
 
 ## Security in one paragraph
 The container sees only its mounts. It has no `~/.ssh`, no `~/.aws`, no docker socket, and no
-push credentials; your `DOTFILES` come in read-only, and credential folders are refused. Network egress is allowlisted, and there are no capabilities after start-up. What
+push credentials (with `GH_PR=on`, pushes and PRs run on the host, [devbox-gh](docs/gh.md)); your `DOTFILES` come in read-only, and credential folders are refused. Network egress is allowlisted, and there are no capabilities after start-up. What
 remains is shown in the [design doc](docs/design.md#4-security-model-and-what-you-may-have-missed):
 project files that you later run on the host, shared `~/.claude`, and VS Code Dev Containers
 forwarding your git credentials by default (turn that off, see
@@ -177,6 +181,7 @@ only; your config files stay unchanged) and `devbox restart`.
 - [Your shell and dotfiles](docs/shell.md) (`LOGIN_SHELL`, `DOTFILES`)
 - [Editors](docs/editors.md): VS Code and Cursor, from this machine or another
 - [Network allowlist](docs/network.md) (`FIREWALL`)
+- [Pull requests from the container](docs/gh.md) (`GH_PR`): devbox-gh
 - [Claude's home in containers](docs/claude-home.md) (`CLAUDE_HOME`)
 - [Project env](docs/env.md): conda or uv, built in a container
 - [Jobs, samples and patient data](docs/jobs.md)

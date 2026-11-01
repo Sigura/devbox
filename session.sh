@@ -15,6 +15,11 @@ args+=(${DEVBOX_CLAUDE_ARGS:-} ${DEVBOX_RESUME:-})
 # Container defaults for Claude (devbox-rules.md); project and user CLAUDE.md take precedence.
 rules="${DEVBOX_RULES:-/etc/devbox/CLAUDE.md}"
 [ "$rules" != none ] && [ -f "$rules" ] && args+=(--append-system-prompt "$(cat "$rules")")
+# GH_PR=on: devbox-gh, PRs through the host's server (gh-mcp.py). Last: --mcp-config takes several values.
+if [ -n "${DEVBOX_GH_SOCK:-}" ]; then
+  jq -n --arg s "$DEVBOX_GH_SOCK" '{mcpServers: {"devbox-gh": {command: "devbox-gh-mcp", args: ["bridge", $s]}}}' > /tmp/devbox-gh-mcp.json
+  args+=(--mcp-config /tmp/devbox-gh-mcp.json)
+fi
 
 # VS Code / Cursor extensions for whichever IDE attaches (ide-sync.sh)
 [ -z "${DEVBOX_IDE_EXTENSIONS:-}" ] || { devbox-ide-sync --watch >/dev/null 2>&1 & }

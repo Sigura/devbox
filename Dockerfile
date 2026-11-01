@@ -78,6 +78,7 @@ COPY devbox-rules.md /etc/devbox/CLAUDE.md
 COPY allowlist.txt /etc/devbox/allowlist.txt
 COPY ide-sync.sh /usr/local/bin/devbox-ide-sync
 COPY devbox-approve.py /usr/local/bin/devbox-approve
+COPY gh-mcp.py /usr/local/bin/devbox-gh-mcp
 COPY proxy/devbox-proxy.mjs /usr/local/share/devbox/
 COPY telegram/tg-setup.sh /usr/local/bin/
 COPY telegram/settings.telegram.json /usr/local/share/devbox/
