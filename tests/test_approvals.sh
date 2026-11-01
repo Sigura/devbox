@@ -89,4 +89,23 @@ has "approvals: project rules listed" "$out" "ask rules: Bash(./scripts/build.sh
 has "approvals: last answers" "$out" "deny  Bash: ./scripts/build.sh"
 echo '{"enabledPlugins": {"guard@m": true}}' > "$HOME/.claude/settings.json"
 has "approvals: enabled plugins' hooks" "$("$DEVBOX" approvals 2>&1)" "plugin guard@m: PreToolUse hook"
+# inspect: what Claude loads, with sources.
+mkdir -p .claude/skills/lint .claude/commands/db .claude/agents
+printf -- '---\nname: lint\ndescription: Run the linters\n---\nbody\n' > .claude/skills/lint/SKILL.md
+printf -- '---\ndescription: Reset the dev database\n---\n' > .claude/commands/db/reset.md
+printf -- '---\nname: reviewer\ndescription: Reviews diffs\n---\n' > .claude/agents/reviewer.md
+echo '{"mcpServers": {"pg": {"command": "pg-mcp", "args": ["--ro"]}}}' > .mcp.json
+echo '# rules' > CLAUDE.md
+printf 'CLAUDE_ARGS=--dangerously-skip-permissions\nGH_PR=on\n' > .devbox.conf
+out="$("$DEVBOX" inspect 2>&1)"
+has "inspect: approvals" "$out" "Approvals: allow (PermissionRequest hook devbox-approve"
+has "inspect: devbox-gh" "$out" "MCP from devbox: devbox-gh"
+has "inspect: settings found" "$out" "found   ~/.claude/settings.json"
+has "inspect: plugin enabled" "$out" "Plugins enabled: guard@m"
+has "inspect: plugin hook" "$out" "PreToolUse, *: python3 \${CLAUDE_PLUGIN_ROOT}/hooks/check.py — plugin guard@m"
+has "inspect: project skill" "$out" "lint: Run the linters — project"
+has "inspect: nested command" "$out" "/db:reset: Reset the dev database — project"
+has "inspect: agent" "$out" "reviewer: Reviews diffs — project"
+has "inspect: project MCP server" "$out" "pg: pg-mcp --ro — .mcp.json"
+has "inspect: CLAUDE.md" "$out" "$T/proj/CLAUDE.md"
 done_

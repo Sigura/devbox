@@ -14,6 +14,8 @@ that prompt, so Claude would sit there until you attach. devbox answers instead:
 - Every answer goes to `.devbox/logs/approvals.log`, so you see what would have asked.
 - `deny` rules and hooks that block (exit 2) still apply: those are refusals, not prompts.
   AskUserQuestion still reaches you on Telegram.
+- `devbox inspect` shows everything Claude loads (hooks, skills, commands, agents, MCP servers,
+  CLAUDE.md files) and where each comes from; `devbox approvals` is the part of it that prompts.
 - `devbox approvals` lists what makes Claude ask in the settings the container loads (your
   `~/.claude/settings.json`, the project's `.claude/settings*.json`) and in the plugins they enable
   (their `hooks/hooks.json` and `plugin.json` hooks): ask rules, hooks that can

@@ -84,6 +84,8 @@
 #   devbox ide list | import FILE|code|cursor | sync   VS Code / Cursor extensions for the containers
 #   devbox approvals                                what still makes Claude ask in the container, and how
 #                                                   APPROVALS answers it; the last answers
+#   devbox inspect                                  what Claude loads in the container: devbox's settings, hooks,
+#                                                   skills, commands, agents, MCP servers, CLAUDE.md files
 #   devbox [-s NAME] restart [--rebuild] [SETUP OPTS]   recreate (picks up config/mount changes) + --continue
 #   devbox [-s NAME] mount SRC [rw]                 live-mount SRC at /mnt/devbox/<name> (needs sudo)
 #   devbox [-s NAME] umount NAME
@@ -151,7 +153,7 @@ usage() { awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$SELF"; 
 label() { docker inspect -f "{{index .Config.Labels \"$2\"}}" "$1"; }
 all_boxes() { docker ps -a --filter label=devbox=1 --format '{{.Names}}' | sort; }
 all_jobs() { docker ps -a --filter label=devbox.job=1 --format '{{.Names}}' | sort; }
-COMMANDS="up attach sh code run job jobs setup samples restart stop down logs mount umount config approvals doctor \
+COMMANDS="up attach sh code run job jobs setup samples restart stop down logs mount umount config approvals inspect doctor \
 reset init login ide ls stats build upgrade images prune clean tg net help"
 
 # `devbox CMD --help`: the header lines about CMD (its line and the indented ones under it).
@@ -1150,6 +1152,32 @@ claude_settings_files() {
   echo "$PROJECT/.claude/settings.json"
   echo "$PROJECT/.claude/settings.local.json"
 }
+# devbox-approve.py with the host's python3, else in the image (read-only mounts of what it reads).
+approve_py() {
+  if command -v python3 >/dev/null; then
+    DEVBOX_PROJECT="$PROJECT" python3 -I "$DEVBOX_DIR/devbox-approve.py" "$@"
+  else
+    local m=() f; for f in "$HOME/.claude" "$(claude_home)"; do [ -e "$f" ] && m+=(-v "$f:$f:ro"); done
+    docker run --rm --entrypoint python3 -e DEVBOX_PROJECT="$PROJECT" -e HOME="$HOME" -v "$PROJECT:$PROJECT:ro" "${m[@]}" "$IMAGE" \
+      -I /usr/local/bin/devbox-approve "$@"
+  fi
+}
+# What Claude in this project's container loads: devbox's own part, then the settings, hooks, skills,
+# commands, agents, MCP servers and CLAUDE.md files (devbox-approve.py inventory).
+inspect() {
+  local files=() rules
+  mapfile -t files < <(claude_settings_files)
+  case "$CLAUDE_RULES" in default) rules="devbox-rules.md, appended to the system prompt" ;; none) rules="none" ;; *) rules="$CLAUDE_RULES, appended" ;; esac
+  echo "devbox ($NAME):"
+  echo "  Claude: ${CLAUDE_ARGS:-(default mode)}$(bypass && echo ', bypass: no permission prompts but hook and ask-rule ones')"
+  echo "  Approvals: $(approvals) (PermissionRequest hook devbox-approve, managed settings: Claude can't change it)"
+  echo "  Claude home: CLAUDE_HOME=$CLAUDE_HOME ($(claude_home)); rules: $rules"
+  echo "  Network: FIREWALL=$FIREWALL${ALLOW_DOMAINS:+, ALLOW_DOMAINS=$ALLOW_DOMAINS}"
+  if [ "$GH_PR" = on ]; then echo "  MCP from devbox: devbox-gh (GH_PR=on, pushes to $GH_PUSH_BRANCHES)"; fi
+  echo
+  approve_py inventory --plugins "$HOME/.claude/plugins/installed_plugins.json" --project "$PROJECT" \
+    --claude-json "$(claude_home)/.claude.json" "${files[@]}"
+}
 approvals_audit() {
   local mode files=() rc=0 out
   mode="$(approvals)"; mapfile -t files < <(claude_settings_files)
@@ -1161,14 +1189,7 @@ approvals_audit() {
   esac
   bypass || echo "  not bypass mode: every command${CLAUDE_ARGS:+ outside the allow rules} is a prompt, and writes to .git/.claude too"
   echo "What makes Claude Code ask, in the settings the container loads:"
-  local plugins="$HOME/.claude/plugins"
-  if command -v python3 >/dev/null; then
-    out="$(DEVBOX_PROJECT="$PROJECT" python3 -I "$DEVBOX_DIR/devbox-approve.py" audit --plugins "$plugins/installed_plugins.json" "${files[@]}")" || rc=1
-  else
-    local m=() f; for f in "${files[@]}" "$plugins"; do [ -e "$f" ] && m+=(-v "$f:$f:ro"); done
-    out="$(docker run --rm --entrypoint python3 -e DEVBOX_PROJECT="$PROJECT" -v "$PROJECT:$PROJECT:ro" "${m[@]}" "$IMAGE" \
-      -I /usr/local/bin/devbox-approve audit --plugins "$plugins/installed_plugins.json" "${files[@]}")" || rc=1
-  fi
+  out="$(approve_py audit --plugins "$HOME/.claude/plugins/installed_plugins.json" "${files[@]}")" || rc=1
   [ -z "$out" ] || sed 's/^/  /' <<<"$out"
   echo "  (plus Claude Code's own: flagged rm, AskUserQuestion)"
   if [ -f "$PROJECT/.devbox/logs/approvals.log" ]; then
@@ -2060,7 +2081,7 @@ case "$cmd" in
   net) case "${1:-status}" in up|down|status) need_docker ;; esac ;;
   ide) [ "${1:-list}" != sync ] || need_docker ;;
 esac
-case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net|ide|approvals|doctor|version|_job-notify) ;; *) mine ;; esac
+case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net|ide|approvals|inspect|doctor|version|_job-notify) ;; *) mine ;; esac
 
 # Options: up/restart/init take the setup answers too; samples only its own.
 case "$cmd" in
@@ -2184,6 +2205,7 @@ case "$cmd" in
              || die "no tmux session in $NAME after 30 s: devbox logs shows why; devbox restart starts it again (Claude continues)"
            ux -it "$NAME" tmux attach -t claude ;;
   approvals) approvals_audit ;;
+  inspect) inspect ;;
   doctor)  doctor ;;
   sh)      need; ux -it -w "$PROJECT" "$NAME" sh -c 's="${DEVBOX_SHELL:-bash}"; command -v "$s" >/dev/null || s=bash; exec "$s" -l "$@"' sh "$@" ;;
   code)    # attached-container URI: hex of {"containerName":"/<name>"} + folder (same path inside).

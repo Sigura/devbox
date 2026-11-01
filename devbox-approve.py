@@ -6,6 +6,9 @@
   devbox-approve audit [--plugins INSTALLED_JSON] FILE...
                                 what in these settings files, and in the plugins they enable,
                                 makes Claude Code ask for approval
+  devbox-approve inventory --plugins INSTALLED_JSON --project DIR --claude-json FILE FILE...
+                                what Claude Code loads with these settings files: hooks, skills,
+                                commands, agents, MCP servers and CLAUDE.md files, with their sources
 
 Even with --dangerously-skip-permissions, Claude Code still asks for `permissions.ask` rules, for
 a PreToolUse hook that answers "ask", and for removals its rm check flags. In a container those
@@ -131,6 +134,145 @@ def audit_plugin(plugin, plugins_json):
         audit_hooks(f"plugin {plugin}", hooks.get("hooks", hooks), subst)
 
 
+def plugin_root(plugin, plugins_json):
+    try:
+        with open(plugins_json) as f:
+            installs = (json.load(f).get("plugins") or {}).get(plugin) or []
+    except (OSError, ValueError):
+        return None
+    return next((i.get("installPath") for i in installs if os.path.isdir(i.get("installPath") or "")), None)
+
+
+def load_json(path):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def front_matter(path):
+    """name and description from a Markdown file's YAML front matter (one-line values)."""
+    meta = {}
+    try:
+        with open(path, errors="replace") as f:
+            lines = f.read(20_000).splitlines()
+    except OSError:
+        return meta
+    if lines[:1] == ["---"]:
+        for line in lines[1:]:
+            if line == "---":
+                break
+            k, sep, v = line.partition(":")
+            if sep and not k.startswith(" "):
+                meta[k.strip()] = v.strip().strip("\"'")
+    return meta
+
+
+def one_line(text, n=90):
+    text = " ".join(str(text).split())
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
+def markdown_items(folder, nested):
+    """(name, description) for skills (folder/NAME/SKILL.md) or commands/agents (folder/**/*.md)."""
+    items = []
+    if not os.path.isdir(folder):
+        return items
+    if nested:
+        for d in sorted(os.listdir(folder)):
+            md = os.path.join(folder, d, "SKILL.md")
+            if os.path.isfile(md):
+                m = front_matter(md)
+                items.append((m.get("name") or d, m.get("description", "")))
+        return items
+    for root, _, files in sorted(os.walk(folder)):
+        for fn in sorted(files):
+            if fn.endswith(".md"):
+                rel = os.path.relpath(os.path.join(root, fn[:-3]), folder)
+                m = front_matter(os.path.join(root, fn))
+                items.append((m.get("name") or rel.replace(os.sep, ":"), m.get("description", "")))
+    return items
+
+
+def inventory(files, plugins_json, project, claude_json):
+    home_dir = os.path.expanduser("~")
+    out = lambda line="": print(line.replace(home_dir + os.sep, "~/"))
+    settings, enabled = [], {}
+    out("Settings (later files win):")
+    for path in files:
+        s = load_json(path)
+        out(f"  {'found  ' if s is not None else 'missing'} {path}")
+        if s is not None:
+            settings.append((path, s))
+            enabled.update(s.get("enabledPlugins") or {})
+    plugins = [(p, plugin_root(p, plugins_json)) for p, on in enabled.items() if on]
+    out("Plugins enabled: " + (", ".join(p for p, _ in plugins) or "none"))
+
+    out()
+    out("Hooks (event, matcher: command — source):")
+    hooks = []
+    for path, s in settings:
+        for event, groups in (s.get("hooks") or {}).items():
+            hooks += [(event, g.get("matcher") or "*", h.get("command", h.get("type", "?")), path)
+                      for g in groups or [] for h in g.get("hooks") or []]
+    for plugin, root in plugins:
+        if not root:
+            continue
+        h = load_json(os.path.join(root, "hooks", "hooks.json")) or {}
+        for event, groups in (h.get("hooks", h) or {}).items():
+            if isinstance(groups, list):
+                hooks += [(event, g.get("matcher") or "*", x.get("command", "?"), f"plugin {plugin}")
+                          for g in groups for x in g.get("hooks") or []]
+    for event, matcher, cmd, src in sorted(hooks, key=lambda h: h[0]):
+        out(f"  {event}, {matcher}: {one_line(cmd, 70)} — {src}")
+    if not hooks:
+        out("  none")
+
+    home = os.path.dirname(files[0]) if files else os.path.expanduser("~/.claude")
+    sources = [("yours", home), ("project", os.path.join(project, ".claude"))]
+    sources += [(f"plugin {p}", r) for p, r in plugins if r]
+    for title, sub, nested in (("Skills", "skills", True), ("Commands", "commands", False), ("Agents", "agents", False)):
+        out()
+        out(f"{title}:")
+        found = False
+        for src, base in sources:
+            for name, desc in markdown_items(os.path.join(base, sub), nested):
+                found = True
+                prefix = "/" if sub == "commands" else ""
+                out(f"  {prefix}{name}{': ' + one_line(desc) if desc else ''} — {src}")
+        if not found:
+            out("  none")
+
+    out()
+    out("MCP servers:")
+    servers = []
+    cj = load_json(claude_json) or {}
+    servers += [(n, c, "yours") for n, c in (cj.get("mcpServers") or {}).items()]
+    servers += [(n, c, "this project (local)") for n, c in (((cj.get("projects") or {}).get(project) or {}).get("mcpServers") or {}).items()]
+    servers += [(n, c, ".mcp.json") for n, c in ((load_json(os.path.join(project, ".mcp.json")) or {}).get("mcpServers") or {}).items()]
+    for plugin, root in plugins:
+        if root:
+            m = load_json(os.path.join(root, ".mcp.json")) or {}
+            servers += [(n, c, f"plugin {plugin}") for n, c in (m.get("mcpServers", m) or {}).items() if isinstance(c, dict)]
+    for name, conf, src in servers:
+        what = conf.get("url") or " ".join([conf.get("command", "")] + [str(a) for a in conf.get("args") or []])
+        out(f"  {name}: {one_line(what, 70)} — {src}")
+    if not servers:
+        out("  none")
+
+    out()
+    out("CLAUDE.md files:")
+    mds = [p for p in (os.path.join(home, "CLAUDE.md"), os.path.join(project, "CLAUDE.md"),
+                       os.path.join(project, ".claude", "CLAUDE.md"), os.path.join(project, "CLAUDE.local.md"))
+           if os.path.isfile(p)]
+    for p in mds:
+        out(f"  {p}")
+    if not mds:
+        out("  none")
+    return 0
+
+
 def expand(text, subst):
     for k, v in subst.items():
         text = text.replace("${" + k + "}", v).replace("$" + k, v)
@@ -159,6 +301,11 @@ if __name__ == "__main__":
     args = sys.argv[1:]
     if args[:1] in (["allow"], ["deny"]):
         sys.exit(hook(args[0]))
+    if args[:1] == ["inventory"]:
+        opts, rest = {}, args[1:]
+        while rest[:1] and rest[0].startswith("--"):
+            opts[rest[0][2:]], rest = rest[1], rest[2:]
+        sys.exit(inventory(rest, opts["plugins"], opts["project"], opts["claude-json"]))
     if args[:1] == ["audit"]:
         if args[1:2] == ["--plugins"]:
             sys.exit(audit(args[3:], args[2]))
