@@ -1576,14 +1576,17 @@ gh_up() {
   done
   gh_running "$NAME" && return 0
   mkdir -p "$d" "$PROJECT/.devbox/logs"; chmod 700 "$d"
-  (cd "$PROJECT" || exit; setsid python3 -I "$DEVBOX_DIR/gh-mcp.py" serve --project "$PROJECT" --sock "$d/sock" \
-    --branches "$GH_PUSH_BRANCHES" </dev/null >>"$PROJECT/.devbox/logs/gh.log" 2>&1 & echo $! > "$d/pid")
+  # A watchdog loop starts the server again if it dies; the bridge in the container reconnects.
+  (cd "$PROJECT" || exit; setsid bash -c 'while :; do python3 -I "$0" serve --project "$1" --sock "$2" --branches "$3"
+    echo "$(date -Is) devbox-gh exited ($?), starting it again"; sleep 2; done' \
+    "$DEVBOX_DIR/gh-mcp.py" "$PROJECT" "$d/sock" "$GH_PUSH_BRANCHES" </dev/null >>"$PROJECT/.devbox/logs/gh.log" 2>&1 & echo $! > "$d/pid")
   local _; for _ in $(seq 20); do gh_running "$NAME" && return 0; sleep 0.1; done
   echo "devbox: devbox-gh didn't start: $PROJECT/.devbox/logs/gh.log" >&2
 }
 gh_stop() {
   local d p=""; d="$(gh_dir "$1")"; [ ! -f "$d/pid" ] || p="$(cat "$d/pid")"
-  if [ -n "$p" ] && grep -qs gh-mcp.py "/proc/$p/cmdline"; then kill "$p"; fi
+  # setsid made the watchdog a process group leader: the group is it and its server.
+  if [ -n "$p" ] && grep -qs gh-mcp.py "/proc/$p/cmdline"; then kill -- "-$p"; fi
   rm -rf "$d"
 }
 # A container made before GH_PR=on has no socket mount.

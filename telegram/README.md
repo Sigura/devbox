@@ -151,6 +151,8 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
   status.
 - **`/clear`** (`ours.ts`): the same as `/new`, a fresh session, under the name Claude Code uses
   in the terminal.
+- **`/mcp`** (`ours.ts`): restarts Claude Code keeping the conversation (as `/restart continue`), so
+  every MCP server connects again; for one that came up before `/login` with channels off, say.
 - **Permission prompts in devbox** (`ours.ts`): with `APPROVALS` allow or deny (`DEVBOX_APPROVALS` in
   the container), devbox's `PermissionRequest` hook answers every prompt, so the plugin doesn't relay
   them; before, each one left an "Allow / Deny" message in the chat that nobody needed to press.

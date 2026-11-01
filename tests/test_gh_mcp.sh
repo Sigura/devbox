@@ -105,6 +105,17 @@ git remote set-url origin "$T/origin.git"
 has "non-GitHub origin refused" "$(call list_prs '{}')" "ERROR: origin is not a GitHub repo"
 
 has "bridge without a server" "$(python3 -I "$GHMCP" bridge "$T/s/none" </dev/null 2>&1 || true)" "no server on $T/s/none"
+
+# One bridge (one Claude session) across a server restart: the next call reaches the new server.
+coproc BR { python3 -I "$GHMCP" bridge "$sock" 2>"$T/bridge.err"; }
+ask() { echo "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":\"tools/list\"}" >&"${BR[1]}"; read -r -t 20 reply <&"${BR[0]}"; echo "$reply"; }
+has "bridge: before the restart" "$(ask 1)" '"id": 1, "result"'
+kill "$srv"; wait "$srv" 2>/dev/null || [ $? = 143 ]   # SIGTERM
+python3 -I "$GHMCP" serve --project "$p" --sock "$sock" --branches 'feat/*' >>"$T/serve.log" 2>&1 &
+srv=$!
+has "bridge: after the restart, same session" "$(ask 2)" '"id": 2, "result"'
+br_pid="$BR_PID"; exec {BR[1]}>&-; rc=0; wait "$br_pid" || rc=$?
+eq "bridge: exits when Claude closes it" "$rc" 0
 # devbox wiring (stub docker): up starts the server and mounts only its folder; down stops it.
 mkdir -p "$T/dbin"; export PATH="$T/dbin:$PATH"
 cat > "$T/dbin/docker" <<'STUB'
@@ -128,6 +139,9 @@ has "up: only the socket's folder mounted" "$run" "-v $d:$d "
 python3 -I "$GHMCP" ping "$d/sock" && ok "up: server running" || fail "up: server running"
 eq "up: folder yours only" "$(stat -c %a "$d")" 700
 pid="$(cat "$d/pid")"
+pkill -f -- "--sock $d/sock"
+for _ in $(seq 50); do python3 -I "$GHMCP" ping "$d/sock" 2>/dev/null && break; sleep 0.1; done
+python3 -I "$GHMCP" ping "$d/sock" && ok "watchdog: a dead server starts again" || fail "watchdog: a dead server starts again"
 "$DEVBOX" restart >/dev/null 2>&1 || fail "restart with GH_PR=on"
 for _ in $(seq 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
 ! kill -0 "$pid" 2>/dev/null && ok "restart: old server stopped" || fail "restart: old server stopped"
@@ -136,6 +150,7 @@ pid="$(cat "$d/pid")"
 "$DEVBOX" down >/dev/null 2>&1
 for _ in $(seq 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
 ! kill -0 "$pid" 2>/dev/null && ok "down: server stopped" || fail "down: server stopped"
+pgrep -f -- "--sock $d/sock" >/dev/null && fail "down: no server left" || ok "down: no server left"
 [ ! -e "$d" ] && ok "down: folder removed" || fail "down: folder removed"
 # A PATH with every tool but gh (CI runners have a real one).
 mkdir -p "$T/nogh"; IFS=: read -ra dirs <<<"$PATH"

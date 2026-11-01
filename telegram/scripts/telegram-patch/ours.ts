@@ -1685,6 +1685,7 @@ bot.command('help', async ctx => {
     `/restart — restart Claude Code with a fresh session\n` +
     `/restart continue — restart and keep the conversation\n` +
     `/new, /clear — same as /restart\n` +
+    `/mcp — reconnect the MCP servers (restart, keeping the conversation)\n` +
     `/resume — pick a recent session in this directory to switch to\n\n` +
     `Permission prompts show the Bash command or the Edit/Write change; ` +
     `tap the quote to expand, "See more" for the raw input.`
@@ -1803,6 +1804,14 @@ bot.command('restart', async ctx => {
   const gated = dmCommandGate(ctx)
   if (!gated || !gated.access.allowFrom.includes(gated.senderId)) return
   await restart(ctx, ctx.match.trim() === 'continue' ? 'continue' : 'fresh')
+})
+
+// Claude Code connects MCP servers at start: a restart that keeps the conversation reconnects all
+// of them (one that came up before /login without channels, say).
+bot.command('mcp', async ctx => {
+  const gated = dmCommandGate(ctx)
+  if (!gated || !gated.access.allowFrom.includes(gated.senderId)) return
+  await restart(ctx, 'continue')
 })
 
 // /clear is what Claude Code calls it in the terminal.
@@ -2238,6 +2247,7 @@ void (async () => {
       { command: 'restart', description: 'Restart the Claude Code session' },
       { command: 'new', description: 'Start a fresh session' },
       { command: 'clear', description: 'Start a fresh session (same as /new)' },
+      { command: 'mcp', description: 'Reconnect MCP servers (restart, keep the conversation)' },
       { command: 'resume', description: 'Switch to a recent session' },
     ],
     { scope: { type: 'all_private_chats' } },

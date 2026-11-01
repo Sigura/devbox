@@ -27,6 +27,7 @@ import time
 
 PROTECTED = {"master", "main"}
 LOG_LINES = 150
+RECONNECT_S = 60
 ERRORS = re.compile(r"\bFAIL|\berror\b|\bfailed\b|Traceback|\bpanic", re.I)
 
 
@@ -307,22 +308,93 @@ def ping(args):
 
 
 def bridge(args):
+    """Relays Claude's stdio to the server, and outlives it: when the server restarts (an update,
+    devbox restart, its watchdog), the bridge connects to the new one. Requests that were in flight
+    get an error back; the server keeps no session state, so later calls just work."""
+    lock = threading.Lock()
+    out_lock = threading.Lock()
+    state = {"sock": None, "closing": False}
+    pending = set()
+    ready = threading.Condition(lock)
+
+    def emit(obj):
+        with out_lock:
+            sys.stdout.buffer.write((json.dumps(obj) + "\n").encode())
+            sys.stdout.buffer.flush()
+
+    def connect(wait):
+        deadline = time.time() + wait
+        while True:
+            try:
+                c = socket.socket(socket.AF_UNIX)
+                c.connect(args.sock)
+                return c
+            except OSError as e:
+                c.close()
+                if time.time() >= deadline:
+                    raise e
+                time.sleep(0.5)
+
+    def down():
+        while True:
+            with lock:
+                c = state["sock"]
+            f = c.makefile("rb")
+            for line in f:
+                try:
+                    mid = json.loads(line).get("id")
+                except ValueError:
+                    mid = None
+                with lock:
+                    pending.discard(mid)
+                with out_lock:
+                    sys.stdout.buffer.write(line)
+                    sys.stdout.buffer.flush()
+            with lock:
+                lost, state["sock"] = list(pending), None
+                pending.clear()
+                if state["closing"]:
+                    return
+            for mid in lost:
+                emit({"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message":
+                      "devbox-gh's server on the host restarted during this call; call it again"}})
+            try:
+                c = connect(RECONNECT_S)
+            except OSError as e:
+                print(f"devbox-gh: server on {args.sock} gone ({e}); on the host: devbox up", file=sys.stderr)
+                os._exit(1)
+            with lock:
+                state["sock"] = c
+                ready.notify_all()
+
     try:
-        s = socket.socket(socket.AF_UNIX)
-        s.connect(args.sock)
+        state["sock"] = connect(5)
     except OSError as e:
         print(f"devbox-gh: no server on {args.sock} ({e}); on the host: devbox up (GH_PR=on)", file=sys.stderr)
         return 1
-
-    def up():
-        for line in sys.stdin.buffer:
-            s.sendall(line)
-        s.shutdown(socket.SHUT_WR)
-
-    threading.Thread(target=up, daemon=True).start()
-    while chunk := s.recv(65536):
-        sys.stdout.buffer.write(chunk)
-        sys.stdout.buffer.flush()
+    reader = threading.Thread(target=down, daemon=True)
+    reader.start()
+    for line in sys.stdin.buffer:
+        try:
+            mid = json.loads(line).get("id")
+        except ValueError:
+            continue
+        with lock:
+            if not ready.wait_for(lambda: state["sock"] is not None, RECONNECT_S):
+                if mid is not None:
+                    emit({"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": "devbox-gh's server is down"}})
+                continue
+            if mid is not None:
+                pending.add(mid)
+            try:
+                state["sock"].sendall(line)
+            except OSError:
+                pass   # down() sees the socket close, answers this call and reconnects
+    with lock:
+        state["closing"] = True
+        if state["sock"] is not None:
+            state["sock"].shutdown(socket.SHUT_WR)
+    reader.join()   # the replies to what was sent
     return 0
 
 

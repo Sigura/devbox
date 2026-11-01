@@ -26,8 +26,9 @@ No merge, close, branch deletion or other repo. A typical run: Claude commits, `
 (number 12), then `pr_status 12` until CI ends, `ci_logs 12` when it fails, fixes, commits, `push`
 again, and `update_pr 12` with the result. With Telegram it can send you the link.
 
-**How it works.** `devbox up` starts `gh-mcp.py serve` on the host, detached, one per container
-(the log is `.devbox/logs/gh.log`, every call without its text). It listens on a socket in
+**How it works.** `devbox up` starts `gh-mcp.py serve` on the host, detached, one per container,
+under a watchdog that starts it again if it dies (the log is `.devbox/logs/gh.log`, every call
+without its text). It listens on a socket in
 `~/.devbox/gh/<container>/`, the only thing mounted for it. In the container, Claude starts
 `devbox-gh-mcp bridge`, which relays the MCP messages to that socket. The host runs each tool as a
 fixed `git` or `gh` command with checked arguments, git hooks off (`core.hooksPath=/dev/null`,
@@ -38,8 +39,10 @@ fixed `git` or `gh` command with checked arguments, git hooks off (`core.hooksPa
 on GitHub too. More in [the design doc](design.md#4-security-model-and-what-you-may-have-missed).
 
 **Troubleshooting**
-- `/mcp` in Claude shows `devbox-gh` failed: the server isn't running (after a host reboot, say):
-  `devbox up` starts it, then `/mcp` → reconnect `devbox-gh`.
+- The server restarting (an update, `devbox restart`, a crash its watchdog restarts) needs nothing:
+  the bridge connects to the new one, and only a call made at that moment gets an error.
+- `/mcp` in Claude shows `devbox-gh` failed: no server for over a minute (after a host reboot, say):
+  `devbox up` starts it, then `/mcp` → reconnect `devbox-gh` (or `/mcp` in Telegram).
 - `GH_PR=on, but … was made without devbox-gh`: the container predates the setting: `devbox restart`.
 - A tool says `origin is not a GitHub repo`: devbox-gh works with GitHub remotes only.
 - A push refused as non-fast-forward: the remote branch has commits the local one lacks; devbox-gh
