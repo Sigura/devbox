@@ -27,6 +27,7 @@ import time
 
 PROTECTED = {"master", "main"}
 LOG_LINES = 150
+ERRORS = re.compile(r"\bFAIL|\berror\b|\bfailed\b|Traceback|\bpanic", re.I)
 
 
 class ToolError(Exception):
@@ -167,8 +168,12 @@ class Project:
         for r in runs:
             if r.get("conclusion") in ("failure", "timed_out", "startup_failure"):
                 log = self.gh("run", "view", str(r["databaseId"]), "-R", self.repo(), "--log-failed", timeout=180)
-                out += ["", f"== {r['name']}: last {LOG_LINES} lines of the failed steps",
-                        *log.splitlines()[-LOG_LINES:]]
+                lines = log.splitlines()
+                # A failing test can sit far above the tail: its lines come first.
+                errs = [l for l in lines[:-LOG_LINES] if ERRORS.search(l)][:LOG_LINES // 3]
+                if errs:
+                    out += ["", f"== {r['name']}: error lines before the tail", *errs]
+                out += ["", f"== {r['name']}: last {LOG_LINES} lines of the failed steps", *lines[-LOG_LINES:]]
         return "\n".join(out)
 
     def review_comments(self, a):

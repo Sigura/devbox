@@ -26,7 +26,7 @@ case "$*" in
   "pr view 7 -R o/r --json headRefName,headRefOid") echo "{\"headRefName\":\"feat/x\",\"headRefOid\":\"$SHA\"}" ;;
   "run list"*) echo "[{\"databaseId\":11,\"name\":\"CI\",\"status\":\"completed\",\"conclusion\":\"failure\",\"headSha\":\"$SHA\",\"url\":\"u\"},
                      {\"databaseId\":12,\"name\":\"old\",\"status\":\"completed\",\"conclusion\":\"failure\",\"headSha\":\"other\",\"url\":\"u\"}]" ;;
-  "run view 11"*) seq 1 300 | sed 's/^/log line /' ;;
+  "run view 11"*) { echo "  FAIL early test"; seq 1 300 | sed 's/^/log line /'; } ;;
   "run view"*) echo "wrong run" ;;
 esac
 EOF
@@ -92,6 +92,7 @@ has "ci_logs: the head commit's run" "$out" "CI: completed failure u"
 eq "ci_logs: other commits' runs left out" "$(grep -c 'old:' <<<"$out" || true)" 0
 has "ci_logs: last lines" "$out" "log line 300"
 eq "ci_logs: only the tail" "$(grep -c 'log line' <<<"$out")" 150
+has "ci_logs: an error above the tail" "$out" "  FAIL early test"
 
 has "unknown tool" "$(mcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"merge","arguments":{}}}')" "unknown tool merge"
 has "calls logged without bodies" "$(cat "$p/../serve.log")" 'update_pr {"number": 7}: ok'
@@ -128,5 +129,10 @@ pid="$(cat "$d/pid")"
 for _ in $(seq 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
 ! kill -0 "$pid" 2>/dev/null && ok "down: server stopped" || fail "down: server stopped"
 [ ! -e "$d" ] && ok "down: folder removed" || fail "down: folder removed"
-has "GH_PR=on without gh: says so" "$(PATH="$(sed "s|$T/bin:||" <<<"$PATH")" "$DEVBOX" up 2>&1 || true)" "GH_PR=on needs gh on the host"
+# A PATH with every tool but gh (CI runners have a real one).
+mkdir -p "$T/nogh"; IFS=: read -ra dirs <<<"$PATH"
+for dir in "${dirs[@]}"; do for f in "$dir"/*; do
+  n="${f##*/}"; [ "$n" = gh ] || [ -e "$T/nogh/$n" ] || [ ! -x "$f" ] || ln -s "$f" "$T/nogh/$n"
+done; done
+has "GH_PR=on without gh: says so" "$(PATH="$T/nogh" "$DEVBOX" up 2>&1 || true)" "GH_PR=on needs gh on the host"
 done_

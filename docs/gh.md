@@ -19,7 +19,7 @@ devbox restart                     # Claude continues; devbox doctor checks gh a
 | `update_pr` | change a PR's title or description (ticking checklist items, say) |
 | `comment` | comment on a PR |
 | `list_prs`, `pr_status` | the repo's PRs; one PR's state, checks (CI), review decision, mergeability, description |
-| `ci_logs` | the CI runs of a PR's head commit, with the last 150 lines of failed steps |
+| `ci_logs` | the CI runs of a PR's head commit, with the last 150 lines of failed steps and error lines (FAIL, error, Traceback) above them |
 | `review_comments`, `reply_review_comment` | inline review comments (with ids), reviews and comments; reply to one |
 
 No merge, close, branch deletion or other repo. A typical run: Claude commits, `push`, `create_pr`
