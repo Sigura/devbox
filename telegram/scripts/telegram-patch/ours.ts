@@ -1686,6 +1686,7 @@ bot.command('help', async ctx => {
     `/restart continue — restart and keep the conversation\n` +
     `/new, /clear — same as /restart\n` +
     `/mcp — reconnect the MCP servers (restart, keeping the conversation)\n` +
+    `/compact [instructions], /cost, /context, /model NAME — typed into Claude's terminal; the screen's answer comes back\n` +
     `/resume — pick a recent session in this directory to switch to\n\n` +
     `Permission prompts show the Bash command or the Edit/Write change; ` +
     `tap the quote to expand, "See more" for the raw input.`
@@ -1804,6 +1805,76 @@ bot.command('restart', async ctx => {
   const gated = dmCommandGate(ctx)
   if (!gated || !gated.access.allowFrom.includes(gated.senderId)) return
   await restart(ctx, ctx.match.trim() === 'continue' ? 'continue' : 'fresh')
+})
+
+// Claude Code's own slash commands run only when typed in its terminal: these are typed into its
+// tmux pane, and what the screen shows after them comes back. Interactive ones stay terminal-only.
+const TERMINAL_COMMANDS: Record<string, { arg: 'none' | 'optional' | 'required'; about: string }> = {
+  compact: { arg: 'optional', about: 'Compact the conversation [instructions]' },
+  cost: { arg: 'none', about: 'Token usage and cost of this session' },
+  context: { arg: 'none', about: 'What fills the context window' },
+  model: { arg: 'required', about: 'Switch the model: /model NAME' },
+}
+const TERMINAL_ONLY = ['config', 'permissions', 'login', 'logout', 'doctor', 'agents', 'hooks', 'memory']
+const PANE_REPLY_MS = 4000
+
+function paneText(): string {
+  const r = spawnSync('tmux', ['capture-pane', '-p', '-J', '-t', process.env.TMUX_PANE!, '-S', '-200'], { encoding: 'utf8', timeout: 5000 })
+  if (r.status !== 0) throw new Error(`tmux capture-pane: ${r.error ?? r.stderr}`)
+  return r.stdout
+}
+
+for (const [name, spec] of Object.entries(TERMINAL_COMMANDS)) {
+  bot.command(name, async ctx => {
+    const gated = dmCommandGate(ctx)
+    if (!gated || !gated.access.allowFrom.includes(gated.senderId)) return
+    if (!process.env.TMUX_PANE) {
+      await ctx.reply(`Claude Code isn't running in tmux here (devbox, tg-claude.sh), so /${name} can't be typed for you: run it in its terminal.`)
+      return
+    }
+    const arg = ctx.match.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').trim()
+    if (spec.arg === 'required' && !arg) {
+      await ctx.reply(`/${name} needs an argument here (in the terminal it opens a picker): ${spec.about}`)
+      return
+    }
+    if (spec.arg === 'none' && arg) {
+      await ctx.reply(`/${name} takes no argument.`)
+      return
+    }
+    if (dialogOnScreen()) {
+      await ctx.reply('Busy: a dialog is open in Claude\'s terminal. Try again when it\'s answered.')
+      return
+    }
+    const typed = `/${name}${arg ? ` ${arg}` : ''}`
+    try {
+      typeIntoTerminal(typed)
+    } catch (err) {
+      await ctx.reply(`Typing ${typed} failed: ${err}`)
+      return
+    }
+    await new Promise(r => setTimeout(r, PANE_REPLY_MS))
+    let screen: string
+    try {
+      screen = paneText()
+    } catch (err) {
+      await ctx.reply(`Typed ${typed}; reading the screen failed: ${err}`)
+      return
+    }
+    // What follows the last line that shows the typed command is its output.
+    const lines = screen.trimEnd().split('\n')
+    const at = lines.map(l => l.includes(`/${name}`)).lastIndexOf(true)
+    const out = lines.slice(at + 1).filter(l => l.trim()).slice(-40).join('\n')
+    await ctx.reply(
+      out ? `<b>${escapeHtml(typed)}</b>\n<blockquote expandable>${escapeHtml(out.slice(-3500))}</blockquote>` : `Typed ${escapeHtml(typed)}; nothing new on the screen yet.`,
+      { parse_mode: 'HTML' },
+    )
+  })
+}
+
+bot.command(TERMINAL_ONLY, async ctx => {
+  const gated = dmCommandGate(ctx)
+  if (!gated || !gated.access.allowFrom.includes(gated.senderId)) return
+  await ctx.reply(`/${ctx.message?.text?.slice(1).split(/[\s@]/)[0]} is interactive: run it in Claude's terminal (devbox attach).`)
 })
 
 // Claude Code connects MCP servers at start: a restart that keeps the conversation reconnects all
@@ -2248,6 +2319,7 @@ void (async () => {
       { command: 'new', description: 'Start a fresh session' },
       { command: 'clear', description: 'Start a fresh session (same as /new)' },
       { command: 'mcp', description: 'Reconnect MCP servers (restart, keep the conversation)' },
+      ...Object.entries(TERMINAL_COMMANDS).map(([command, spec]) => ({ command, description: spec.about })),
       { command: 'resume', description: 'Switch to a recent session' },
     ],
     { scope: { type: 'all_private_chats' } },
