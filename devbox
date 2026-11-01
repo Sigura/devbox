@@ -2226,11 +2226,11 @@ case "$cmd" in
   down)    docker rm -f "$NAME" >/dev/null && echo "devbox: removed $NAME"; rm -f "$PROXY_DIR/clients/$NAME"; gh_stop "$NAME" ;;
   reset)   dry=0 machine=0; in_project
            for x in "$@"; do case "$x" in --dry-run) dry=1 ;; --machine) machine=1 ;; *) die "reset [--machine] [--dry-run] [-y]" ;; esac; done
-           boxes="$(reset_containers)" vols="$(reset_volumes $machine)" files="$(reset_files $machine)"
-           [ -n "$boxes$vols$files" ] || { echo "devbox: nothing to reset in $PROJECT"; exit 0; }
-           for c in $boxes; do echo "  container $c ($(docker inspect -f '{{.State.Status}}' "$c"))"; done
-           for v in $vols; do echo "  volume $v"; done
-           while IFS= read -r f; do [ -z "$f" ] || echo "  ${f/#$HOME/\~}"; done <<<"$files"
+           r_boxes="$(reset_containers)" r_vols="$(reset_volumes $machine)" r_files="$(reset_files $machine)"
+           [ -n "$r_boxes$r_vols$r_files" ] || { echo "devbox: nothing to reset in $PROJECT"; exit 0; }
+           for c in $r_boxes; do echo "  container $c ($(docker inspect -f '{{.State.Status}}' "$c"))"; done
+           for v in $r_vols; do echo "  volume $v"; done
+           while IFS= read -r f; do [ -z "$f" ] || echo "  ${f/#$HOME/\~}"; done <<<"$r_files"
            [ "$dry" = 0 ] || exit 0
            confirm "devbox: remove these?" || exit 1
            reset $machine ;;
