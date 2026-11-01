@@ -72,13 +72,13 @@ mkdir -p "$HOME/.config/devbox"; echo 'CLAUDE_CODE_OAUTH_TOKEN=x' > "$HOME/.conf
 out="$("$DEVBOX" doctor 2>&1)" && ok "all good: exit 0" || fail "all good: exit 0: $out"
 has "login token" "$out" "ok   Claude login: token from devbox login"
 # Which account each side uses (a personal one on the host, the company's in containers): the email only.
-printf '{"oauthAccount":{"emailAddress":"me@home.example","accountUuid":"u1"},"userID":"secret-id"}\n' > "$HOME/.claude.json"
+printf '{"oauthAccount":{"emailAddress":"me@home.example","accountUuid":"acct-uuid-7f3e"},"userID":"secret-id"}\n' > "$HOME/.claude.json"
 mkdir -p "$HOME/.claude-devbox/shared"
 printf '{"oauthAccount":{"emailAddress":"me@corp.example"}}\n' > "$HOME/.claude-devbox/shared/.claude.json"
 out="$("$DEVBOX" doctor 2>&1)"
 has "account: host" "$out" "info Claude account on the host: me@home.example (~/.claude.json)"
 has "account: containers" "$out" "info Claude account in containers: me@corp.example ($HOME/.claude-devbox/shared/.claude.json)"
-eq "account: nothing else printed" "$(grep -c 'secret-id\|u1' <<<"$out" || true)" 0
+eq "account: nothing else printed" "$(grep -c 'secret-id\|acct-uuid-7f3e' <<<"$out" || true)" 0
 rm "$HOME/.claude-devbox/shared/.claude.json"
 eq "account: no shell error for a missing .claude.json" "$("$DEVBOX" doctor 2>&1 | grep -c 'No such file' || true)" 0
 has "account: none in containers" "$("$DEVBOX" doctor 2>&1)" "info Claude account in containers: no /login account in $HOME/.claude-devbox/shared/.claude.json"
