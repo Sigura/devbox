@@ -88,6 +88,10 @@
 #   devbox [-s NAME] umount NAME
 #   devbox [-s NAME] stop                           stop, keep the container (`up` starts it again)
 #   devbox [-s NAME] down                           stop and remove (history stays in ~/.claude)
+#   devbox reset [--machine] [--dry-run] [-y]       back to before the first `up`: this project's containers
+#                                                   and jobs, its env volume, .devbox.conf, .devbox/, samples;
+#                                                   --machine also default.conf and devbox's conda. Lists them
+#                                                   and asks first on a terminal
 #   devbox logs | config
 #   devbox help [CMD] | CMD --help                  this text / the lines about CMD
 #   devbox --version                                this checkout's commit and the image it builds
@@ -144,7 +148,7 @@ label() { docker inspect -f "{{index .Config.Labels \"$2\"}}" "$1"; }
 all_boxes() { docker ps -a --filter label=devbox=1 --format '{{.Names}}' | sort; }
 all_jobs() { docker ps -a --filter label=devbox.job=1 --format '{{.Names}}' | sort; }
 COMMANDS="up attach sh code run job jobs setup samples restart stop down logs mount umount config approvals doctor \
-init login ide ls stats build upgrade images prune clean tg net help"
+reset init login ide ls stats build upgrade images prune clean tg net help"
 
 # `devbox CMD --help`: the header lines about CMD (its line and the indented ones under it).
 cmd_help() {
@@ -252,7 +256,7 @@ case " $COMMANDS version _job-notify " in
      die "unknown command '$cmd'${s:+; did you mean: $s?} (devbox help lists them)" ;;
 esac
 case "$cmd" in
-  prune|clean|upgrade|stop|down|restart)
+  prune|clean|reset|upgrade|stop|down|restart)
     rest=(); for x in "$@"; do case "$x" in -y|--yes) YES=1 ;; *) rest+=("$x") ;; esac; done
     set -- ${rest[@]+"${rest[@]}"} ;;
 esac
@@ -518,6 +522,34 @@ clean() {
   rm -rf "$HOME"/.devbox/plugins/*/ "$PROXY_DIR"/clients/*
   for d in "$HOME"/.devbox/mounts/*/; do rmdir "$d" 2>/dev/null || true; done
   echo "devbox: volumes kept (conda, envs, caches): docker volume ls --filter label=devbox.volume=1; devbox build makes a new image"
+  return $rc
+}
+
+# reset: this project back to before its first `devbox up` (every session and job of it, by label).
+reset_containers() { docker ps -a --filter "label=devbox.project=$PROJECT" --format '{{.Names}}' | sort -u; }
+reset_volumes() {
+  docker volume ls -q --filter label=devbox.volume=1 --filter "label=devbox.project=$PROJECT" | sort -u
+  [ "$1" = 0 ] || ! docker volume inspect "devbox-conda-$(id -un)" >/dev/null 2>&1 || echo "devbox-conda-$(id -un)"
+}
+reset_files() {
+  local f; for f in "$PROJECT/.devbox.conf" "$PROJECT/.devbox" "$PROJECT/${SAMPLES_DEST:?}"; do
+    [ ! -e "$f" ] || echo "$f"; done
+  [ "$1" = 0 ] || [ ! -f "$GLOBAL_CONF" ] || echo "$GLOBAL_CONF"
+}
+reset() {
+  local c v f rc=0
+  for c in $(reset_containers); do
+    if docker rm -f "$c" >/dev/null; then echo "devbox: removed $c"; else rc=1; fi
+    rm -f "$PROXY_DIR/clients/$c"
+  done
+  for v in $(reset_volumes "$1"); do
+    if docker volume rm "$v" >/dev/null; then echo "devbox: removed volume $v"; else rc=1; fi
+    rm -f "$STATE_DIR/$v.setup"
+  done
+  while IFS= read -r f; do
+    [ -z "$f" ] || { rm -rf "$f" && echo "devbox: removed $f"; } || rc=1
+  done <<<"$(reset_files "$1")"
+  echo "devbox: kept the Claude login, Telegram, the image and caches; devbox up starts as the first time"
   return $rc
 }
 
@@ -1971,7 +2003,7 @@ up() {
 # Commands that talk to Docker say so up front when it can't be reached, instead of its raw error
 # followed by a wrong hint ("not running").
 case "$cmd" in
-  build|upgrade|ls|stats|images|prune|clean|login|up|attach|sh|code|run|job|jobs|setup|restart|stop|down|logs) need_docker ;;
+  build|upgrade|ls|stats|images|prune|clean|reset|login|up|attach|sh|code|run|job|jobs|setup|restart|stop|down|logs) need_docker ;;
   tg)  case "${1:-check}" in setup|up|down|restart|status|logs) need_docker ;; esac ;;
   net) case "${1:-status}" in up|down|status) need_docker ;; esac ;;
   ide) [ "${1:-list}" != sync ] || need_docker ;;
@@ -2143,6 +2175,16 @@ case "$cmd" in
   samples) for d in "${REST[@]}"; do SAMPLES+=("$d"); done
            [ ${#SAMPLES[@]} -gt 0 ] || die "samples DIR[:N] (or SAMPLES=() in .devbox.conf)"; fill_samples ;;
   down)    docker rm -f "$NAME" >/dev/null && echo "devbox: removed $NAME"; rm -f "$PROXY_DIR/clients/$NAME" ;;
+  reset)   dry=0 machine=0; in_project
+           for x in "$@"; do case "$x" in --dry-run) dry=1 ;; --machine) machine=1 ;; *) die "reset [--machine] [--dry-run] [-y]" ;; esac; done
+           boxes="$(reset_containers)" vols="$(reset_volumes $machine)" files="$(reset_files $machine)"
+           [ -n "$boxes$vols$files" ] || { echo "devbox: nothing to reset in $PROJECT"; exit 0; }
+           for c in $boxes; do echo "  container $c ($(docker inspect -f '{{.State.Status}}' "$c"))"; done
+           for v in $vols; do echo "  volume $v"; done
+           while IFS= read -r f; do [ -z "$f" ] || echo "  ${f/#$HOME/\~}"; done <<<"$files"
+           [ "$dry" = 0 ] || exit 0
+           confirm "devbox: remove these?" || exit 1
+           reset $machine ;;
   logs)    exec docker logs -f "$NAME" ;;
   mount)
     val mount "${1:-}" "a folder: devbox mount SRC [rw]"; [ -d "$1" ] || die "mount: $1 is not a folder"
