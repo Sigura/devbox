@@ -133,6 +133,9 @@ ask). `devbox approvals`/`inspect` report per agent.
 - **OpenCode** is the cleanest case: its server API takes prompts and streams events, so a small
   daemon adapter could drive it without tmux paste at all.
 
+**OpenCode in detail:** [opencode.md](opencode.md), the adapter layer (launch, Telegram through its
+server API). **Building our own:** [own-agent.md](own-agent.md).
+
 **Claude Code itself with another model:** see [llm.md](llm.md) (`LLM_URL`): Claude Code
 talks to any Anthropic-compatible endpoint, such as LiteLLM in front of a local vLLM.
 
