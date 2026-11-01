@@ -54,7 +54,8 @@
 #       --telegram yes|no                       set up Telegram now
 #      project (.devbox.conf):
 #       --role ml|none|NAME                     agent template of an empty folder (default ml); ml also
-#                                               builds the project an env without asking
+#                                               builds the project an env without asking, other roles
+#                                               get none and no env or samples questions
 #       --conda-env new|none|PATH               env in the container; new: built from the project's files
 #                                               with devbox's own conda, into a docker volume (nothing
 #                                               on the host; your own conda is never used)

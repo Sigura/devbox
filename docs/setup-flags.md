@@ -20,14 +20,14 @@ same flags, one line each.
 | Build the image now | — (`-y`: yes; `up` builds it anyway) | yes | — |
 | Claude login for containers (`later` = `/login` on first attach; needed for Telegram, and the default once Telegram is set up) | `--login token\|later` | yes | `devbox login` |
 | Set up Telegram | `--telegram yes\|no` | yes | `devbox tg setup` |
-| Agent template of an empty folder; `ml` also means an env without asking | `--role ml\|none\|…` | yes, in an empty folder (default `ml`) | `ROLE`, project |
-| Python env | `--conda-env new\|none\|PATH` (new: built in a container from the project's files with devbox's own conda; none: the image's Python; PATH: an env or venv folder, not one of your own conda's), `--env-setup CMD` (the build command; implies new) | role `ml`: no, `new`; other roles: yes | `CONDA_ENV`, `ENV_SETUP`, project |
+| Agent template of an empty folder; `ml` also means an env without asking | `--role ml\|none\|…` | yes, in an empty folder (default `ml`); other roles skip the env and samples questions | `ROLE`, project |
+| Python env | `--conda-env new\|none\|PATH` (new: built in a container from the project's files with devbox's own conda; none: the image's Python; PATH: an env or venv folder, not one of your own conda's), `--env-setup CMD` (the build command; implies new) | no: role `ml` `new`, other roles `none` | `CONDA_ENV`, `ENV_SETUP`, project |
 | Can Claude install into it | `--conda-mode ro\|rw` | yes | `CONDA_MODE`, project |
 | Sibling repos (read-only) | `--siblings all\|none\|ml2cv,ml2txparser` | yes | `RO_MOUNTS`, project |
 | Data folders (read-only) | `--data DIR` (repeatable) | no menu: flag only | `RO_MOUNTS`, project |
 | Another read-only folder | `--data DIR` | no | `RO_MOUNTS`, project |
 | Writable folder for outputs | `--rw DIR` (repeatable) | yes | `RW_MOUNTS`, project |
-| Dataset samples | `--samples DIR[:N]`, `--samples-glob`, `--samples-seed`, `--samples-anonymize CMD` | yes | `SAMPLES…`, project |
+| Dataset samples | `--samples DIR[:N]`, `--samples-glob`, `--samples-seed`, `--samples-anonymize CMD` | role `ml`: yes; others: no | `SAMPLES…`, project |
 | Port to forward | `--port 6006` (repeatable) | yes | `PORTS`, project |
 | Secrets file | `--env-file FILE` | yes | `ENV_FILE`, project |
 | Extra domains for the allowlist | `--allow-domains 'a.com b.com'` | yes (not with an open network) | `ALLOW_DOMAINS`, project |

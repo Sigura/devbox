@@ -95,8 +95,11 @@ eq "no host conda envs offered" "$(grep -c 'Conda env to use' <<<"$out" || true)
 
 # Second init: machine settings kept unless asked; project re-done with defaults.
 before="$(cat "$g")"
-printf '%s\n' n "" "" "" "" "" "" "" "" "" | "$DEVBOX" init >/dev/null 2>&1 || fail "second init"
+out="$(printf '%s\n' n "" "" "" "" "" "" "" "" "" | "$DEVBOX" init 2>&1)" || fail "second init: $out"
 eq "machine settings kept" "$(cat "$g")" "$before"
+has "role none: no env, said once" "$out" "Role none: no Python env"
+eq "role none: no env menu" "$(grep -c 'Python env inside' <<<"$out" || true)" 0
+eq "role none: no samples question" "$(grep -c 'Fill inputs/samples' <<<"$out" || true)" 0
 ( f0=$FAILS; . "$c"; eq "re-init: no deps, default no env" "${CONDA_ENV:-}" ""
   eq "re-init: role menu defaults to the set role" "$ROLE" none; exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
 

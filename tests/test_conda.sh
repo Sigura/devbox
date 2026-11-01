@@ -90,9 +90,11 @@ eq "p2: no second install" "$(grep -c -- '-conda ' "$STUB_LOG" || true)" 0
 has "p2: env built with the same conda" "$(grep -- '--name p2-setup ' "$STUB_LOG")" "-v $cvol:$dconda:ro"
 has "p2: an env volume of its own" "$(grep -- '--name p2-setup ' "$STUB_LOG")" "-v devbox-env-p2-"
 
-# Non-ml role with -y: an env when the project lists deps, none otherwise; never the host's envs.
+# Non-ml role with -y: no env, even when the project lists deps (--conda-env new builds one); never the host's envs.
 proj p3; yaml; "$DEVBOX" init -y --role backend </dev/null >/dev/null 2>&1
-( f0=$FAILS; . .devbox.conf; eq "backend, deps: own env" "$CONDA_ENV" "$HOME/.devbox/envs/p3/env"; exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
+( f0=$FAILS; . .devbox.conf; eq "backend, deps: no env" "${CONDA_ENV:-}" ""; exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
+proj p3b; yaml; "$DEVBOX" init -y --role backend --conda-env new </dev/null >/dev/null 2>&1
+( f0=$FAILS; . .devbox.conf; eq "backend, --conda-env new: own env" "$CONDA_ENV" "$HOME/.devbox/envs/p3b/env"; exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
 proj p4; "$DEVBOX" init -y --role backend </dev/null >/dev/null 2>&1
 ( f0=$FAILS; . .devbox.conf; eq "backend, no deps: no env (not the active host env)" "${CONDA_ENV:-}" ""; exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
 has "--conda-env NAME: refused with the way out" "$("$DEVBOX" init -y --conda-env perfectsmile </dev/null 2>&1 || true)" "--conda-env new builds the project its own"

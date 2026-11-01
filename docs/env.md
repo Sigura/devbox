@@ -25,10 +25,10 @@ container, into Docker volumes that the project's containers mount at fixed path
 
 **Which projects get an env.** Role `ml` (the default) gives every project one without asking,
 built on the first `devbox up` from `environment.yaml` (and `requirements*.txt`), or from
-`python` + `pip` when there is none. Other roles (`--role backend`, `none`) get a menu: a new env
-(the default when the project lists its deps) or none (the image's Python; a `.venv` you make in
-the project works too, but lives in the project folder on the host). `--conda-env new|none|PATH`
-answers it; `--advanced` shows the menu for role `ml` too. `PATH` is an env folder of yours that
+`python` + `pip` when there is none. Other roles (`--role backend`, `none`) get no env and no
+question: the image's Python (a `.venv` you make in the project works too, but lives in the project
+folder on the host). `--conda-env new|none|PATH` decides it for any role; `--advanced` shows the
+menu: a new env (the default when the project lists its deps) or none. `PATH` is an env folder of yours that
 already exists, mounted read-only; devbox builds nothing there.
 
 **Moving from your own conda.** devbox used to mount the host's conda and build envs on the host.

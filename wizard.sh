@@ -371,6 +371,8 @@ wizard_project() {
     env="$path"; setup="$(w_setup_guess)"
     w_note "Role ml: an env for the project at $env, built on the first devbox up from: ${deps:-python + pip}"
     w_note "  ($setup; --conda-env none for no env, --advanced asks)"
+  elif [ "$ROLE" != ml ] && ! w_asks advanced; then
+    w_note "Role ${ROLE:-none}: no Python env, the image's Python (--conda-env new builds one, --advanced asks)"
   elif w_asks; then
     # The project's own env is the default when it lists its deps.
     case "$(w_pick "Python env inside the container:" "$([ -n "$deps" ] && echo 1 || echo 2)" "$new" \
@@ -381,7 +383,6 @@ wizard_project() {
          w_note "never run on the host. devbox up/job rebuild it when these files change: $ENV_SETUP_FILES"
          setup="$(w_ask 'Command that builds it ($DEVBOX_ENV is the env path)' "$(w_setup_guess)")" ;;
     esac
-  elif [ -n "$deps" ]; then env="$path"; setup="$(w_setup_guess)"
   fi
   [[ $setup != *conda* ]] || [ -z "$conda_note" ] || w_note "$conda_note"
   if [ -n "$env" ]; then
@@ -398,14 +399,14 @@ wizard_project() {
   if w_flag siblings; then mapfile -t ro < <(w_siblings "${ANS[siblings]}")
   elif w_asks; then mapfile -t ro < <(w_siblings ask); fi
   if [ ${#A_DATA[@]} -gt 0 ]; then ro+=("${A_DATA[@]}")
-  else w_note "data folders are mounted read-only with: devbox up --data DIR (repeatable)"; fi
+  elif [ "$ROLE" = ml ]; then w_note "data folders are mounted read-only with: devbox up --data DIR (repeatable)"; fi
   w_asks advanced && mapfile -t -O "${#ro[@]}" ro < <(w_paths "Another read-only folder")
   if [ ${#A_RW[@]} -gt 0 ]; then rw=("${A_RW[@]}")
   elif w_asks; then mapfile -t rw < <(w_paths "Writable folder for outputs, e.g. full dataset builds"); fi
 
   local samples=() sglob="$SAMPLES_GLOB" sseed="$SAMPLES_SEED" sanon="${ANS[anon]:-}"
   if [ ${#SAMPLES[@]} -gt 0 ]; then samples=("${SAMPLES[@]}")   # --samples on the command line
-  elif w_asks && w_yn "Fill inputs/samples with samples from a dataset to develop on?" N; then
+  elif w_asks && { [ "$ROLE" = ml ] || w_asks advanced; } && w_yn "Fill inputs/samples with samples from a dataset to develop on?" N; then
     local sdir n last=""
     [ ${#ro[@]} -eq 0 ] || last="${ro[${#ro[@]}-1]}"
     sdir="$(w_ask "Dataset folder" "$last")"; sdir="${sdir/#\~/$HOME}"
