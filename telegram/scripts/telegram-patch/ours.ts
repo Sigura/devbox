@@ -1860,9 +1860,9 @@ for (const [name, spec] of Object.entries(TERMINAL_COMMANDS)) {
       await ctx.reply(`Typed ${typed}; reading the screen failed: ${err}`)
       return
     }
-    // What follows the last line that shows the typed command is its output.
+    // What follows the last line ending in the typed command (Claude Code echoes it as "> /cost") is its output.
     const lines = screen.trimEnd().split('\n')
-    const at = lines.map(l => l.includes(`/${name}`)).lastIndexOf(true)
+    const at = lines.map(l => l.trimEnd().endsWith(typed)).lastIndexOf(true)
     const out = lines.slice(at + 1).filter(l => l.trim()).slice(-40).join('\n')
     await ctx.reply(
       out ? `<b>${escapeHtml(typed)}</b>\n<blockquote expandable>${escapeHtml(out.slice(-3500))}</blockquote>` : `Typed ${escapeHtml(typed)}; nothing new on the screen yet.`,
