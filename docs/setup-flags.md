@@ -22,8 +22,8 @@ same flags, one line each.
 | Set up Telegram | `--telegram yes\|no` | yes | `devbox tg setup` |
 | Agent template of an empty folder; `ml` also means an env without asking | `--role ml\|none\|…` | yes, in an empty folder (default `ml`); other roles skip the env and samples questions | `ROLE`, project |
 | Python env | `--conda-env new\|none\|PATH` (new: built in a container from the project's files with devbox's own conda; none: the image's Python; PATH: an env or venv folder, not one of your own conda's), `--env-setup CMD` (the build command; implies new) | no: role `ml` `new`, other roles `none` | `CONDA_ENV`, `ENV_SETUP`, project |
-| Can Claude install into it | `--conda-mode ro\|rw` | yes | `CONDA_MODE`, project |
-| Sibling repos (read-only) | `--siblings all\|none\|ml2cv,ml2txparser` | yes | `RO_MOUNTS`, project |
+| Can Claude install into it | `--conda-mode rw\|ro` | yes (default `rw`) | `CONDA_MODE`, project |
+| Folders next to the project, hidden ones too, not credentials or history (read-only) | `--siblings all\|none\|ml2cv,weights` (`all`: only the git repos) | yes | `RO_MOUNTS`, project |
 | Data folders (read-only) | `--data DIR` (repeatable) | no menu: flag only | `RO_MOUNTS`, project |
 | Another read-only folder | `--data DIR` | no | `RO_MOUNTS`, project |
 | Writable folder for outputs | `--rw DIR` (repeatable) | yes | `RW_MOUNTS`, project |

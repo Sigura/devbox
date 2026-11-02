@@ -12,10 +12,10 @@ container, into Docker volumes that the project's containers mount at fixed path
   A uv project (a venv) never triggers it.
 - **One env per project**, in a volume of its own (`devbox-env-<project>-<hash>`, labelled with the
   project), at `~/.devbox/envs/<project>/env` in containers.
-- **Read-only** in every container but the one that builds it: conda and the env can't be broken
-  by Claude. `pip install` in Claude's container goes to the container's own `~/.local` and is gone
-  after a restart; lasting deps go in the project's files. `CONDA_MODE=rw` makes the env's volume
-  writable for Claude (still not on the host; a rebuild drops what was added by hand).
+- **Writable for Claude by default** (`CONDA_MODE=rw`): `pip install` goes into the env's volume,
+  still not on the host. A rebuild drops what was added by hand, so lasting deps go in the project's
+  files. With `CONDA_MODE=ro`, Claude can't break the env: `pip install` goes to the container's own
+  `~/.local`, gone after a restart. conda itself and jobs always get them read-only.
 - Package caches (conda, pip, uv) are on the `devbox-cache-<you>` volume, so rebuilds don't
   download everything again.
 - Small state files on the host: `~/.devbox/state/` (which volume was built from which deps).

@@ -9,7 +9,8 @@ from VS Code.
   host paths, and the container runs as your user. Conda envs, symlinks, file ownership and
   Claude's session history (`--continue` / `--resume`) work unchanged.
 - **Safe by default.**
-  - Conda, the project env and datasets are mounted read-only. Your own conda is never mounted.
+  - Conda and datasets are mounted read-only; the project env is writable inside its volume only
+    (`CONDA_MODE=ro` locks it). Your own conda is never mounted.
   - Nothing is installed on the host: devbox's conda and project envs live in Docker volumes.
   - All capabilities are dropped, with `no-new-privileges`.
   - Outbound traffic is limited to a domain allowlist ([`allowlist.txt`](allowlist.txt) plus

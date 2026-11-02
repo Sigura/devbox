@@ -155,19 +155,26 @@ w_dotfiles() {
   [ ${#picks[@]} -eq 0 ] || printf '%s\n' "${picks[@]}"
 }
 
-# Git repos next to the project → `w_siblings ask` asks; all, none or NAME,NAME (--siblings) don't.
+# Folders next to the project, hidden ones too, but never credentials or history (dotfile_secret):
+# `w_siblings ask` asks; none or NAME,NAME (--siblings) don't. all, unattended, takes only the git repos:
+# next to a project in ~, every folder would be all of your home.
 w_siblings() {
-  local d n sib=()
-  for d in "$(dirname "$PROJECT")"/*/; do
-    d="${d%/}"; [ "$d" != "$PROJECT" ] && [ -d "$d/.git" ] && sib+=("$d")
+  local d n sib=() repos=() up; up="$(dirname "$PROJECT")"
+  for d in "$up"/*/ "$up"/.[!.]*/; do
+    d="${d%/}"
+    [ -d "$d" ] && [ "$d" != "$PROJECT" ] || continue
+    if dotfile_secret "$d" || dotfile_secret "$(readlink -f "$d")"; then continue; fi
+    sib+=("$d"); [ ! -e "$d/.git" ] || repos+=("$d")
   done
   case "$1" in
-    ask)  w_multi "Sibling repos the project reads (mounted read-only):" "${sib[@]}" ;;
-    all)  [ ${#sib[@]} -eq 0 ] || printf '%s\n' "${sib[@]}" ;;
+    ask)  w_multi "Folders next to the project it reads: repos, weights, data (mounted read-only):" "${sib[@]}" ;;
+    all)  [ ${#repos[@]} -eq 0 ] || printf '%s\n' "${repos[@]}" ;;
     none) ;;
     *)    for n in ${1//,/ }; do
-            d="$(dirname "$PROJECT")/$n"
-            if [ -d "$d/.git" ]; then printf '%s\n' "$d"; else w_note "--siblings: no repo $n next to the project; skipped"; fi
+            d="$up/$n"
+            if [ ! -d "$d" ]; then w_note "--siblings: no folder $n next to the project; skipped"
+            elif dotfile_secret "$d" || dotfile_secret "$(readlink -f "$d")"; then w_note "--siblings: $n holds credentials or history; skipped"
+            else printf '%s\n' "$d"; fi
           done ;;
   esac
 }
@@ -356,7 +363,7 @@ wizard_project() {
 
   # Every conda env is built with devbox's own conda (~/.devbox/conda, installed on the first build
   # that needs it); the host's conda and its envs are never used.
-  local env="" cmode=ro setup="" deps new path conda_note=""
+  local env="" cmode="$CONDA_MODE" setup="" deps new path conda_note=""
   deps="$(env_files)"
   new="a new env for this project, built in a container from: ${deps:-python + pip}"
   path="$HOME/.devbox/envs/$(basename "$PROJECT")/env"
@@ -389,9 +396,10 @@ wizard_project() {
   if [ -n "$env" ]; then
     if w_flag conda_mode; then cmode="${ANS[conda_mode]}"
     elif w_asks; then
-      case "$(w_pick "Can Claude install packages into $(basename "$env")?" 1 \
-          "no, read-only (recommended${setup:+; rebuilt from the project files, so lasting deps go there})" "yes, writable")" in
+      case "$(w_pick "Can Claude install packages into $(basename "$env")?" "$([ "$CONDA_MODE" = ro ] && echo 2 || echo 1)" \
+          "yes, writable (recommended; only its docker volume${setup:+, gone on a rebuild, so lasting deps go in the project files})" "no, read-only")" in
         yes*) cmode=rw ;;
+        *)    cmode=ro ;;
       esac
     fi
   fi

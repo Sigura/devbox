@@ -6,7 +6,7 @@
 # Your own conda is never used. CONDA_ENV="" (or unset): no env; a path without ENV_SETUP: a folder of yours.
 CONDA_ENV="$HOME/.devbox/envs/ml2perfect-smile/env"
 ENV_SETUP='conda env create -p "$DEVBOX_ENV" -f environment.yaml && "$DEVBOX_ENV/bin/pip" install -r requirements-dev.txt'
-CONDA_MODE=ro                   # rw: Claude may pip install into the env (lost on the next rebuild)
+CONDA_MODE=rw                   # Claude may pip install into the env (lost on the next rebuild); ro: it can't
 # A venv instead (uv is in the image; ml2modules' make setup):
 # CONDA_ENV="$HOME/.devbox/envs/ml2modules/env"
 # ENV_SETUP='uv venv -p 3.10 "$DEVBOX_ENV" && uv pip install -p "$DEVBOX_ENV/bin/python" -e ".[dev]"'

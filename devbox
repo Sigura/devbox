@@ -63,7 +63,7 @@
 #                                               on the host; your own conda is never used)
 #       --env-setup CMD                         the command that builds a new env (implies new)
 #       --conda-mode ro|rw                      can Claude install packages into the env
-#       --siblings all|none|NAME,NAME           repos next to the project, mounted read-only
+#       --siblings all|none|NAME,NAME           folders next to the project, mounted read-only (all: the git repos)
 #       --data DIR                              data folder, mounted read-only (repeatable; no menu)
 #       --rw DIR                                writable folder for outputs (repeatable)
 #       --port N                                forward a port to localhost, e.g. 6006 (repeatable)
@@ -295,7 +295,7 @@ GLOBAL_CONF="$HOME/.config/devbox/default.conf"
 unset CONDA_ROOT        # not a setting any more: an old CONDA_ROOT line is moved away (conda_migrate)
 CONDA_ENV=""             # the env the containers activate: a path (built by ENV_SETUP, or an existing
                          # env or venv folder); empty: none (system Python, or the project's own .venv)
-CONDA_MODE=ro            # ro: Claude can't break the env; rw: env dir writable (pip install)
+CONDA_MODE=rw            # rw: Claude can pip install into the env (only its volume, gone on a rebuild); ro: it can't break it
 ENV_SETUP=""             # command that builds CONDA_ENV (a path) in a one-off container, e.g.
                          # 'conda env create -p "$DEVBOX_ENV" -f environment.yaml && conda run -p "$DEVBOX_ENV" pip install -r requirements.txt'
 ENV_SETUP_FILES="environment.yml environment.yaml requirements*.txt setup.py setup.cfg pyproject.toml uv.lock"   # changes re-run it
