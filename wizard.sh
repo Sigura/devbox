@@ -352,6 +352,7 @@ wizard_project() {
     ROLE="$role"
   fi
   [ -z "$ROLE_GIVEN" ] || role="$ROLE"   # --role: kept, it also decides the conda env below
+  [ -n "$role" ] || [ "$ROLE" = ml ] || role="$ROLE"   # a role set before survives a re-init
 
   # Every conda env is built with devbox's own conda (~/.devbox/conda, installed on the first build
   # that needs it); the host's conda and its envs are never used.

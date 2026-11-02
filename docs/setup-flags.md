@@ -61,6 +61,8 @@ devbox up --data /mnt/ml2datasets/diseases --port 6006   # lists grow: one more 
   one.
 - Removing a mount, port or domain: edit the file (plain bash), then `devbox restart`.
 - `devbox init` asks again, with your current settings as the defaults. It changes the machine part
-  only if you say so, give a machine flag, or add `--advanced`. Then `devbox restart` to apply.
+  only if you say so, give a machine flag, or add `--advanced`. When an answer changed and the
+  project's container exists, it is restarted with the new settings (Claude continues); other
+  projects get machine changes at their next restart (`devbox restart --all` for all at once).
 - `devbox restart --all` restarts every running container, for a machine setting that should apply
   everywhere now.

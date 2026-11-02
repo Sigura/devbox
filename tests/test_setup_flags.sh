@@ -88,6 +88,16 @@ has "--login token: logs in" "$(run up --login token || true)" "claude setup-tok
 has "up --help lists them" "$("$DEVBOX" up --help)" "--claude-home shared|container|host"
 has "init --help too" "$("$DEVBOX" init --help)" "SETUP OPTS"
 
+# init: a changed answer restarts an existing container with it; the same answers leave it alone.
+out="$(STUB_EXISTS=1 run init -y --port 7007 || true)"
+has "init: changed settings applied" "$out" "settings changed, so restarting proj to apply them"
+has "init: container remade" "$(cat "$STUB_LOG")" "docker rm -f proj"
+out="$(STUB_EXISTS=1 run init -y --port 7007 || true)"
+eq "init: nothing changed, no restart" "$(grep -c 'docker rm' "$STUB_LOG" || true)" 0
+has "init: the project's role kept" "$(cat .devbox.conf)" "ROLE=none"
+out="$(run init -y --port 7008 || true)"
+eq "init: no container, nothing to restart" "$(grep -c 'restarting' <<<"$out" || true)" 0
+
 # up --samples from a dataset the container has no mount for: remade with it; mounted already: as is.
 mkdir -p "$T/ds2/a" "$T/ds2/b"
 out="$(STUB_EXISTS=1 run up --samples "$T/ds2" || true)"

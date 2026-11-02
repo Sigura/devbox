@@ -6,7 +6,9 @@
 # host, and the host's conda is never used.
 #
 #   devbox                                          in a project: devbox up; in devbox's own clone: the first steps
-#   devbox init [SETUP OPTS]                        menus for machine + project settings (first `up` runs it)
+#   devbox init [SETUP OPTS]                        menus for machine + project settings (first `up` runs it);
+#                                                   current answers are the defaults; a changed answer
+#                                                   restarts the project's container with it (Claude continues)
 #   devbox login                                    long-lived Claude login for containers (claude setup-token);
 #                                                   not with Telegram: it keeps channels off and overrides
 #                                                   /login (there: /login in the attached Claude, once per machine)
@@ -436,7 +438,13 @@ if { [ "$cmd" = up ] || [ "$cmd" = restart ]; } && answers_given; then
 fi
 case "$cmd" in
   build)   build "$@" ;;
-  init)    conda_migrate; . "$DEVBOX_DIR/wizard.sh"; wizard_init ;;
+  init)    conda_migrate; before="$(conf_sum)"
+           . "$DEVBOX_DIR/wizard.sh"; wizard_init
+           # The settings reach a container when it is made: an existing one is made again with them.
+           if [ "$(conf_sum)" != "$before" ] && docker_check && [ "$(label "$NAME" devbox.project 2>/dev/null)" = "$PROJECT" ]; then
+             echo "devbox: settings changed, so restarting $NAME to apply them (Claude continues)" >&2
+             exec "$SELF" ${SESSION:+-s "$SESSION"} restart
+           fi ;;
   login)   claude_login ;;
   version) echo "devbox $(git -C "$DEVBOX_DIR" log -1 --format='%h %cs' 2>/dev/null || echo '(not a git clone)') in $DEVBOX_DIR"
            if ! docker_check; then echo "image: can't tell ($DOCKER_ERR)"

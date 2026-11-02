@@ -132,6 +132,8 @@ role_apply() {
 MACHINE_KEYS=" GPUS FIREWALL CLAUDE_ARGS APPROVALS CLAUDE_HOME LOGIN_SHELL DOTFILES SSH_NAME "
 # VS Code lowercases a URI's authority, so a Host name with capitals wouldn't match the laptop's.
 ssh_name_ok() { [[ $1 =~ ^[a-z0-9][a-z0-9._-]*$ ]]; }
+# A fingerprint of both config files, to tell whether `devbox init` changed anything.
+conf_sum() { local f; for f in "$GLOBAL_CONF" "$PROJECT/.devbox.conf"; do [ ! -f "$f" ] || cat "$f"; done | cksum; }
 conf_exclude() {  # .devbox.conf and .devbox/ stay out of git
   [ -d "$PROJECT/.git" ] || return 0
   local x="$PROJECT/.git/info/exclude" p; mkdir -p "$(dirname "$x")"

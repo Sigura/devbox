@@ -102,7 +102,7 @@ opens, and the plugin types each message into Claude's terminal as a prompt inst
 
 Something not working, or a new machine? `devbox doctor` checks what a first run needs and says how to fix
 each problem. A wrong answer: `devbox restart --FLAG VALUE` changes it
-([how](docs/setup-flags.md)), and `devbox init` runs the menus again. Both files
+([how](docs/setup-flags.md)), and `devbox init` runs the menus again and applies what changed. Both files
 are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every setting.
 
 ## Commands
@@ -110,7 +110,7 @@ are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every set
 |---|---|
 | `devbox up [--continue\|--resume ID] [--rebuild] [--role ROLE] [--samples DIR[:N] …] [setup flags]` | create or start the container; Claude runs in tmux. An empty folder first gets the role's agent template (default `ml`, see [Roles](docs/roles.md)). [Setup flags](docs/setup-flags.md) answer the first-run questions, or change a saved answer |
 | `devbox` | in a project: `devbox up`; in devbox's own clone: the first steps, nothing started |
-| `devbox init [setup flags]` | the first-run questions again; the current settings are the defaults (`--advanced` asks every one) |
+| `devbox init [setup flags]` | the first-run questions again; the current settings are the defaults (`--advanced` asks every one). When an answer changed, the project's container is restarted with it (Claude continues) |
 | `devbox approvals` | what still makes Claude ask in the container, how `APPROVALS` answers it, the last answers |
 | `devbox inspect` | what Claude loads in the container, with where each comes from: devbox's part (Claude args, `APPROVALS` and its managed hook, Claude home, rules, network, devbox-gh), the settings files, enabled plugins, hooks by event, skills, slash commands, agents, MCP servers and CLAUDE.md files |
 | `devbox attach` / `sh` / `code` | tmux / login shell (`LOGIN_SHELL`) with conda / VS Code attached; a stopped container is started first. Run them in the project folder (devbox refuses `~`); from a laptop see [step by step](docs/laptop.md) |
