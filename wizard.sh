@@ -415,7 +415,7 @@ wizard_project() {
 
   local samples=() sglob="$SAMPLES_GLOB" sseed="$SAMPLES_SEED" sanon="${ANS[anon]:-}"
   if [ ${#SAMPLES[@]} -gt 0 ]; then samples=("${SAMPLES[@]}")   # --samples on the command line
-  elif w_asks && { [ "$ROLE" = ml ] || w_asks advanced; } && w_yn "Fill inputs/samples with samples from a dataset to develop on?" N; then
+  elif w_asks && [ ${#A_DATA[@]} -gt 0 ] && w_yn "Fill inputs/samples with samples from a dataset to develop on?" N; then
     local sdir n last=""
     [ ${#ro[@]} -eq 0 ] || last="${ro[${#ro[@]}-1]}"
     sdir="$(w_ask "Dataset folder" "$last")"; sdir="${sdir/#\~/$HOME}"

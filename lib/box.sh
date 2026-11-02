@@ -405,6 +405,7 @@ up() {
   fi
   [ "$GH_PR" != on ] || a+=(-e DEVBOX_GH_SOCK="$(gh_dir "$NAME")/sock" -v "$(gh_dir "$NAME"):$(gh_dir "$NAME")")
   agent_args
+  if [ -n "$ENV_SETUP" ] && [ -f "$(env_stamp).failed" ]; then a+=(-e DEVBOX_ENV_FAILED="$(cat "$(env_stamp).failed")"); fi
   llm_args
   git_signing_note
   case "$CLAUDE_RULES" in

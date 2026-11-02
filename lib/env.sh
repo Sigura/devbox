@@ -90,6 +90,14 @@ conda_migrate() {
   CONDA_ENV="$env" ENV_SETUP="$setup"
 }
 
+# A build that fails doesn't stop up or restart: Claude starts, told about it (session.sh), and can fix
+# it. Marked as built for these deps, so the next start doesn't wipe the fix by building again;
+# --rebuild or changed deps do. devbox setup and devbox job still fail: they are about the env itself.
+env_failed() {
+  case "$cmd" in up|restart) ;; *) die "setup failed (log: $1); fix ENV_SETUP or the deps, then: devbox setup" ;; esac
+  echo "devbox: the env build failed (log: $1); starting anyway, Claude can fix it. To build again: devbox up --rebuild" >&2
+  mkdir -p "$STATE_DIR"; env_hash > "$(env_stamp)"; echo "$1" > "$(env_stamp).failed"
+}
 env_setup() {
   [ -n "$ENV_SETUP" ] || die "setup: set ENV_SETUP in .devbox.conf (devbox init asks for it)"
   local envp dir log others vol; envp="$(env_prefix)"; dir="$(dirname "$envp")"
@@ -102,7 +110,7 @@ env_setup() {
   vol="$(env_volume)"
   [ ! -f "$dir/.devbox-env" ] || [ -f "$(env_stamp)" ] \
     || echo "devbox: the env an earlier devbox built on the host, $dir, is no longer used (envs live in docker volumes now); to free its space: rm -rf $dir" >&2
-  rm -f "$(env_stamp)"; vol_make "$vol" "$PROJECT"
+  rm -f "$(env_stamp)" "$(env_stamp).failed"; vol_make "$vol" "$PROJECT"
   log="$PROJECT/.devbox/logs/setup-$(date +%Y%m%d-%H%M%S).log"; mkdir -p "$(dirname "$log")"
   echo "devbox: building $envp in the docker volume $vol (ENV_SETUP; deps: $(env_files)), log: $log" >&2
   local a=(run --rm --name "$NAME-setup" --hostname "$NAME-setup" --label devbox.setup=1 -e DEVBOX_ENV="$envp")
@@ -111,7 +119,7 @@ env_setup() {
   # shellcheck disable=SC2016  # expanded in the container
   docker "${a[@]}" "$IMAGE" bash -lc 'set -eo pipefail; rm -rf "${DEVBOX_ENV:?}"; '"$ENV_SETUP"'
     [ -d "$DEVBOX_ENV" ] || { echo "ENV_SETUP made no $DEVBOX_ENV"; exit 1; }' 2>&1 | tee "$log" >&2 \
-    || die "setup failed (log: $log); fix ENV_SETUP or the deps, then: devbox setup"
+    || { env_failed "$log"; return 0; }
   mkdir -p "$STATE_DIR"; env_hash > "$(env_stamp)"
   echo "devbox: env ready: $envp" >&2
 }

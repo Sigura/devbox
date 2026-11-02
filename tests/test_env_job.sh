@@ -106,11 +106,15 @@ has "busy env not rebuilt" "$out" "proj-exp use"
 # A failed setup leaves no stamp (the next up builds again) and starts nothing.
 echo 'numpy==2.0' > requirements.txt
 : > "$STUB_LOG"; out="$(STUB_FAIL=1 "$DEVBOX" up 2>&1 || true)"
-has "setup failure reported" "$out" "setup failed"
-[ ! -f "$HOME/.devbox/state/$vol.setup" ] && ok "failed env not marked built" || fail "failed env not marked built"
-eq "no project container after failure" "$(grep -c -- '--name proj ' "$STUB_LOG" || true)" 0
-: > "$STUB_LOG"; "$DEVBOX" up >/dev/null 2>&1 || fail "up after a failed setup"
-eq "after a failure: built again" "$(grep -c -- '--name proj-setup ' "$STUB_LOG" || true)" 1
+has "failed build reported, up goes on" "$out" "the env build failed"
+has "failed build: Claude starts" "$(grep -- '--name proj ' "$STUB_LOG")" "-e DEVBOX_ENV_FAILED=$PWD/.devbox/logs/setup-"
+: > "$STUB_LOG"; "$DEVBOX" down >/dev/null 2>&1; "$DEVBOX" up >/dev/null 2>&1 || fail "up after a failed setup"
+eq "after a failure: not built again, Claude's fix stays" "$(grep -c -- '--name proj-setup ' "$STUB_LOG" || true)" 0
+has "after a failure: Claude still told" "$(grep -- '--name proj ' "$STUB_LOG")" "DEVBOX_ENV_FAILED="
+has "devbox setup still fails" "$(STUB_FAIL=1 "$DEVBOX" setup --force 2>&1 || true)" "setup failed (log:"
+: > "$STUB_LOG"; "$DEVBOX" up >/dev/null 2>&1 || fail "up after devbox setup failed"
+eq "a failed devbox setup: built again" "$(grep -c -- '--name proj-setup ' "$STUB_LOG" || true)" 1
+eq "built: no failure left" "$(grep -c DEVBOX_ENV_FAILED "$STUB_LOG" || true)" 0
 # The env's volume gone (docker volume rm): built again.
 rm "$STUB_VOLS/$vol"; : > "$STUB_LOG"; "$DEVBOX" setup >/dev/null 2>&1
 eq "volume gone: built again" "$(grep -c -- '--name proj-setup ' "$STUB_LOG" || true)" 1

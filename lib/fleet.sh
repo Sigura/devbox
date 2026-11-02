@@ -184,7 +184,7 @@ reset() {
   done
   for v in $(reset_volumes "$1"); do
     if docker volume rm "$v" >/dev/null; then echo "devbox: removed volume $v"; else rc=1; fi
-    rm -f "$STATE_DIR/$v.setup"
+    rm -f "$STATE_DIR/$v.setup" "$STATE_DIR/$v.setup.failed"
   done
   while IFS= read -r f; do
     [ -z "$f" ] || { rm -rf "$f" && echo "devbox: removed $f"; } || rc=1

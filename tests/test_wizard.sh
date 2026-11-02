@@ -100,7 +100,6 @@ out="$(printf '%s\n' n "" "" "" "" "" "" "" "" "" | "$DEVBOX" init 2>&1)" || fai
 eq "machine settings kept" "$(cat "$g")" "$before"
 has "role none: no env, said once" "$out" "Role none: no Python env"
 eq "role none: no env menu" "$(grep -c 'Python env inside' <<<"$out" || true)" 0
-eq "role none: no samples question" "$(grep -c 'Fill inputs/samples' <<<"$out" || true)" 0
 ( f0=$FAILS; . "$c"; eq "re-init: no deps, default no env" "${CONDA_ENV:-}" ""
   eq "re-init: role menu defaults to the set role" "$ROLE" none; exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
 
@@ -121,7 +120,7 @@ answers=(
   ""         # other domains: none
   ""         # write: yes
 )
-out="$(printf '%s\n' n "${answers[@]}" | "$DEVBOX" init 2>&1)" || fail "init smile: $out"
+out="$(printf '%s\n' n "${answers[@]}" | "$DEVBOX" init --data "$T/data/ds1" 2>&1)" || fail "init smile: $out"
 has "role ml: own env, not asked" "$out" "Role ml: an env for the project at $HOME/.devbox/envs/smile/env, built on the first devbox up from: environment.yaml requirements-dev.txt requirements.txt"
 eq "role ml: no env menu" "$(grep -c 'Python env inside' <<<"$out" || true)" 0
 has "gemini suggested" "$out" "Gemini API: generativelanguage.googleapis.com"
@@ -222,7 +221,9 @@ eq "uv.lock: uv sync into the env" "$(PROJECT="$T/uvlock"; . "$ROOT/wizard.sh"; 
 # A project in ~: every folder next to it is offered but credentials; --siblings all stays the repos.
 p="$HOME/nearby"; mkdir -p "$p" "$HOME/weights" "$HOME/.models" "$HOME/.ssh" "$HOME/.aws" "$HOME/repo/.git"
 cd "$p" || exit 1; git init -q; touch README.md
-out="$(printf '%s\n' n "" "" "" "" "" "" "" "" "" "" | "$DEVBOX" init 2>&1)" || fail "init in ~: $out"
+# Env mode, folders, writable, then the port: a samples question would take the 7070 instead (no --data here).
+out="$(printf '%s\n' n "" "" "" 7070 "" "" "" "" "" "" | "$DEVBOX" init 2>&1)" || fail "init in ~: $out"
+has "no --data: no samples question" "$(cat .devbox.conf)" "7070"
 has "in ~: weights offered" "$out" ") $HOME/weights"
 has "in ~: hidden offered" "$out" ") $HOME/.models"
 eq "in ~: no credentials offered" "$(grep -cE "\) $HOME/\.(ssh|aws)$" <<<"$out" || true)" 0

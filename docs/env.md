@@ -23,6 +23,11 @@ container, into Docker volumes that the project's containers mount at fixed path
   `docker volume ls --filter label=devbox.volume=1`, then `docker volume rm …`. devbox installs or
   builds again when one is missing.
 
+**A build that fails** doesn't stop `devbox up`: the container starts, and Claude is told about the
+failure and the log, so it can fix the env itself. The next start doesn't build again (that would
+wipe the fix); `devbox up --rebuild` or changed deps do. `devbox setup` and `devbox job` still stop on
+a failed build.
+
 **Which projects get an env.** Role `ml` (the default) gives every project one without asking,
 built on the first `devbox up` from `environment.yaml` (and `requirements*.txt`), or from
 `python` + `pip` when there is none. Other roles (`--role backend`, `none`) get no env and no

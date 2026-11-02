@@ -336,6 +336,7 @@ doctor() {
     d_note "CONDA_ENV=$CONDA_ENV is an env of your own conda${hc:+ ($hc)}, which devbox no longer uses: the next devbox up builds the project its own env from: $(env_files | grep . || echo python + pip)"
   elif [ -n "$ENV_SETUP" ]; then
     if ! env_built; then d_note "env $envp not built yet: devbox up (or devbox setup) builds it with ENV_SETUP"
+    elif [ -f "$(env_stamp).failed" ]; then d_note "env $envp: its build failed (log: $(cat "$(env_stamp).failed")); Claude can fix it, or devbox up --rebuild builds again"
     elif env_current; then d_ok "env $envp (docker volume $(env_volume)), built by ENV_SETUP, deps unchanged"
     else d_note "env $envp: $(env_files) changed since it was built: devbox up --rebuild (or devbox setup)"; fi
   elif [ -z "$CONDA_ENV" ]; then d_ok "env: none (system Python, or a .venv in the project; devbox up --conda-env new builds one)"

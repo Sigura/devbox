@@ -14,6 +14,13 @@ args=()
 args+=(${DEVBOX_CLAUDE_ARGS:-} ${DEVBOX_RESUME:-})
 # Container defaults for Claude (devbox-rules.md); project and user CLAUDE.md take precedence.
 rules="${DEVBOX_RULES:-/etc/devbox/CLAUDE.md}"
+# The env build failed (env_failed): Claude is the one to fix it.
+if [ -n "${DEVBOX_ENV_FAILED:-}" ]; then
+  { [ ! -f "$rules" ] || cat "$rules"
+    echo "- The project env's build failed (ENV_SETUP, log: $DEVBOX_ENV_FAILED), so the env may be missing or partial. Tell the user, read the log and fix it: install into the env, and put lasting deps in the project's files."
+  } > /tmp/devbox-rules.md
+  rules=/tmp/devbox-rules.md
+fi
 [ "$rules" != none ] && [ -f "$rules" ] && args+=(--append-system-prompt "$(cat "$rules")")
 # GH_PR=on: devbox-gh, PRs through the host's server (gh-mcp.py). Last: --mcp-config takes several values.
 if [ -n "${DEVBOX_GH_SOCK:-}" ]; then
@@ -26,7 +33,7 @@ fi
 
 # AGENT=opencode: OpenCode in window 0 instead of Claude Code, configured by devbox-opencode-config.
 if [ "${DEVBOX_AGENT:-claude}" = opencode ]; then
-  OPENCODE_CONFIG_CONTENT="$(devbox-opencode-config)"; export OPENCODE_CONFIG_CONTENT
+  OPENCODE_CONFIG_CONTENT="$(DEVBOX_RULES="$rules" devbox-opencode-config)"; export OPENCODE_CONFIG_CONTENT
   oc=()
   case "${DEVBOX_RESUME:-}" in --continue) oc=(--continue) ;; --resume\ *) oc=(--session "${DEVBOX_RESUME#--resume }") ;; esac
   tmux new-session -d -s claude -n opencode -c "$DEVBOX_PROJECT" bash -c \

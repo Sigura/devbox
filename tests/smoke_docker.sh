@@ -149,7 +149,7 @@ for _ in $(seq 30); do ux tmux has-session -t claude 2>/dev/null && break; sleep
 eq "env built as you" "$(ux cat "$env/built-by" 2>/dev/null)" "$(id -un)"
 eq "env owned by you" "$(ux stat -c %u "$env")" "$(id -u)"
 [ ! -e "$env" ] && ok "env not on the host (a docker volume)" || fail "env not on the host (a docker volume)"
-eq "env visible, read-only" "$(ux sh -c "cat '$env/built-by' >/dev/null && touch '$env/x' 2>/dev/null && echo rw || echo ro")" ro
+eq "env visible, writable by default" "$(ux sh -c "cat '$env/built-by' >/dev/null && touch '$env/x' 2>/dev/null && echo rw || echo ro")" rw
 
 # devbox job: own container, same project path, logged, exit code kept.
 "$DEVBOX" job -- sh -c 'id -un; touch "$1/job-ran"; exit 3' _ "$proj" >/dev/null

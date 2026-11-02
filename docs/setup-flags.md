@@ -27,7 +27,7 @@ same flags, one line each.
 | Data folders (read-only) | `--data DIR` (repeatable) | no menu: flag only | `RO_MOUNTS`, project |
 | Another read-only folder | `--data DIR` | no | `RO_MOUNTS`, project |
 | Writable folder for outputs | `--rw DIR` (repeatable) | yes | `RW_MOUNTS`, project |
-| Dataset samples | `--samples DIR[:N]`, `--samples-glob`, `--samples-seed`, `--samples-anonymize CMD` | role `ml`: yes; others: no | `SAMPLES…`, project |
+| Dataset samples | `--samples DIR[:N]`, `--samples-glob`, `--samples-seed`, `--samples-anonymize CMD` | only with `--data` | `SAMPLES…`, project |
 | Port to forward | `--port 6006` (repeatable) | yes | `PORTS`, project |
 | Secrets file | `--env-file FILE` | yes | `ENV_FILE`, project |
 | Extra domains for the allowlist | `--allow-domains 'a.com b.com'` | yes (not with an open network) | `ALLOW_DOMAINS`, project |

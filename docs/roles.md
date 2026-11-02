@@ -9,8 +9,8 @@ is `ml`, the ML template [ml2danlapko-agent-template](https://github.com/smile2i
   `ROLE_TEMPLATES+=( "backend=git@github.com:smile2impress/<backend-template>.git" )`.
 - A folder with files in it is never touched: an existing repo keeps its own setup.
 - Role `ml` also gives every project an env built on the first `up` without asking
-  ([Project env](env.md)) and asks about dataset samples. Other roles skip both: no env (the
-  image's Python) and no samples question, unless `--conda-env new`, `--samples` or `--advanced`.
+  ([Project env](env.md)). Other roles get no env (the image's Python), unless `--conda-env new` or
+  `--advanced`. The samples question comes only with `--data`, whatever the role.
   Every conda env, whatever the role, is built with devbox's own conda.
 - The template is cloned on the host with your git credentials (containers have none) and copied
   the way its `sync.sh` does: `claude/` → `.claude/`, `templates/settings.json` →

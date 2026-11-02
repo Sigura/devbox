@@ -18,7 +18,7 @@ fi
 # The env is a venv (ENV_SETUP with uv venv) or a conda env.
 if [ -f "${DEVBOX_CONDA_ENV:-}/pyvenv.cfg" ]; then
   VIRTUAL_ENV_DISABLE_PROMPT=1 . "$DEVBOX_CONDA_ENV/bin/activate"
-elif [ -n "${DEVBOX_CONDA_ENV:-}" ] && command -v conda >/dev/null; then
+elif [ -d "${DEVBOX_CONDA_ENV:-/nonexistent}" ] && command -v conda >/dev/null; then   # a failed build may leave none
   conda activate "$DEVBOX_CONDA_ENV"
 fi
 [ -n "${DEVBOX_PROJECT:-}" ] && [ "$PWD" = "$HOME" ] && { cd "$DEVBOX_PROJECT" || true; }
