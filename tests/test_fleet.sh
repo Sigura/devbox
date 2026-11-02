@@ -119,4 +119,15 @@ eq "reset removes the files" "$(ls -A | paste -sd' ' -)" ".git inputs"
 has "reset --machine plan" "$("$DEVBOX" reset --machine --dry-run)" "devbox-conda-$(id -un)"
 has "reset: bad option" "$("$DEVBOX" reset --force 2>&1 || true)" "reset [--machine] [--dry-run] [-y]"
 has "reset refuses ~" "$(cd "$HOME" && "$DEVBOX" reset -y 2>&1 || true)" "is not a project folder"
+# After a pull: upgrade updates the Telegram files first; a notice until then; the commit a container came from.
+cd "$T/alpha" || exit 1
+mkdir -p "$HOME/.claude/scripts/telegram-patch"
+printf '#!/bin/sh\nexit 1\n' > "$HOME/.claude/scripts/tg-patch.sh"
+has "notice: what is behind" "$("$DEVBOX" attach 2>&1 </dev/null || true)" "behind this checkout (image, Telegram patch): devbox upgrade"
+out="$("$DEVBOX" upgrade -y 2>&1 </dev/null || true)"
+cmp -s "$ROOT/telegram/scripts/telegram-patch/ours.ts" "$HOME/.claude/scripts/telegram-patch/ours.ts" \
+  && ok "upgrade: new patch copied" || fail "upgrade: new patch copied"
+has "upgrade: says when the patch fails" "$out" "the Telegram patch didn't apply: devbox tg setup"
+rm -rf "$HOME/.claude/scripts"
+eq "notice: no Telegram part without Telegram" "$("$DEVBOX" attach 2>&1 </dev/null | grep -c 'Telegram patch' || true)" 0
 done_

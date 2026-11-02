@@ -31,6 +31,12 @@ Run these in the project folder on the workstation; each says more than the symp
 Claude restarts with `--continue`, so its screen starts with the previous conversation. An old
 error there (say `401 Invalid bearer token`) may be history; `/status` shows what holds now.
 
+*I ran `git pull`. What now?* `devbox upgrade`: it copies the new Telegram scripts, applies the
+patch to the plugin, builds the image if its files changed, and restarts the daemon, proxy,
+devbox-gh and running containers (Claude continues). `devbox up` and `devbox attach` print
+`behind this checkout (…)` until then; `devbox doctor` shows `plugin not patched` and how many
+commits ago the container was made.
+
 ## Access and VS Code
 
 *Can I SSH into the container?* No, and you don't need to: a container has no sshd and opens no

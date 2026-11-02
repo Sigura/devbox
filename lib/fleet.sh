@@ -4,6 +4,25 @@
 # The image's build inputs: the Dockerfile and what it COPYs. Their hash is a label on the image, so
 # `devbox doctor` can tell whether the image matches this checkout without comparing clocks.
 image_files() { echo Dockerfile; awk '/^COPY/ {for (i = 2; i < NF; i++) if ($i !~ /^--/) print $i}' "$DEVBOX_DIR/Dockerfile"; }
+# The commit of this checkout, and how far a container's (its devbox.commit label) is behind it.
+devbox_commit() { git -C "$DEVBOX_DIR" rev-parse --short HEAD 2>/dev/null || true; }
+commits_behind() {
+  local c; c="$(label "$1" devbox.commit 2>/dev/null || true)"
+  [ -n "$c" ] && [ "$c" != "<no value>" ] || return 1
+  git -C "$DEVBOX_DIR" rev-list --count "$c..HEAD" 2>/dev/null
+}
+# After a pull, one line when something is behind this checkout; devbox upgrade brings it all up to date.
+update_notice() {
+  local what=() have now
+  have="$(docker image inspect -f '{{index .Config.Labels "devbox.inputs"}}' "$IMAGE" 2>/dev/null || true)"
+  if [ -n "$have" ] && [ "$have" != "<no value>" ] && [ "$have" != "$(image_inputs)" ]; then what+=("image")
+  else
+    have="$(docker inspect -f '{{.Image}}' "$NAME" 2>/dev/null || true)"; now="$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null || true)"
+    if [ -n "$have" ] && [ -n "$now" ] && [ "$have" != "$now" ]; then what+=("container's image"); fi
+  fi
+  if tg_behind; then what+=("Telegram patch"); fi
+  [ ${#what[@]} -eq 0 ] || echo "devbox: behind this checkout ($(IFS=,; echo "${what[*]}" | sed 's/,/, /g')): devbox upgrade" >&2
+}
 image_inputs() { (cd "$DEVBOX_DIR" && image_files | xargs sha256sum) | sha256sum | cut -c1-16; }
 
 # Plain `docker build`: no BuildKit needed. With $GITHUB_TOKEN (and jq) the release lookups of

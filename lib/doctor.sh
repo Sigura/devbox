@@ -228,6 +228,7 @@ doctor() {
       else
         [ "$(docker inspect -f '{{.Image}}' "$NAME")" = "$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null)" ] \
           || d_note "$NAME runs an older image: devbox restart moves it to $IMAGE"
+        if behind="$(commits_behind "$NAME")" && [ "$behind" != 0 ]; then d_note "$NAME was made $behind commits ago: devbox upgrade brings everything up to date"; fi
         have="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$NAME" | sed -n 's/^DEVBOX_FIREWALL=//p')"
         [ "${have:-0}" = "$FIREWALL" ] || d_note "$NAME runs with FIREWALL=${have:-0}: devbox restart applies FIREWALL=$FIREWALL"
       fi
@@ -297,7 +298,8 @@ doctor() {
   fi
 
   case "$FIREWALL" in
-    0)     d_note "network: FIREWALL=0, egress open; Claude runs with ${CLAUDE_ARGS:-default permissions}" ;;
+    0)     if bypass; then d_note "network: FIREWALL=0 and Claude never asks: it can send anything it reads anywhere. devbox up --network ip limits egress to the allowlist"
+           else d_note "network: FIREWALL=0, egress open; Claude runs with ${CLAUDE_ARGS:-default permissions}"; fi ;;
     1)     d_ok "network: FIREWALL=1, IP allowlist (allowlist.txt${ALLOW_DOMAINS:+ + ALLOW_DOMAINS}), resolved at container start" ;;
     proxy) if [ $docker = 1 ] && proxy_running; then d_ok "network: FIREWALL=proxy, $PROXY_NAME running (devbox net denied: what it refused)"
            else d_note "network: FIREWALL=proxy, $PROXY_NAME not running: devbox up starts it"; fi ;;

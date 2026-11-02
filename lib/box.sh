@@ -353,6 +353,7 @@ up() {
       echo "devbox: warning: $(env_files) changed since the env was built; $NAME still runs the old env." >&2
       echo "devbox: to build it again and restart (Claude continues): devbox ${SESSION:+-s $SESSION }up --rebuild" >&2; }
     ! gh_missing || echo "devbox: GH_PR=on, but $NAME was made without devbox-gh: devbox ${SESSION:+-s $SESSION }restart gives it (Claude continues)" >&2
+    update_notice
     echo "devbox: $NAME is up — devbox ${SESSION:+-s $SESSION }attach"; return
   fi
   need_image
@@ -360,7 +361,7 @@ up() {
   env_ready
   mkdir -p "$LIVE_DIR"
 
-  local a=(run -d --name "$NAME" --hostname "$NAME" --label devbox=1 --label devbox.session="$SESSION"
+  local a=(run -d --name "$NAME" --hostname "$NAME" --label devbox=1 --label devbox.session="$SESSION" --label devbox.commit="$(devbox_commit)"
     -e CLAUDE_CONFIG_DIR="$HOME/.claude" -e DEVBOX_CONDA_ENV="$CONDA_ENV"
     -e DEVBOX_TG_BOT="$TG_BOT" -e DEVBOX_CLAUDE_ARGS="$CLAUDE_ARGS" -e DEVBOX_RESUME="$resume" -e DEVBOX_SHELL="$LOGIN_SHELL"
     -e DEVBOX_APPROVALS="$(approvals)" -e DEVBOX_BYPASS="$(bypass && echo 1 || echo 0)"
@@ -390,5 +391,6 @@ up() {
     echo "$err" >&2
     [[ $err != *"not a shared or slave mount"* ]] || die "the live mounts (/mnt/devbox) need a shared mount: $PROPAGATION_FIX"
     exit 1; }
+  update_notice
   echo "devbox: started $NAME — devbox ${SESSION:+-s $SESSION }attach"
 }

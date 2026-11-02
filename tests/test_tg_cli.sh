@@ -34,6 +34,7 @@ has "daemon runs tg-daemon.ts" "$tg" "tg-daemon.ts"
 has "daemon sees only the state dir" "$tg" "-v $HOME/.claude/channels/telegram:$HOME/.claude/channels/telegram "
 eq "daemon has no full ~/.claude" "$(grep -c -- "-v $HOME/.claude:" <<<"$tg" || true)" 0
 has "project uses external daemon" "$prj" "TG_DAEMON_EXTERNAL=1"
+has "the commit it was made from" "$prj" "--label devbox.commit=$(git -C "$ROOT" rev-parse --short HEAD) "
 eq "daemon started before project" "$(grep -n -- '--name devbox-tg \|--name proj ' "$STUB_LOG" | cut -d: -f1 | tr '\n' ' ')" "$(grep -n -- '--name devbox-tg ' "$STUB_LOG" | cut -d: -f1) $(grep -n -- '--name proj ' "$STUB_LOG" | cut -d: -f1) "
 for m in scripts plugins hooks settings.json; do
   has "claude $m read-only" "$prj" "$HOME/.claude/$m:$HOME/.claude/$m:ro"

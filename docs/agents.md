@@ -77,7 +77,8 @@ be one more devbox service, next to `devbox-proxy` and `devbox-tg`:
   - DeepSeek-V3.x / GLM-4.x and Kimi-K2 (large, many GPUs);
   - Devstral (small, Mistral).
   
-  A workstation with two RTX A6000 (2×48 GB) runs the 20–35B class well. The largest ones belong
+  A workstation with several 24 GB GPUs (four RTX 4090-class: 96 GB, split with vLLM's
+  `--tensor-parallel-size`) runs the 20–35B class. The largest ones belong
   on a server.
 - **Trade-off:** today's open models are behind Claude on long agentic tasks (multi-file refactors,
   long tool chains), and a GPU serving the model isn't free for training. Good uses: work on

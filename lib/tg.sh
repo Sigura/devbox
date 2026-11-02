@@ -44,6 +44,20 @@ tg_copy() {
   chmod +x "$HOME/.claude/scripts/tg-claude.sh" "$HOME/.claude/scripts/tg-patch.sh"
 }
 
+# After a pull: the new scripts and hooks in ~/.claude, and the new patch in the plugin (containers
+# copy the plugin when they are made). Nothing to do without Telegram set up.
+tg_update() {
+  [ -f "$HOME/.claude/scripts/tg-patch.sh" ] || return 0
+  tg_copy
+  bash "$HOME/.claude/scripts/tg-patch.sh" apply || echo "devbox: the Telegram patch didn't apply: devbox tg setup" >&2
+}
+# The Telegram code is behind this checkout: not copied to ~/.claude yet, or not applied to the plugin.
+tg_behind() {
+  [ -f "$HOME/.claude/scripts/tg-patch.sh" ] && command -v python3 >/dev/null || return 1
+  ! cmp -s "$DEVBOX_DIR/telegram/scripts/telegram-patch/ours.ts" "$HOME/.claude/scripts/telegram-patch/ours.ts" \
+    || ! bash "$HOME/.claude/scripts/tg-patch.sh" check 2>/dev/null
+}
+
 # First run: everything that needs claude, jq or the network runs in a one-off container with
 # ~/.claude writable (telegram/tg-setup.sh). The bot must have no other poller meanwhile.
 tg_setup() {
@@ -84,7 +98,7 @@ tg_check() {
   n="$(tr -d ' \n' < "$TG_STATE/access.json" 2>/dev/null | grep -o '"allowFrom":\[[^]]*\]' | grep -o '"[0-9-]*"' | wc -l)"
   if [ "$n" -gt 0 ]; then echo "  ok   $n paired chat(s)"; else echo "  FAIL no paired chat: devbox tg setup"; rc=1; fi
   if bash "$HOME/.claude/scripts/tg-patch.sh" check 2>/dev/null; then echo "  ok   plugin patched"
-  else echo "  FAIL plugin not patched: devbox tg setup"; rc=1; fi
+  else echo "  FAIL plugin not patched: devbox upgrade (or devbox tg setup)"; rc=1; fi
   local f v off=""
   for f in "$HOME/.claude/settings.json" "$PROJECT/.claude/settings.json" "$PROJECT/.claude/settings.local.json"; do
     v="$(json_query '.enabledPlugins["telegram@claude-plugins-official"] | tostring' 2>/dev/null < "$f" || true)"
