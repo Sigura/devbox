@@ -6,6 +6,8 @@ ARG BASE=ubuntu:22.04
 FROM ${BASE}
 
 ARG CLAUDE_VERSION=latest
+# AGENT=opencode (docs/opencode.md): pinned, its server API changes between releases
+ARG OPENCODE_VERSION=1.19.5
 ARG NODE_MAJOR=22
 # uv for venv-based projects (uv venv / uv pip); pinned like Claude Code, rebuild to upgrade.
 ARG UV_VERSION=0.12.24
@@ -28,7 +30,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Claude Code (node) + Bun (the Telegram channel plugin runs on Bun)
 RUN curl -fsSL https://deb.nodesource.com/setup_${NODE_MAJOR}.x | bash - \
     && apt-get install -y --no-install-recommends nodejs && rm -rf /var/lib/apt/lists/* \
-    && npm install -g @anthropic-ai/claude-code@${CLAUDE_VERSION} \
+    && npm install -g @anthropic-ai/claude-code@${CLAUDE_VERSION} opencode-ai@${OPENCODE_VERSION} \
     && curl -fsSL https://bun.sh/install | BUN_INSTALL=/usr/local bash
 
 # uv from its GitHub release (hosts already on the allowlist), checked against the release's sha256
@@ -77,6 +79,7 @@ COPY entrypoint.sh session.sh firewall.sh telegram/scripts/tg-claude.sh /usr/loc
 COPY devbox-rules.md /etc/devbox/CLAUDE.md
 COPY allowlist.txt /etc/devbox/allowlist.txt
 COPY ide-sync.sh /usr/local/bin/devbox-ide-sync
+COPY opencode-config.sh /usr/local/bin/devbox-opencode-config
 COPY devbox-approve.py /usr/local/bin/devbox-approve
 COPY gh-mcp.py /usr/local/bin/devbox-gh-mcp
 COPY proxy/devbox-proxy.mjs /usr/local/share/devbox/

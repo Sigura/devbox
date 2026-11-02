@@ -24,6 +24,17 @@ fi
 # VS Code / Cursor extensions for whichever IDE attaches (ide-sync.sh)
 [ -z "${DEVBOX_IDE_EXTENSIONS:-}" ] || { devbox-ide-sync --watch >/dev/null 2>&1 & }
 
+# AGENT=opencode: OpenCode in window 0 instead of Claude Code, configured by devbox-opencode-config.
+if [ "${DEVBOX_AGENT:-claude}" = opencode ]; then
+  OPENCODE_CONFIG_CONTENT="$(devbox-opencode-config)"; export OPENCODE_CONFIG_CONTENT
+  oc=()
+  case "${DEVBOX_RESUME:-}" in --continue) oc=(--continue) ;; --resume\ *) oc=(--session "${DEVBOX_RESUME#--resume }") ;; esac
+  tmux new-session -d -s claude -n opencode -c "$DEVBOX_PROJECT" bash -c \
+    "opencode $(printf '%q ' "${oc[@]}"); echo 'opencode stopped; this is a shell'; exec $(printf '%q' "$SHELL") -l"
+  while tmux has-session -t claude 2>/dev/null; do sleep 10; done
+  exit 0
+fi
+
 # Claude Code's Bash tool needs bash or zsh: with fish, Claude gets bash (profile.sh, ~/.bashrc).
 claude_shell="$SHELL"; [ "${SHELL##*/}" != fish ] || claude_shell=/bin/bash
 # Edits this project's entry in Claude's config with a jq filter on .projects[$p], written only when

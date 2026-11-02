@@ -183,7 +183,7 @@ only; your config files stay unchanged) and `devbox restart`.
 - [Editors](docs/editors.md): VS Code and Cursor, from this machine or another
 - [Network allowlist](docs/network.md) (`FIREWALL`)
 - [Pull requests from the container](docs/gh.md) (`GH_PR`): devbox-gh
-- [OpenCode instead of Claude Code](docs/opencode.md): design for an open-source agent behind an adapter layer; [other agents](docs/agents.md); [notes on building our own](docs/own-agent.md)
+- [OpenCode instead of Claude Code](docs/opencode.md) (`AGENT=opencode`): the open-source agent in your container, no Telegram yet; [other agents](docs/agents.md); [notes on building our own](docs/own-agent.md)
 - [Another model behind Claude Code](docs/llm.md) (`LLM_URL`): an open model on your GPUs or another provider, with step-by-step instructions; keeping context small
 - [Claude's home in containers](docs/claude-home.md) (`CLAUDE_HOME`)
 - [Project env](docs/env.md): conda or uv, built in a container

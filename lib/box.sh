@@ -174,7 +174,21 @@ approve_py() {
 # LLM_URL: Claude Code talks to that endpoint instead of Anthropic. Its host is resolved here, on the
 # host (proxy-mode containers have no DNS), pinned with --add-host, and the firewall lets that one
 # address and port through directly: the proxy only does 80/443, and the endpoint is often plain HTTP.
+# AGENT=opencode: what it needs besides the model. Its logins and sessions stay per container, at the
+# same path inside and out, wherever anything in the container runs it (XDG_DATA_HOME).
+agent_of() {
+  local v; v="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null | sed -n 's/^DEVBOX_AGENT=//p')"
+  echo "${v:-claude}"
+}
+agent_args() {
+  a+=(-e DEVBOX_AGENT="$AGENT")
+  [ "$AGENT" = opencode ] || return 0
+  local d="$HOME/.devbox/opencode/$NAME"
+  mkdir -p "$d"; chmod 700 "$d"
+  a+=(-e XDG_DATA_HOME="$d" -v "$d:$d")
+}
 llm_args() {
+  [ "$AGENT" != opencode ] || a+=(-e DEVBOX_LLM_MODEL="$LLM_MODEL" -e DEVBOX_LLM_SMALL_MODEL="$LLM_SMALL_MODEL")
   [ -n "$LLM_URL" ] || return 0
   local re='^(https?)://([^/:]+)(:([0-9]+))?(/.*)?$'   # in a variable: extglob would read ?( as a pattern
   [[ $LLM_URL =~ $re ]] || die "LLM_URL must be http(s)://HOST[:PORT][/PATH], got: $LLM_URL"
@@ -190,8 +204,13 @@ llm_args() {
     [ -n "$ip" ] && a+=(--add-host "$host:$ip")
   fi
   [ -n "$ip" ] || die "LLM_URL: can't resolve $host on this machine"
-  a+=(-e ANTHROPIC_BASE_URL="$LLM_URL" -e DEVBOX_LLM_ALLOW="$ip:$port")
-  [ -z "$LLM_MODEL" ] || a+=(-e ANTHROPIC_MODEL="$LLM_MODEL" -e ANTHROPIC_SMALL_FAST_MODEL="${LLM_SMALL_MODEL:-$LLM_MODEL}")
+  a+=(-e DEVBOX_LLM_ALLOW="$ip:$port")
+  if [ "$AGENT" = claude ]; then
+    a+=(-e ANTHROPIC_BASE_URL="$LLM_URL")
+    [ -z "$LLM_MODEL" ] || a+=(-e ANTHROPIC_MODEL="$LLM_MODEL" -e ANTHROPIC_SMALL_FAST_MODEL="${LLM_SMALL_MODEL:-$LLM_MODEL}")
+  else
+    a+=(-e DEVBOX_LLM_URL="$LLM_URL")
+  fi
   [ "$FIREWALL" != proxy ] || a+=(-e NO_PROXY="localhost,127.0.0.1,$host" -e no_proxy="localhost,127.0.0.1,$host")
 }
 
@@ -202,12 +221,14 @@ inspect() {
   mapfile -t files < <(claude_settings_files)
   case "$CLAUDE_RULES" in default) rules="devbox-rules.md, appended to the system prompt" ;; none) rules="none" ;; *) rules="$CLAUDE_RULES, appended" ;; esac
   echo "devbox ($NAME):"
+  echo "  Agent: $AGENT"
   echo "  Claude: ${CLAUDE_ARGS:-(default mode)}$(bypass && echo ', bypass: no permission prompts but hook and ask-rule ones')"
   echo "  Approvals: $(approvals) (PermissionRequest hook devbox-approve, managed settings: Claude can't change it)"
   echo "  Claude home: CLAUDE_HOME=$CLAUDE_HOME ($(claude_home)); rules: $rules"
   echo "  Network: FIREWALL=$FIREWALL${ALLOW_DOMAINS:+, ALLOW_DOMAINS=$ALLOW_DOMAINS}"
   if [ "$GH_PR" = on ]; then echo "  MCP from devbox: devbox-gh (GH_PR=on, pushes to $GH_PUSH_BRANCHES)"; fi
-  if [ -n "$LLM_URL" ]; then echo "  Model: ${LLM_MODEL:-(the endpoint default)} at $LLM_URL (LLM_URL), not Anthropic"
+  if [ "$AGENT" = opencode ]; then echo "  Model: ${LLM_MODEL:-(OpenCode picks: opencode auth login in the container)}${LLM_URL:+ at $LLM_URL}"
+  elif [ -n "$LLM_URL" ]; then echo "  Model: ${LLM_MODEL:-(the endpoint default)} at $LLM_URL (LLM_URL), not Anthropic"
   else echo "  Model: Anthropic (Claude Code's default, or --model in CLAUDE_ARGS)"; fi
   echo
   approve_py inventory --plugins "$HOME/.claude/plugins/installed_plugins.json" --project "$PROJECT" \
@@ -340,6 +361,7 @@ up() {
     if [ "$(docker inspect -f '{{.Image}}' "$NAME")" != "$(docker image inspect -f '{{.Id}}' "$IMAGE")" ]; then why="an older image"
     elif ! env_current; then why="an env older than $(env_files)"
     elif [ "${fw:-0}" != "$FIREWALL" ]; then why="FIREWALL=${fw:-0} (now $FIREWALL)"
+    elif [ "$(agent_of "$NAME")" != "$AGENT" ]; then why="AGENT=$(agent_of "$NAME") (now $AGENT)"
     elif gh_missing; then why="no devbox-gh (now GH_PR=on)"; fi
     if [ -n "$why" ]; then
       echo "devbox: $NAME was made with $why: making it again (Claude continues)" >&2
@@ -353,6 +375,7 @@ up() {
       echo "devbox: warning: $(env_files) changed since the env was built; $NAME still runs the old env." >&2
       echo "devbox: to build it again and restart (Claude continues): devbox ${SESSION:+-s $SESSION }up --rebuild" >&2; }
     ! gh_missing || echo "devbox: GH_PR=on, but $NAME was made without devbox-gh: devbox ${SESSION:+-s $SESSION }restart gives it (Claude continues)" >&2
+    [ "$(agent_of "$NAME")" = "$AGENT" ] || echo "devbox: $NAME runs AGENT=$(agent_of "$NAME"), the settings say $AGENT: devbox restart applies it" >&2
     update_notice
     echo "devbox: $NAME is up — devbox ${SESSION:+-s $SESSION }attach"; return
   fi
@@ -368,16 +391,20 @@ up() {
     -v "devbox-vscode-$(id -un):$HOME/.vscode-server" -v "devbox-cursor-$(id -un):$HOME/.cursor-server"
     -e DEVBOX_IDE_EXTENSIONS="$(ide_wanted | paste -sd' ' -)" --label devcontainer.metadata="$(ide_metadata)"
     --mount "type=bind,src=$LIVE_DIR,dst=/mnt/devbox,bind-propagation=rslave")
+  [ "$AGENT" != opencode ] || ALLOW_DOMAINS+=" opencode.ai models.dev registry.npmjs.org"   # its model list, provider packages
   box_args claude "$NAME"
   local p; for p in "${PORTS[@]}"; do a+=(-p "$p"); done
   claude_mounts
   dotfile_mounts
 
-  if tg_wanted; then tg_up; a+=(-e TG_DAEMON_EXTERNAL=1)
+  if [ "$AGENT" = opencode ]; then
+    if tg_wanted; then echo "devbox: no Telegram in $NAME: with AGENT=opencode it isn't supported yet (docs/opencode.md)" >&2; fi
+  elif tg_wanted; then tg_up; a+=(-e TG_DAEMON_EXTERNAL=1)
   elif [ -n "$TG_BOT" ] && [ "$TG_DAEMON" != off ]; then
     echo "devbox: TG_BOT=$TG_BOT isn't set up yet, so this project has no Telegram: devbox tg setup (it offers your existing pairing)" >&2
   fi
   [ "$GH_PR" != on ] || a+=(-e DEVBOX_GH_SOCK="$(gh_dir "$NAME")/sock" -v "$(gh_dir "$NAME"):$(gh_dir "$NAME")")
+  agent_args
   llm_args
   git_signing_note
   case "$CLAUDE_RULES" in

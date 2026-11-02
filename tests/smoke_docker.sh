@@ -63,6 +63,8 @@ eq "HOME owned by user" "$(docker exec "$NAME" stat -c %u "$HOME")" "$(id -u)"
 eq "login shell starts in project" "$(ux bash -lc pwd)" "$proj"
 has "claude installed" "$(ux bash -lc 'claude --version')" "Claude Code"
 has "bun installed" "$(ux bash -lc 'bun --version')" "."
+has "opencode installed" "$(ux bash -lc 'opencode --version')" "."
+has "opencode config" "$(ux devbox-opencode-config)" '"autoupdate": false'
 has "python3 installed (hooks)" "$(ux python3 --version)" "Python 3"
 has "claude takes --append-system-prompt" "$(ux bash -lc 'claude --help')" "--append-system-prompt"
 has "rules in the image" "$(ux cat /etc/devbox/CLAUDE.md)" "devbox container"

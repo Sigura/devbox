@@ -342,6 +342,7 @@ GH_PR=off                # on: Claude pushes branches and opens/updates PRs of t
                          # through devbox-gh, an MCP server on the host using your gh login and git
                          # credentials (gh-mcp.py); none of them enter the container
 GH_PUSH_BRANCHES="feat/* fix/* claude/*"   # branches devbox-gh may push (never master, main, the default branch)
+AGENT=claude             # the coding agent in the container: claude | opencode (docs/opencode.md)
 LLM_URL=""               # another model behind Claude Code: an Anthropic-compatible endpoint (a LiteLLM gateway in
                          # front of vLLM, a GPU server, a hosted API), e.g. http://gpu-box:4000; its key goes in
                          # ENV_FILE as ANTHROPIC_AUTH_TOKEN. Empty: Anthropic (docs/llm.md)
@@ -364,6 +365,7 @@ case "$FIREWALL" in 0|1|proxy) ;; *) die "FIREWALL must be 0, 1 or proxy" ;; esa
 if [ -z "${CLAUDE_ARGS+x}" ]; then
   if [ "$FIREWALL" = 0 ]; then CLAUDE_ARGS="--permission-mode acceptEdits"; else CLAUDE_ARGS="--dangerously-skip-permissions"; fi
 fi
+case "$AGENT" in claude|opencode) ;; *) die "AGENT must be claude or opencode" ;; esac
 case "$LOGIN_SHELL" in bash|zsh|fish) ;; *) die "LOGIN_SHELL must be bash, zsh or fish" ;; esac
 case "$APPROVALS" in auto|allow|deny|ask) ;; *) die "APPROVALS must be auto, allow, deny or ask" ;; esac
 case "$GIT_SIGNING" in host|off) ;; *) die "GIT_SIGNING must be host or off" ;; esac
