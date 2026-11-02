@@ -46,18 +46,21 @@ fi
 claude_shell="$SHELL"; [ "${SHELL##*/}" != fish ] || claude_shell=/bin/bash
 # Edits this project's entry in Claude's config with a jq filter on .projects[$p], written only when
 # it changes (same mode; unreadable JSON is left alone).
-claude_cfg_edit() {
+claude_cfg_jq() {
   local cfg="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" tmp
   [ -f "$cfg" ] || echo '{"hasCompletedOnboarding": true}' > "$cfg"
   tmp="$cfg.devbox.$$"
-  if jq --arg p "$DEVBOX_PROJECT" ".projects[\$p] |= ($1)" "$cfg" > "$tmp" 2>/dev/null \
+  if jq --arg p "$DEVBOX_PROJECT" "$1" "$cfg" > "$tmp" 2>/dev/null \
      && ! jq -e --slurpfile a "$cfg" '. == $a[0]' "$tmp" >/dev/null 2>&1; then
     chmod --reference="$cfg" "$tmp"; mv "$tmp" "$cfg"
   else rm -f "$tmp"; fi
 }
+claude_cfg_edit() { claude_cfg_jq ".projects[\$p] |= ($1)"; }
 # Claude's folder-trust question would stop a fresh container until you attach: the container is the
 # sandbox, so its project folder is trusted up front (only that path).
 claude_cfg_edit '(. // {}) | .hasTrustDialogAccepted = true' || true
+# "Make auto mode your default permission mode?" would stop it the same way; devbox sets the mode.
+claude_cfg_jq '.hasSeenAutoDefaultNudge = true' || true
 # With Telegram, its MCP server switched off for this project in /mcp (it can be, after channels
 # failed once) keeps the topic closed for good: switch it back on. TG_DAEMON=off is the way to
 # run a project without Telegram. /mcp's switch-off adds "plugin:telegram:telegram" to the

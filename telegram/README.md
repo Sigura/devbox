@@ -151,13 +151,14 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
   status.
 - **`/clear`** (`ours.ts`): the same as `/new`, a fresh session, under the name Claude Code uses
   in the terminal.
-- **Claude Code commands** (`ours.ts`): `/compact [instructions]`, `/cost`, `/context` and
-  `/model NAME` are typed into Claude's tmux pane (as typed prompts are), and the lines the screen
-  shows after the command come back as an expandable quote ~4 s later. Refused while a dialog is
-  open in the terminal (Enter would answer it), and outside tmux. `/model` needs a name: without
-  one it opens a picker. Interactive ones (`/config`, `/permissions`, `/login`, `/logout`,
-  `/doctor`, `/agents`, `/hooks`, `/memory`) get "run it in the terminal" instead of reaching
-  Claude as text.
+- **Claude Code commands** (`ours.ts`): `/compact [instructions]` and `/model NAME` are typed into
+  Claude's tmux pane (as typed prompts are), and the lines the screen shows after the command come
+  back as an expandable quote ~4 s later. Refused while a dialog is open in the terminal (Enter would
+  answer it), and outside tmux. `/model` needs a name: without one it opens a picker. `/cost` and
+  `/context` open dialogs in the terminal that wait for a key and would leave Claude stuck, so they
+  answer from the transcript instead (tokens and context %, no dollars). Interactive ones
+  (`/config`, `/permissions`, `/login`, `/logout`, `/doctor`, `/agents`, `/hooks`, `/memory`,
+  `/usage`) get "run it in the terminal" instead of reaching Claude as text.
 - **`/mcp`** (`ours.ts`): restarts Claude Code keeping the conversation (as `/restart continue`), so
   every MCP server connects again; for one that came up before `/login` with channels off, say.
 - **Permission prompts in devbox** (`ours.ts`): with `APPROVALS` allow or deny (`DEVBOX_APPROVALS` in

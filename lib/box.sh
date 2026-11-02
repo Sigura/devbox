@@ -176,6 +176,17 @@ approve_py() {
 # address and port through directly: the proxy only does 80/443, and the endpoint is often plain HTTP.
 # AGENT=opencode: what it needs besides the model. Its logins and sessions stay per container, at the
 # same path inside and out, wherever anything in the container runs it (XDG_DATA_HOME).
+# Containers keep their own login apart from the host's (CLAUDE_HOME): say so before Claude asks.
+login_note() {
+  [ "$AGENT" = claude ] && [ -z "$LLM_URL" ] && [ "$CLAUDE_HOME" != host ] || return 0
+  [ ! -s "$(claude_home)/.credentials.json" ] && [ ! -f "$CLAUDE_LOGIN_ENV" ] || return 0
+  ! { [ -n "$ENV_FILE" ] && grep -qs '^ANTHROPIC_API_KEY=.' "$ENV_FILE"; } || return 0
+  if [ "$CLAUDE_HOME" = container ]; then
+    echo "devbox: Claude will ask for /login: CLAUDE_HOME=container keeps one login per container, apart from the host's. To log in once for all: devbox up --claude-home shared" >&2
+  else
+    echo "devbox: Claude will ask for /login, once for all containers: they keep their login apart from the host's (--claude-home host shares it)" >&2
+  fi
+}
 agent_of() {
   local v; v="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null | sed -n 's/^DEVBOX_AGENT=//p')"
   echo "${v:-claude}"
@@ -405,6 +416,7 @@ up() {
   fi
   [ "$GH_PR" != on ] || a+=(-e DEVBOX_GH_SOCK="$(gh_dir "$NAME")/sock" -v "$(gh_dir "$NAME"):$(gh_dir "$NAME")")
   agent_args
+  login_note
   if [ -n "$ENV_SETUP" ] && [ -f "$(env_stamp).failed" ]; then a+=(-e DEVBOX_ENV_FAILED="$(cat "$(env_stamp).failed")"); fi
   llm_args
   git_signing_note

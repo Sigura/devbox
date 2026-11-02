@@ -1706,7 +1706,8 @@ bot.command('help', async ctx => {
     `/restart continue — restart and keep the conversation\n` +
     `/new, /clear — same as /restart\n` +
     `/mcp — reconnect the MCP servers (restart, keeping the conversation)\n` +
-    `/compact [instructions], /cost, /context, /model NAME — typed into Claude's terminal; the screen's answer comes back\n` +
+    `/compact [instructions], /model NAME — typed into Claude's terminal; the screen's answer comes back\n` +
+    `/cost, /context — tokens and context use of this session\n` +
     `/resume — pick a recent session in this directory to switch to\n\n` +
     `Permission prompts show the Bash command or the Edit/Write change; ` +
     `tap the quote to expand, "See more" for the raw input.`
@@ -1831,11 +1832,9 @@ bot.command('restart', async ctx => {
 // tmux pane, and what the screen shows after them comes back. Interactive ones stay terminal-only.
 const TERMINAL_COMMANDS: Record<string, { arg: 'none' | 'optional' | 'required'; about: string }> = {
   compact: { arg: 'optional', about: 'Compact the conversation [instructions]' },
-  cost: { arg: 'none', about: 'Token usage and cost of this session' },
-  context: { arg: 'none', about: 'What fills the context window' },
   model: { arg: 'required', about: 'Switch the model: /model NAME' },
 }
-const TERMINAL_ONLY = ['config', 'permissions', 'login', 'logout', 'doctor', 'agents', 'hooks', 'memory']
+const TERMINAL_ONLY = ['config', 'permissions', 'login', 'logout', 'doctor', 'agents', 'hooks', 'memory', 'usage']
 const PANE_REPLY_MS = 4000
 
 function paneText(): string {
@@ -1890,6 +1889,46 @@ for (const [name, spec] of Object.entries(TERMINAL_COMMANDS)) {
     )
   })
 }
+
+// In the terminal /cost and /context open dialogs that wait for a key, which would leave Claude stuck
+// with nobody there: they answer from the transcript instead. A message's usage repeats per content block.
+function sessionTokens(transcript: string): { input: number; output: number; cacheRead: number; cacheWrite: number } {
+  const seen = new Set<string>()
+  const sum = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+  for (const line of readFileSync(transcript, 'utf8').split('\n')) {
+    if (!line.includes('"usage"')) continue
+    let entry: any
+    try { entry = JSON.parse(line) } catch { continue }
+    const usage = entry.type === 'assistant' ? entry.message?.usage : undefined
+    if (!usage || seen.has(entry.message.id)) continue
+    seen.add(entry.message.id)
+    sum.input += usage.input_tokens ?? 0
+    sum.output += usage.output_tokens ?? 0
+    sum.cacheRead += usage.cache_read_input_tokens ?? 0
+    sum.cacheWrite += usage.cache_creation_input_tokens ?? 0
+  }
+  return sum
+}
+
+bot.command(['cost', 'context'], async ctx => {
+  const gated = dmCommandGate(ctx)
+  if (!gated || !gated.access.allowFrom.includes(gated.senderId)) return
+  if (!hookSession) {
+    await ctx.reply('No session events yet: ask again after Claude has done something.')
+    return
+  }
+  try {
+    const usage = contextUsage(hookSession.transcript, hookSession.id)
+    const t = sessionTokens(hookSession.transcript)
+    await ctx.reply([
+      usage ? `Context: ${usage.pct}% (${usage.tokens} of ${usage.limit} tokens), ${usage.model}` : 'Context: nothing yet',
+      `This session: ${t.input} input, ${t.output} output, ${t.cacheRead} cache read, ${t.cacheWrite} cache write tokens`,
+      'Plan limits: /usage in the terminal (devbox attach).',
+    ].join('\n'))
+  } catch (err) {
+    await ctx.reply(`Reading the transcript failed: ${err}`)
+  }
+})
 
 bot.command(TERMINAL_ONLY, async ctx => {
   const gated = dmCommandGate(ctx)
@@ -2340,6 +2379,8 @@ void (async () => {
       { command: 'clear', description: 'Start a fresh session (same as /new)' },
       { command: 'mcp', description: 'Reconnect MCP servers (restart, keep the conversation)' },
       ...Object.entries(TERMINAL_COMMANDS).map(([command, spec]) => ({ command, description: spec.about })),
+      { command: 'cost', description: 'Tokens used by this session' },
+      { command: 'context', description: 'How full the context window is' },
       { command: 'resume', description: 'Switch to a recent session' },
     ],
     { scope: { type: 'all_private_chats' } },

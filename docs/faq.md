@@ -84,6 +84,12 @@ doesn't see your tmux session (`no sessions`). devbox's own commands pass `-u`.
 
 ## Claude login
 
+*`devbox up` in a new project, and Claude asks for `/login` again. Why not the host's session?* By
+design: containers keep history, sessions and login apart from the host (`CLAUDE_HOME`). With
+`devbox` (`--claude-home shared`) one `/login` serves every container; with `container` each container
+needs its own; with `host` they share `~/.claude`, your login and your history. `devbox up` says so
+before Claude asks. Change it with `devbox up --claude-home shared`.
+
 *Claude asks for `/login` on every start.* The `devbox login` token (`~/.config/devbox/claude.env`)
 is passed to every container as `CLAUDE_CODE_OAUTH_TOKEN`, which wins over a `/login`. Remove the
 file, `devbox restart`, and `/login` once; `/status` should no longer show `CLAUDE_CODE_OAUTH_TOKEN`.

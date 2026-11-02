@@ -141,6 +141,15 @@ sed -i '/^LLM_/d' .devbox.conf
 : > "$STUB_LOG"; "$DEVBOX" up >/dev/null 2>&1
 eq "llm: none by default" "$(grep -c ANTHROPIC_BASE_URL "$STUB_LOG" || true)" 0
 
+# No login in the Claude home: up says so, and how to log in once for all.
+rm -f "$HOME/.config/devbox/claude.env" "$HOME/.claude-devbox/shared/.credentials.json"
+out="$("$DEVBOX" up 2>&1)"; has "login note: shared home" "$out" "Claude will ask for /login, once for all containers"
+echo 'CLAUDE_HOME=container' >> .devbox.conf; out="$("$DEVBOX" up 2>&1)"
+has "login note: one per container" "$out" "one login per container"
+touch "$HOME/.claude-devbox/proj/.x"; echo '{}' > "$HOME/.claude-devbox/proj/.credentials.json"
+eq "login note: none when logged in" "$("$DEVBOX" up 2>&1 | grep -c 'will ask for /login' || true)" 0
+sed -i '/^CLAUDE_HOME=/d' .devbox.conf
+
 # help works anywhere; a typo is an error with the list, not a silent `up`.
 out="$(cd / && "$DEVBOX" help)" && ok "help exits 0" || fail "help exits 0"
 has "help lists commands" "$out" "devbox tg setup"
