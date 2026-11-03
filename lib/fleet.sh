@@ -62,7 +62,7 @@ need_image() {
 ls_boxes() {
   local cur c img state; cur="$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null || true)"
   printf '%-36s %-11s %-9s %s\n' CONTAINER STATE IMAGE PROJECT
-  for c in $(all_boxes) $(all_jobs); do
+  for c in $(all_boxes) $(all_jobs) $(all_serves); do
     img="$(docker inspect -f '{{.Image}}' "$c")"
     state="$(docker inspect -f '{{.State.Status}}{{if eq .State.Status "exited"}}({{.State.ExitCode}}){{end}}' "$c")"
     printf '%-36s %-11s %-9s %s\n' "$c" "$state" "$([ "$img" = "$cur" ] && echo current || echo OUTDATED)" \
@@ -138,9 +138,9 @@ prune() {
   fi
 }
 
-# clean: every devbox container (projects, jobs, env builds, Telegram daemon, proxy), running or not,
+# clean: every devbox container (projects, jobs, services, env builds, Telegram daemon, proxy), running or not,
 # every devbox image, and the proxy network. Volumes (conda, envs, caches) and ~/.claude stay.
-DEVBOX_KINDS="devbox devbox.job devbox.setup devbox.tg devbox.proxy"
+DEVBOX_KINDS="devbox devbox.job devbox.serve devbox.setup devbox.tg devbox.proxy"
 clean_containers() {
   local k; for k in $DEVBOX_KINDS; do docker ps -a --filter "label=$k=1" --format '{{.Names}}'; done | sort -u
 }

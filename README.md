@@ -120,6 +120,8 @@ are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every set
 | `devbox job [--gpus G] -- CMD…` | full run in its own container (same env/mounts/GPU, no Claude), log in `.devbox/logs/`; `--gpus` for this job only |
 | `devbox jobs` | this project's jobs: state or exit code, start, run time, GPUs, log |
 | `devbox job logs [-f] [ID]` / `job stop ID` | a job's log (`-f` follows it until the job ends) / stop it; ID = name or timestamp suffix, none = the newest |
+| `devbox serve NAME [--port N]… [--gpus G] -- CMD…` | a long-running service (a server) in its own container like a job, its ports on localhost, restarted by Docker until stopped, also after a reboot; log in `.devbox/logs/`. More: docs/jobs.md |
+| `devbox serve [ls]` / `serve logs [-f] NAME` / `serve stop NAME` | this project's services: state, restarts, ports, command / a service's log / stop and remove it (the log stays) |
 | `devbox setup [--force]` | build the project env with `ENV_SETUP` (`up` and `job` do it when the deps change) |
 | `devbox samples DIR[:N]` | only (re)fill `inputs/samples/<DIR>`: all entries, or N random ones; `--samples-refresh` re-picks |
 | `devbox mount SRC [rw]` / `umount NAME` | live-mount a folder at `/mnt/devbox/<name>` (sudo) |

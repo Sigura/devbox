@@ -27,3 +27,21 @@ anonymised:
   dataset isn't mounted into the container at all.
 - Or keep an **anonymised folder inside the project** and sample from it; nothing extra gets
   mounted.
+
+## Services
+`devbox serve NAME -- CMD` runs a server the way `devbox job` runs a job: its own container
+`<project>-serve-NAME`, with the same image, env (read-only), mounts, GPUs, firewall and secrets, and
+no Claude. Unlike a job, it can forward ports, Docker restarts it when it exits (also after a reboot,
+`--restart unless-stopped`) until you stop it, and it sends no Telegram notice.
+```bash
+devbox serve legacy --port 8000 -- ./scripts/start.sh legacy-server
+devbox serve                       # service, state, restarts, ports, command
+devbox serve logs -f legacy        # .devbox/logs/<project>-serve-legacy.log, a line per (re)start
+devbox serve stop legacy           # stops and removes the container; the log stays
+```
+- `--port N` forwards `127.0.0.1:N` to the same port in the container, so the server has to listen
+  on `0.0.0.0` there. A port in Claude's `PORTS` can't also be a service's: Docker refuses the second.
+- Starting a name that is already running fails; stop it first. A stopped one is replaced.
+- The firewall applies as for jobs: hosts the server talks to (a database, an API) go into
+  `ALLOW_DOMAINS` or `devbox net allow HOST`, which also reaches running services in proxy mode.
+- `devbox down` leaves services running; `devbox reset` and `devbox clean` remove them.

@@ -44,9 +44,9 @@ proxy_client() {
     -e NO_PROXY="localhost,127.0.0.1" -e no_proxy="localhost,127.0.0.1")
 }
 
-# The project's containers known to the proxy: this one, its setup and its jobs.
+# The project's containers known to the proxy: this one, its setup, its jobs and services.
 proxy_clients() {
-  local f; for f in "$PROXY_DIR/clients/$NAME" "$PROXY_DIR/clients/$NAME-setup" "$PROXY_DIR/clients/$NAME-job-"*; do
+  local f; for f in "$PROXY_DIR/clients/$NAME" "$PROXY_DIR/clients/$NAME-setup" "$PROXY_DIR/clients/$NAME-job-"* "$PROXY_DIR/clients/$NAME-serve-"*; do
     [ -f "$f" ] && echo "$f"; done; return 0
 }
 

@@ -1,0 +1,82 @@
+# shellcheck shell=bash
+# Long-running services (devbox serve): a named container per service, like a job but with ports,
+# restarted by Docker until `serve stop` (also after a reboot), and no Telegram notice. Sourced by devbox.
+
+serve_name() { echo "$NAME-serve-$1"; }
+serve_names() { docker ps -a --filter label=devbox.serve=1 --filter "label=devbox.project=$PROJECT" --format '{{.Names}}' | sort; }
+
+serve() {
+  local gpus="" ports=() svc
+  [ -n "${1:-}" ] && [[ $1 != -* ]] || die "serve NAME [--port N]... [--gpus G] -- CMD... (devbox serve --help)"
+  svc="$1"; shift
+  [[ $svc =~ ^[a-z0-9][a-z0-9_.-]*$ ]] || die "serve: '$svc' is not a service name (lower-case letters, digits, . _ -)"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --port)   val --port "${2:-}" "a port number"; [[ $2 == +([0-9]) ]] || die "--port takes a number, e.g. 8000"
+                ports+=("127.0.0.1:$2:$2"); shift 2 ;;
+      --gpus)   val --gpus "${2:-}" "all, none, a count or device=0,1"; gpus="$2"; shift 2 ;;
+      --gpus=*) gpus="${1#--gpus=}"; shift ;;
+      --)       shift; break ;;
+      -?*)      die "serve: unknown option $1; the command goes after --: devbox serve NAME [--port N]... -- CMD..." ;;
+      *)        break ;;
+    esac
+  done
+  [ $# -gt 0 ] || die "serve $svc [--port N]... [--gpus G] -- CMD..."
+  if [ -n "$gpus" ]; then
+    gpus="$(gpus_value "serve: --gpus" "$gpus")" || exit 1
+    GPUS="$gpus"
+  fi
+  local sname log; sname="$(serve_name "$svc")"; log="$PROJECT/.devbox/logs/$sname.log"
+  if docker inspect "$sname" >/dev/null 2>&1; then
+    [ "$(docker inspect -f '{{.State.Running}}' "$sname")" != true ] \
+      || die "$svc is already running (devbox serve stop $svc, then serve it again)"
+    docker rm -f "$sname" >/dev/null
+  fi
+  need_image
+  conda_migrate
+  env_ready
+  mkdir -p "$(dirname "$log")"
+  local a=(run -d --name "$sname" --hostname "$sname" --restart unless-stopped --label devbox.serve=1
+    --label devbox.serve.name="$svc" --label devbox.serve.cmd="$*" --label devbox.serve.ports="${ports[*]}"
+    -e DEVBOX_CONDA_ENV="$CONDA_ENV")
+  CONDA_MODE=ro; box_args job "$sname"
+  local p; for p in "${ports[@]}"; do a+=(-p "$p"); done
+  # Each (re)start appends to the log under a marker line, so Docker's restarts show in it.
+  docker "${a[@]}" "$IMAGE" bash -lc "set -o pipefail; echo \"--- \$(date -Is) started\" >> $(printf '%q' "$log"); $(printf '%q ' "$@") 2>&1 | tee -a $(printf '%q' "$log")" >/dev/null
+  echo "devbox: $svc started as $sname${ports[*]:+ on ${ports[*]}}${gpus:+ (GPUs $GPUS)}, log: $log (devbox serve logs -f $svc)"
+}
+
+serve_find() {
+  [ -n "${1:-}" ] || die "serve $2 NAME (devbox serve ls lists them)"
+  local sname; sname="$(serve_name "$1")"
+  docker inspect "$sname" >/dev/null 2>&1 || [ -f "$PROJECT/.devbox/logs/$sname.log" ] || die "no service '$1' in $PROJECT (devbox serve ls)"
+  echo "$sname"
+}
+
+serve_ls() {
+  local s all state restarts ports; all="$(serve_names)"
+  [ -n "$all" ] || { echo "devbox: no services in $PROJECT (devbox serve NAME -- CMD)"; return 0; }
+  printf '%-16s %-11s %-8s %-24s %s\n' SERVICE STATE RESTARTS PORTS COMMAND
+  for s in $all; do
+    read -r state restarts < <(docker inspect -f '{{.State.Status}} {{.RestartCount}}' "$s")
+    ports="$(label "$s" devbox.serve.ports)"; [ "$ports" != "<no value>" ] || ports=""
+    printf '%-16s %-11s %-8s %-24s %s\n' "$(label "$s" devbox.serve.name)" "$state" "$restarts" "${ports:--}" "$(label "$s" devbox.serve.cmd)"
+  done
+}
+
+serve_logs() {
+  local follow="" s log
+  [ "${1:-}" = -f ] && { follow=1; shift; }
+  s="$(serve_find "${1:-}" logs)"; log="$PROJECT/.devbox/logs/$s.log"
+  [ -f "$log" ] || exec docker logs ${follow:+-f} "$s"
+  if [ -n "$follow" ]; then exec tail -n 50 -F "$log"; else tail -n 200 "$log"; fi
+}
+
+serve_stop() {
+  local s; s="$(serve_find "${1:-}" stop)"
+  docker inspect "$s" >/dev/null 2>&1 || { echo "devbox: $1 is not running"; return 0; }
+  docker stop -t 30 "$s" >/dev/null
+  docker rm "$s" >/dev/null
+  rm -f "$PROXY_DIR/clients/$s"
+  echo "devbox: stopped $1 (log kept: .devbox/logs/$s.log)"
+}
