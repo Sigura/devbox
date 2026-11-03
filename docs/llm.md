@@ -123,7 +123,7 @@ open models with smaller windows) quality. What exists, and how much it helps:
 |---|---|---|---|---|
 | **Auto-compact** | Claude Code: near the window's end it summarises the conversation and continues | large: the window empties to a summary | it loses detail, and the summary is the model's; fires late by default | the Telegram plugin already warns at 85% and posts "compacting"; the threshold is tunable (`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`, *to verify*) |
 | **`/compact <instructions>`** | Claude Code, any time | large, and you choose what to keep | needs a human (or a rule) to call it at a good point | `/compact` from Telegram exists now; devbox-rules could say "compact between tasks" |
-| **Cap tool output** | Claude Code env: `BASH_MAX_OUTPUT_LENGTH`, `MAX_MCP_OUTPUT_TOKENS` (*to verify*) | medium to large in practice: logs and test output are the biggest context eaters | the model may miss the line it needed; it can re-run with `grep`/`tail` | cheap win: devbox can set sane defaults in the container |
+| **Cap tool output** | Claude Code env: `BASH_MAX_OUTPUT_LENGTH` (default 30000 characters; beyond it, a preview and a file), `MAX_MCP_OUTPUT_TOKENS` (default 25000) | medium to large in practice: logs and test output are the biggest context eaters | the model may miss the line it needed; it can re-run with `grep`/`tail` | cheap win: devbox can set sane defaults in the container |
 | **Subagents** | Claude Code `Task`/agents: research runs in a separate context and returns a summary | large for exploration-heavy work | more total tokens; slower | the user's `researcher` agent already does this; worth a line in devbox-rules |
 | **Context editing / clearing old tool results** | Anthropic API (context management, a beta): the server drops stale tool results | medium, automatic | Anthropic-only; Claude Code decides whether it uses it | nothing for devbox to do |
 | **Prompt caching** | Anthropic API and some servers (vLLM prefix caching) | no fewer tokens, but much cheaper and faster repeats | none; with a gateway, the server's prefix cache plays this role | for vLLM, `--enable-prefix-caching` (default in recent versions, *to verify*) |
@@ -131,12 +131,13 @@ open models with smaller windows) quality. What exists, and how much it helps:
 | **Session hygiene** | `/clear` (`/new`) between unrelated tasks, handoff prompts | large and free | needs the habit | `/clear` and `/new` exist in Telegram; the user's CLAUDE.md already asks for handoff prompts |
 
 **What devbox could implement**, best value first:
-1. **Container defaults** for tool-output caps (`BASH_MAX_OUTPUT_LENGTH`, `MAX_MCP_OUTPUT_TOKENS`),
-   as settings with sensible defaults, smaller with `LLM_URL` (open models have less room).
+1. **Container defaults** for tool-output caps: `BASH_MAX_OUTPUT` (default 10000) sets
+   `BASH_MAX_OUTPUT_LENGTH`. Still open: `MAX_MCP_OUTPUT_TOKENS`, and smaller caps with `LLM_URL`
+   (open models have less room).
 2. **An earlier auto-compact** with `LLM_URL`: a setting passed as the auto-compact threshold, so a
    128k-window model compacts at about 70% instead of near the end.
-3. **devbox-rules lines:** "between unrelated tasks, suggest /clear; compact with instructions
-   after a finished task; send long searches to a subagent."
+3. **devbox-rules lines** (in place): filter output, send long searches to a subagent, suggest
+   `/clear` between unrelated tasks. `devbox inspect` shows what your setup adds at startup.
 4. **Telegram:** the 85% warning gets a 📋 Copy button with `/compact keep: <current task>`.
 
 Gateway-side compression isn't worth it for code: the gains are smaller than (1)–(3), and broken

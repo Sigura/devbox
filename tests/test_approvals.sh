@@ -107,5 +107,16 @@ has "inspect: project skill" "$out" "lint: Run the linters — project"
 has "inspect: nested command" "$out" "/db:reset: Reset the dev database — project"
 has "inspect: agent" "$out" "reviewer: Reviews diffs — project"
 has "inspect: project MCP server" "$out" "pg: pg-mcp --ro — .mcp.json"
-has "inspect: CLAUDE.md" "$out" "$T/proj/CLAUDE.md"
+has "inspect: CLAUDE.md" "$out" "$T/proj/CLAUDE.md (8 chars, ~2 tokens)"
+has "inspect: skills size" "$out" "Skills (names and descriptions, loaded at start: 19 chars, ~4 tokens):"
+has "inspect: output cap" "$out" "Command output: 10000 characters inline"
+outcap() {
+  printf 'GPUS=none\nFIREWALL=0\n%s\n' "$1" > .devbox.conf; : > "$STUB_LOG"
+  "$DEVBOX" up >/dev/null 2>&1 </dev/null || fail "up: $1"
+  grep -- '^docker run -d --name proj ' "$STUB_LOG"
+}
+has "output cap passed to Claude" "$(outcap '')" "-e BASH_MAX_OUTPUT_LENGTH=10000 "
+run="$(outcap 'BASH_MAX_OUTPUT=""')"
+has "no cap: container still started" "$run" "--name proj "
+eq "no cap: Claude's default" "$(grep -c BASH_MAX_OUTPUT_LENGTH <<<"$run" || true)" 0
 done_

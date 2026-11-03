@@ -821,6 +821,7 @@ const STATUS_TICK_MS = 15_000
 const TURN_MAX_MS = 4 * 60 * 60_000
 const TRANSCRIPT_TAIL = 256 << 10
 const CONTEXT_WARN_PCT = 85
+const CONTEXT_WARN_TOKENS = 300_000
 const EDITING_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 // Permission prompts are relayed already; idle_prompt follows every finished turn.
 const QUIET_NOTIFICATIONS = new Set(['permission_prompt', 'idle_prompt', 'auth_success', 'elicitation_complete', 'elicitation_response'])
@@ -1365,9 +1366,9 @@ function onStop(d: HookEvent): void {
       process.stderr.write(`telegram channel: git diff failed: ${err}\n`)
     }
   }
-  if (usage && usage.pct >= CONTEXT_WARN_PCT && !contextWarned) {
+  if (usage && (usage.pct >= CONTEXT_WARN_PCT || usage.tokens >= CONTEXT_WARN_TOKENS) && !contextWarned) {
     contextWarned = true
-    send(t.chat_id, `⚠️ Context is ${usage.pct}% full. /restart starts a fresh session.`, 'context warning')
+    send(t.chat_id, `⚠️ Context is ${usage.pct}% full (${Math.round(usage.tokens / 1000)}k tokens). /restart starts a fresh session.`, 'context warning')
   }
   if (t.queued) startTurn(t.chat_id)
 }

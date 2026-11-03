@@ -344,6 +344,8 @@ GH_PR=off                # on: Claude pushes branches and opens/updates PRs of t
                          # through devbox-gh, an MCP server on the host using your gh login and git
                          # credentials (gh-mcp.py); none of them enter the container
 GH_PUSH_BRANCHES="feat/* fix/* claude/*"   # branches devbox-gh may push (never master, main, the default branch)
+BASH_MAX_OUTPUT=10000    # characters of a command's output Claude reads inline; beyond it, a preview and a file to
+                         # search (BASH_MAX_OUTPUT_LENGTH). Empty: Claude Code's default (30000)
 AGENT=claude             # the coding agent in the container: claude | opencode (docs/opencode.md)
 LLM_URL=""               # another model behind Claude Code: an Anthropic-compatible endpoint (a LiteLLM gateway in
                          # front of vLLM, a GPU server, a hosted API), e.g. http://gpu-box:4000; its key goes in
@@ -613,5 +615,5 @@ case "$cmd" in
   config)
     # shellcheck disable=SC2090  # names, not expansions
     declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT CONDA_VOL CONDA_ENV CONDA_MODE ENV_SETUP GPUS FIREWALL TG_BOT TG_DAEMON TG_NAME CLAUDE_RULES CLAUDE_HOME \
-             CLAUDE_ARGS ALLOW_DOMAINS IDE_EXTENSIONS JOB_NOTIFY APPROVALS LOGIN_SHELL DOTFILES ROLE ROLE_TEMPLATES RO_MOUNTS RW_MOUNTS PORTS SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
+             CLAUDE_ARGS BASH_MAX_OUTPUT ALLOW_DOMAINS IDE_EXTENSIONS JOB_NOTIFY APPROVALS LOGIN_SHELL DOTFILES ROLE ROLE_TEMPLATES RO_MOUNTS RW_MOUNTS PORTS SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
 esac

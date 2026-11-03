@@ -20,5 +20,8 @@ where they say otherwise, follow them.
   without them, the user pushes from the host. Never rewrite published history.
 - Don't edit Claude settings, hooks, plugins, `~/.claude/scripts`, `.git/hooks` or `.git/config`.
   They are read-only here because they run on the host.
+- Context is shared with everything you read. Filter output (`grep`, `tail`, read line ranges) and
+  send broad searches and long logs to a subagent. Telegram's reply is what the user reads there:
+  don't repeat it in the terminal. Between unrelated tasks, suggest `/clear`.
 - When you ask the user something (often through Telegram), make the question self-contained and
   offer options.

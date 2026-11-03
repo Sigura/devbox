@@ -195,6 +195,10 @@ def markdown_items(folder, nested):
     return items
 
 
+def size_note(chars):
+    return f"{chars} chars, ~{chars // 4} tokens"
+
+
 def inventory(files, plugins_json, project, claude_json):
     home_dir = os.path.expanduser("~")
     out = lambda line="": print(line.replace(home_dir + os.sep, "~/"))
@@ -233,15 +237,13 @@ def inventory(files, plugins_json, project, claude_json):
     sources = [("yours", home), ("project", os.path.join(project, ".claude"))]
     sources += [(f"plugin {p}", r) for p, r in plugins if r]
     for title, sub, nested in (("Skills", "skills", True), ("Commands", "commands", False), ("Agents", "agents", False)):
+        items = [(name, desc, src) for src, base in sources for name, desc in markdown_items(os.path.join(base, sub), nested)]
         out()
-        out(f"{title}:")
-        found = False
-        for src, base in sources:
-            for name, desc in markdown_items(os.path.join(base, sub), nested):
-                found = True
-                prefix = "/" if sub == "commands" else ""
-                out(f"  {prefix}{name}{': ' + one_line(desc) if desc else ''} — {src}")
-        if not found:
+        out(f"{title} (names and descriptions, loaded at start: {size_note(sum(len(n) + len(d) for n, d, _ in items))}):")
+        prefix = "/" if sub == "commands" else ""
+        for name, desc, src in items:
+            out(f"  {prefix}{name}{': ' + one_line(desc) if desc else ''} — {src}")
+        if not items:
             out("  none")
 
     out()
@@ -267,9 +269,11 @@ def inventory(files, plugins_json, project, claude_json):
                        os.path.join(project, ".claude", "CLAUDE.md"), os.path.join(project, "CLAUDE.local.md"))
            if os.path.isfile(p)]
     for p in mds:
-        out(f"  {p}")
+        out(f"  {p} ({size_note(os.path.getsize(p))})")
     if not mds:
         out("  none")
+    out()
+    out("Sizes are rough (4 chars a token). Claude Code's own tools and prompt come on top: /context shows them.")
     return 0
 
 
