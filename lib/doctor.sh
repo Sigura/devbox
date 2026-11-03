@@ -18,13 +18,13 @@ d_ssh() {
   for p in $ports; do [ -z "$(ss -Hltn "( sport = :$p )" 2>/dev/null)" ] || on+=("$p"); done
   host="$(hostname -f 2>/dev/null || hostname)"
   if [ ${#on[@]} -gt 0 ]; then
-    d_ok "SSH for VS Code: sshd listens on port ${on[*]}: from another machine, Remote-SSH to $(id -un)@$host$([ "${on[0]}" = 22 ] || echo " -p ${on[0]}"), then devbox code (the containers have no sshd of their own; it goes through Remote-SSH host ${SSH_NAME:-$(hostname -s)}, SSH_NAME: your laptop's Host name for this machine)"
+    d_ok "SSH for VS Code: sshd listens on port ${on[*]}: from another machine, Remote-SSH to $(id -un)@$host$([ "${on[0]}" = 22 ] || echo " -p ${on[0]}"), then Dev Containers: Attach to Running Container → $NAME (the containers have no sshd of their own)"
     # ssh HOST 'CMD' runs a non-interactive shell: no ~/.zshrc, so ~/.local/bin may be off PATH.
     # A Docker context over SSH: the laptop's Docker CLI drives this host's docker, VS Code attaches in one step.
     d_info "VS Code on another machine (one step): docker context create $(hostname -s) --docker host=ssh://$(id -un)@$host$([ "${on[0]}" = 22 ] || echo ":${on[0]}"), docker context use $(hostname -s), then Dev Containers: Attach to Running Container → $NAME (back: docker context use default)"
     d_info "terminal from another machine: ssh -t $(id -un)@$host$([ "${on[0]}" = 22 ] || echo " -p ${on[0]}") 'cd $PROJECT && $(command -v devbox 2>/dev/null || readlink -f "$0") attach'"
   else
-    d_note "SSH: nothing listens on port ${ports// /, } (sshd_config): VS Code on another machine needs sshd here (Remote-SSH to this host, then devbox code); on this machine devbox code is enough"
+    d_note "SSH: nothing listens on port ${ports// /, } (sshd_config): VS Code on another machine needs sshd here (Remote-SSH to this host, then Dev Containers: Attach to Running Container)"
   fi
 }
 
@@ -152,7 +152,7 @@ d_project_usage() {
       d_fail "port $hp is taken on the host: devbox up can't forward it (PORTS in .devbox.conf, or stop what listens there)"
     fi
   done
-  if running; then d_info "VS Code: devbox code here; elsewhere a docker context for this host (see SSH above) or Remote-SSH, then Dev Containers: Attach to Running Container → $NAME"
+  if running; then d_info "VS Code: here, or elsewhere through a docker context for this host (see SSH above) or Remote-SSH: Dev Containers: Attach to Running Container → $NAME"
   else d_info "$NAME is not running: devbox up"; fi
 }
 

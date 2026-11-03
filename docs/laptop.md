@@ -49,10 +49,8 @@ In Claude, `/login` once per machine (it prints a link: open it on the laptop, p
 - *Dev Containers: Attach to Running Container…* → the project's container (named after its folder),
   then *File → Open Folder* → `~/project`'s full path (later *Open Recent*). One window, no SSH
   window.
-- Or a *Remote-SSH* window to `ws`, and in its terminal `cd ~/project && devbox code`: it opens a
-  second window attached to the container, through the same SSH host. devbox needs the laptop's
-  name for the workstation (the `Host` in the laptop's `~/.ssh/config`; default the workstation's
-  `hostname -s`): if they differ, `devbox up --ssh-name ws` once (`SSH_NAME` in the machine settings).
+- Or a *Remote-SSH* window to `ws`, then *Attach* there: it opens a second window attached to the
+  container.
 
 Pick the project's container: the list also has **`devbox-tg`** (the Telegram daemon, one per
 machine) and **`devbox-proxy`** (with `FIREWALL=proxy`), devbox's own services. In the attached
@@ -71,8 +69,6 @@ VS Code's *Attach* (or *Open Recent*), or Telegram. `devbox ls` shows what runs.
 | Claude's first lines say `--channels blocked by org policy`; permission prompts don't reach Telegram | The organization of the account logged in inside the container has Channels off. Messages still reach Claude: the plugin types them into its terminal ([telegram/README.md](../telegram/README.md#channels-blocked-typed-prompts)), but permission prompts are answered there (`devbox attach`). For channels proper, its Owner enables *Organization settings → Claude Code → Channels* (`channelsEnabled`); `/status` in `devbox attach` says `Channels: Configured but not active (blocked by org policy)` and shows the account |
 | `devbox: /home/you is not a project folder` | A new terminal starts in `~`: `cd ~/project` first |
 | `no such file or directory: ~/powerlevel10k/…` in the container's shell | Run `devbox restart` with a current devbox: what your rc file sources from `~` is mounted read-only ([dotfiles](shell.md)) |
-| `devbox code` does nothing | Run it in the Remote-SSH window's own terminal, or use *Attach* on the laptop |
-| `devbox code` from Remote-SSH: *Could not resolve host*, or *cannot attach to the container … it no longer exists* | The new window needs the laptop's name for the workstation: `devbox up --ssh-name <Host in the laptop's ~/.ssh/config>` ([FAQ](faq.md#access-and-vs-code)) |
 | `no sessions` from `devbox attach`, or `EACCES` for transcripts | An old devbox ran `docker exec` as root: update devbox |
 | `devbox tg logs`: `getUpdates 409` for a minute after a restart | The old daemon's request was still open at Telegram; it clears by itself. Lasting 409s (`devbox tg check` warns once the daemon is up 2 minutes): another program reads the same bot ([FAQ](faq.md#telegram)) |
 | `devbox tg setup`: `3 conflict(s); resolve …/merged.ts` | Fixed in a current devbox: update it and run `devbox tg setup` again |

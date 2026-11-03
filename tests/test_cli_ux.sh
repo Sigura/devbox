@@ -106,7 +106,7 @@ eq "no BuildKit-only syntax in the Dockerfile" "$(grep -c -- '--mount' "$ROOT/Do
 
 # Your home is never a project: no container for all of ~ (a new terminal opens there).
 : > "$STUB_LOG"
-for c in up code attach sh; do
+for c in up attach sh; do
   has "home refused: $c" "$(cd "$HOME" && "$DEVBOX" $c 2>&1 </dev/null || true)" "$HOME is not a project folder: cd to the project first"
 done
 eq "home refused: nothing started" "$(grep -c '^docker run' "$STUB_LOG" || true)" 0

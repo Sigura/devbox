@@ -1,5 +1,5 @@
 # Editors (VS Code and Cursor)
-Attach with `devbox code`, or *Dev Containers: Attach to Running Container…* in VS Code or Cursor
+Attach with *Dev Containers: Attach to Running Container…* in VS Code or Cursor
 (Cursor needs its own `anysphere.remote-containers`). Both IDEs install a server in the container;
 devbox keeps it on a per-user volume (`devbox-vscode-<user>`, `devbox-cursor-<user>`), so servers and
 extensions survive restarts and are shared by every container on the machine.
@@ -25,9 +25,7 @@ The whole first-time setup is in [From a laptop, step by step](laptop.md); in sh
    container (named after the folder), then *File → Open Folder* → the project's path on the
    workstation (later *Open Recent*). Its terminal is in the container: `tmux attach -t claude` there
    is Claude's session.
-   - Instead of a local window, a *Remote-SSH* window to `ws` works too: `cd ~/project && devbox code`
-     in its terminal opens the container in a new window, through that SSH host (`devbox up
-     --ssh-name ws` once if the laptop calls the workstation something else than its `hostname -s`).
+   - Instead of a local window, a *Remote-SSH* window to `ws` works too: run *Attach* there.
    - The list also shows **`devbox-tg`** (the Telegram daemon: one per machine, polls the bot for
      every project, restarts with Docker) and **`devbox-proxy`** (with `FIREWALL=proxy`). They are
      devbox's own services, kept running on purpose; don't attach to them. `devbox ls` lists the
@@ -53,9 +51,7 @@ More on each way in:
   `docker context create` line for it. `client version … is too new`: the workstation's Docker is
   older than the laptop's client ([Docker versions](docker-versions.md)).
 - **VS Code, the other way:** *Remote-SSH: Connect to Host…* → `you@workstation`, then in that
-  window's integrated terminal `cd` to the project and run `devbox code` (or *Dev Containers: Attach
-  to Running Container…*). The `code` command exists only in VS Code's own terminal, not in a plain
-  `ssh` session.
+  window *Dev Containers: Attach to Running Container…*.
 - **Terminal:** join Claude's tmux session; `C-b d` detaches and leaves Claude running:
   ```bash
   ssh -t you@workstation 'cd ~/project && ~/.local/bin/devbox attach'

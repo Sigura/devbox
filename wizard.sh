@@ -277,17 +277,6 @@ wizard_global() {
   elif w_asks advanced; then mapfile -t dots < <(w_dotfiles ask)
   elif [ $again = 1 ]; then dots=("${DOTFILES[@]}")
   else mapfile -t dots < <(w_dotfiles all); fi
-  # devbox code in a Remote-SSH window goes through the laptop's Host for this machine.
-  local sshn="$SSH_NAME"
-  if w_flag ssh_name; then sshn="${ANS[ssh_name]}"
-  elif w_asks advanced; then
-    while :; do
-      sshn="$(w_ask "This machine's name in your laptop's ~/.ssh/config (Host; for devbox code in a Remote-SSH window)" "${SSH_NAME:-$(hostname -s)}")"
-      ssh_name_ok "$sshn" && break
-      w_note "lowercase letters, digits, . _ - (VS Code lowercases it)"
-    done
-    [ "$sshn" != "$(hostname -s)" ] || sshn=""
-  fi
 
   if ! w_asks advanced; then
     local net asks hm
@@ -314,10 +303,9 @@ wizard_global() {
     echo "CLAUDE_HOME=$home"
     echo "LOGIN_SHELL=$shell"
     w_array DOTFILES "${dots[@]}"
-    [ -z "$sshn" ] || echo "SSH_NAME=$sshn"
   } > "$GLOBAL_CONF"
   # shellcheck disable=SC2034  # globals of devbox, used by tg_setup / up right after
-  GPUS="$gpus" FIREWALL="$fw" CLAUDE_ARGS="$args" CLAUDE_HOME="$home" APPROVALS="${appr:-auto}" LOGIN_SHELL="$shell" DOTFILES=("${dots[@]}") SSH_NAME="$sshn"
+  GPUS="$gpus" FIREWALL="$fw" CLAUDE_ARGS="$args" CLAUDE_HOME="$home" APPROVALS="${appr:-auto}" LOGIN_SHELL="$shell" DOTFILES=("${dots[@]}")
   w_note "saved $GLOBAL_CONF"
 
   if ! docker image inspect "$IMAGE" >/dev/null 2>&1 && { ! w_asks || w_yn "Build the devbox image now (a few minutes)?" Y; }; then build; fi
@@ -489,7 +477,7 @@ wizard_project() {
 # or --advanced, asks for it). The menus then offer the current settings as the defaults.
 wizard_init() {
   local k machine=0
-  for k in gpus network ask approvals claude_home shell dotfiles ssh_name login telegram; do w_flag "$k" && machine=1; done
+  for k in gpus network ask approvals claude_home shell dotfiles login telegram; do w_flag "$k" && machine=1; done
   [ "$ADVANCED" = 0 ] || machine=1
   if [ ! -f "$GLOBAL_CONF" ] || [ $machine = 1 ] || { w_asks && w_yn "Change the machine settings too?" N; }; then wizard_global; fi
   wizard_project

@@ -3,7 +3,7 @@
 
 exists()  { docker inspect "$NAME" >/dev/null 2>&1; }
 running() { [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = true ]; }
-# Your home (or /) is never a project: from there, devbox code/attach would start a container
+# Your home (or /) is never a project: from there, devbox attach would start a container
 # with all of ~ mounted read-write. A new VS Code or ssh terminal opens in ~, so this is easy to hit.
 in_project() {
   case "$PROJECT" in "$HOME"|/) die "$PROJECT is not a project folder: cd to the project first (cd ~/<project>); devbox ls lists the containers and their folders" ;; esac

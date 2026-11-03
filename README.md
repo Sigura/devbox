@@ -39,8 +39,8 @@ from VS Code.
   feature branches and opens, updates and watches PRs (CI status and failed logs, review comments)
   through **devbox-gh**, an MCP server on the host that uses your own `gh` login, for the
   project's repo only. See [Pull requests](docs/gh.md).
-- **VS Code and Cursor.** `devbox code` attaches through Dev Containers, with no SSH into the
-  container. Your extensions come along: pick them once from your editor's list (`devbox init` or
+- **VS Code and Cursor.** *Dev Containers: Attach to Running Container…* attaches, with no SSH into
+  the container. Your extensions come along: pick them once from your editor's list (`devbox init` or
   `devbox ide import code`), and each one is installed once per machine. See
   [Editors](docs/editors.md).
 - **One image, many containers.** `ls`, `stats`, `upgrade`, `images`, `prune`, `clean`, and `--all` across
@@ -115,7 +115,7 @@ are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every set
 | `devbox approvals` | what still makes Claude ask in the container, how `APPROVALS` answers it, the last answers |
 | `devbox template NAME\|DIR\|GIT_URL` | add an agent template to the project's `.claude/`, from a repo or a folder; files already there are kept ([Roles](docs/roles.md)) |
 | `devbox inspect` | what Claude loads in the container, with where each comes from: devbox's part (Claude args, `APPROVALS` and its managed hook, Claude home, rules, network, devbox-gh), the settings files, enabled plugins, hooks by event, skills, slash commands, agents, MCP servers and CLAUDE.md files |
-| `devbox attach` / `sh` / `code` | tmux / login shell (`LOGIN_SHELL`) with conda / VS Code attached; a stopped container is started first. Run them in the project folder (devbox refuses `~`); from a laptop see [step by step](docs/laptop.md) |
+| `devbox attach` / `sh` | tmux / login shell (`LOGIN_SHELL`) with conda; a stopped container is started first. Run them in the project folder (devbox refuses `~`); from a laptop see [step by step](docs/laptop.md) |
 | `devbox run -- CMD…` | long job in a new tmux window, log in `.devbox/logs/` |
 | `devbox job [--gpus G] -- CMD…` | full run in its own container (same env/mounts/GPU, no Claude), log in `.devbox/logs/`; `--gpus` for this job only |
 | `devbox jobs` | this project's jobs: state or exit code, start, run time, GPUs, log |

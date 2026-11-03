@@ -241,7 +241,7 @@ out="$(PATH="$T/d2:$PATH" DEVBOX_SSHD_CONFIG="$T/sshd/sshd_config" STUB_BOX=1 ST
 has "containers: counts" "$out" "info containers: 1 running, 0 stopped (this project in bold)"
 has "containers: this project's" "$out" "running     proj"
 has "ssh: port for Remote-SSH" "$out" "ok   SSH for VS Code: sshd listens on port 2222: from another machine, Remote-SSH to $(id -un)@"
-has "ssh: -p" "$out" " -p 2222, then devbox code"
+has "ssh: -p" "$out" " -p 2222, then Dev Containers: Attach to Running Container"
 has "ssh: docker context" "$out" "info VS Code on another machine (one step): docker context create "
 has "ssh: docker context port" "$out" ":2222, docker context use "
 has "ssh: terminal attach" "$out" "info terminal from another machine: ssh -t $(id -un)@"

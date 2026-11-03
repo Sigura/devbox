@@ -55,8 +55,6 @@ parse_opts() {
       --claude-home)     val "$1" "${2:-}"; ANS[claude_home]="$(pick_word "$1" "$2" shared=devbox container=container host=host)" || exit 1; shift ;;
       --shell)           val "$1" "${2:-}"; ANS[shell]="$(pick_word "$1" "$2" bash=bash zsh=zsh fish=fish)" || exit 1; shift ;;
       --dotfiles)        val "$1" "${2:-}" "all, none or a list"; ANS[dotfiles]="$2"; shift ;;
-      --ssh-name)        val "$1" "${2:-}" "a name"; ssh_name_ok "$2" || die "--ssh-name takes this machine's Host name in your laptop's ~/.ssh/config: lowercase letters, digits, . _ - (e.g. anton)"
-                         ANS[ssh_name]="$2"; shift ;;
       --login)           val "$1" "${2:-}"; ANS[login]="$(pick_word "$1" "$2" token=token later=later)" || exit 1; shift ;;
       --telegram)        val "$1" "${2:-}"; ANS[telegram]="$(pick_word "$1" "$2" yes=yes no=no)" || exit 1; shift ;;
       --conda-env)       val "$1" "${2:-}" "new, none or a path"; ANS[conda_env]="$(conda_env_value "$2")" || exit 1; shift ;;
@@ -155,9 +153,8 @@ template_cmd() {
 # --- setup answers given as flags after the first run ------------------------------------------
 # Each is saved in the file its menu question writes: the machine file for machine questions, unless
 # this project's .devbox.conf sets the key already (that one wins, so it is changed there).
-MACHINE_KEYS=" GPUS FIREWALL CLAUDE_ARGS APPROVALS CLAUDE_HOME LOGIN_SHELL DOTFILES SSH_NAME "
+MACHINE_KEYS=" GPUS FIREWALL CLAUDE_ARGS APPROVALS CLAUDE_HOME LOGIN_SHELL DOTFILES "
 # VS Code lowercases a URI's authority, so a Host name with capitals wouldn't match the laptop's.
-ssh_name_ok() { [[ $1 =~ ^[a-z0-9][a-z0-9._-]*$ ]]; }
 # A fingerprint of both config files, to tell whether `devbox init` changed anything.
 conf_sum() { local f; for f in "$GLOBAL_CONF" "$PROJECT/.devbox.conf"; do [ ! -f "$f" ] || cat "$f"; done | cksum; }
 conf_exclude() {  # .devbox.conf and .devbox/ stay out of git
@@ -189,7 +186,6 @@ save_answers() {
     [ -z "${ANS[approvals]+x}" ] || [ "${ANS[approvals]}" = "$APPROVALS" ] || conf_put APPROVALS "APPROVALS=${ANS[approvals]}"
     [ -z "${ANS[claude_home]+x}" ] || [ "${ANS[claude_home]}" = "$CLAUDE_HOME" ] || conf_put CLAUDE_HOME "CLAUDE_HOME=${ANS[claude_home]}"
     [ -z "${ANS[shell]+x}" ] || [ "${ANS[shell]}" = "$LOGIN_SHELL" ] || conf_put LOGIN_SHELL "LOGIN_SHELL=${ANS[shell]}"
-    [ -z "${ANS[ssh_name]+x}" ] || [ "${ANS[ssh_name]}" = "$SSH_NAME" ] || conf_put SSH_NAME "SSH_NAME=${ANS[ssh_name]}"
     if [ -n "${ANS[dotfiles]+x}" ]; then
       mapfile -t dots < <(w_dotfiles "${ANS[dotfiles]}" 2>/dev/null)
       [ "${dots[*]}" = "${DOTFILES[*]}" ] || conf_put DOTFILES "$(w_array DOTFILES "${dots[@]}")"

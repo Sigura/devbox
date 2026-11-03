@@ -49,8 +49,6 @@
 #                                               container / the host's (CLAUDE_HOME)
 #       --shell bash|zsh|fish                   your shell in the containers; default your $SHELL
 #       --dotfiles all|none|'.bashrc .vimrc'    your config, read-only; default all found in ~
-#       --ssh-name NAME                         this machine's name in your laptop's ~/.ssh/config (Host), for
-#                                               devbox code in a Remote-SSH window; default its short hostname
 #       --login token|later                     Claude login: a long-lived token now / /login on first attach
 #                                               (later: needed for Telegram; the token keeps channels off)
 #       --telegram yes|no                       set up Telegram now
@@ -72,10 +70,6 @@
 #       --ide project|all|none|ID,ID            editor extensions; default those for the project's languages
 #   devbox [-s NAME] attach                         attach to tmux (detach: C-b d); starts a stopped container
 #   devbox [-s NAME] sh                             login shell (LOGIN_SHELL) with conda env
-#   devbox [-s NAME] code                           open VS Code attached to the container (Dev Containers);
-#                                                   over SSH: in a Remote-SSH window's terminal only, and it goes
-#                                                   through that SSH host (SSH_NAME, your laptop's name for it).
-#                                                   From a laptop, also: docker context + Attach (below)
 #   devbox [-s NAME] run -- CMD...                  long job in a new tmux window, log in .devbox/logs
 #   devbox [-s NAME] job [--gpus G] -- CMD...       full run in its own container: same env/mounts/GPU, no Claude;
 #                                                   --gpus overrides GPUS for this job (device=1, device=0,1, none)
@@ -158,7 +152,7 @@ usage() { awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$SELF"; 
 label() { docker inspect -f "{{index .Config.Labels \"$2\"}}" "$1"; }
 all_boxes() { docker ps -a --filter label=devbox=1 --format '{{.Names}}' | sort; }
 all_jobs() { docker ps -a --filter label=devbox.job=1 --format '{{.Names}}' | sort; }
-COMMANDS="up attach sh code run job jobs setup samples restart stop down logs mount umount config approvals inspect template doctor \
+COMMANDS="up attach sh run job jobs setup samples restart stop down logs mount umount config approvals inspect template doctor \
 reset init login ide ls stats build upgrade images prune clean tg net help"
 
 # `devbox CMD --help`: the header lines about CMD (its line and the indented ones under it).
@@ -338,8 +332,6 @@ APPROVALS=auto           # prompts Claude Code still shows (ask rules, hooks ans
                          # auto: allow with --dangerously-skip-permissions, else ask. Logged in .devbox/logs/approvals.log
 LOGIN_SHELL=bash         # bash | zsh | fish: your shell in Claude's container (tmux, devbox sh, VS Code; Claude's Bash
                          # tool runs bash with fish)
-SSH_NAME=""              # this machine's name in your laptop's ~/.ssh/config (the Host your Remote-SSH window
-                         # connects to): devbox code there opens the container through it. Empty: hostname -s
 GH_PR=off                # on: Claude pushes branches and opens/updates PRs of the project's GitHub origin
                          # through devbox-gh, an MCP server on the host using your gh login and git
                          # credentials (gh-mcp.py); none of them enter the container
@@ -408,7 +400,7 @@ LIVE_DIR="$HOME/.devbox/mounts/$NAME"
 # Commands that talk to Docker say so up front when it can't be reached, instead of its raw error
 # followed by a wrong hint ("not running").
 case "$cmd" in
-  build|upgrade|ls|stats|images|prune|clean|reset|login|up|attach|sh|code|run|job|jobs|setup|restart|stop|down|logs) need_docker ;;
+  build|upgrade|ls|stats|images|prune|clean|reset|login|up|attach|sh|run|job|jobs|setup|restart|stop|down|logs) need_docker ;;
   tg)  case "${1:-check}" in setup|up|down|restart|status|logs) need_docker ;; esac ;;
   net) case "${1:-status}" in up|down|status) need_docker ;; esac ;;
   ide) [ "${1:-list}" != sync ] || need_docker ;;
@@ -552,25 +544,6 @@ case "$cmd" in
   template) template_cmd "$@" ;;
   doctor)  doctor ;;
   sh)      need; ux -it -w "$PROJECT" "$NAME" sh -c 's="${DEVBOX_SHELL:-bash}"; command -v "$s" >/dev/null || s=bash; exec "$s" -l "$@"' sh "$@" ;;
-  code)    # attached-container URI: hex of {"containerName":"/<name>"} + folder (same path inside).
-           # From a Remote-SSH window the new window is the laptop's VS Code, which would look the
-           # container up in the laptop's own Docker ("it no longer exists"): @ssh-remote+<Host> nests
-           # it in the same SSH connection (the form Dev Containers itself builds, vscode-remote-release#9324).
-    need; command -v code >/dev/null || die "no 'code' CLI here; in VS Code: Dev Containers: Attach to Running Container… → $NAME"
-    # Over SSH, code is VS Code's remote CLI: it only works in the Remote-SSH window's own terminal
-    # (VSCODE_IPC_HOOK_CLI; not a plain ssh session, and not tmux started elsewhere).
-    if [ -n "${SSH_CONNECTION:-}" ] && [ ! -S "${VSCODE_IPC_HOOK_CLI:-}" ]; then
-      die "devbox code over SSH needs the integrated terminal of a VS Code Remote-SSH window to this host (not a plain ssh session or tmux); or, simpler, on your laptop: docker context create … --docker host=ssh://$(id -un)@$(hostname -f 2>/dev/null || hostname) (devbox doctor prints it), then Dev Containers: Attach to Running Container… → $NAME"
-    fi
-    hex="$(printf '{"containerName":"/%s"}' "$NAME" | od -An -tx1 | tr -d ' \n')" via=""
-    if [ -n "${SSH_CONNECTION:-}" ]; then
-      host="${SSH_NAME:-$(hostname -s)}"
-      ssh_name_ok "$host" || die "SSH_NAME=$host: VS Code needs it in lowercase (letters, digits, . _ -): give this machine a lowercase Host in your laptop's ~/.ssh/config and devbox up --ssh-name NAME"
-      hex+="@ssh-remote+$host" via=" through Remote-SSH host $host (SSH_NAME)"
-    fi
-    echo "devbox: opening $NAME:$PROJECT in a new VS Code window$via"
-    [ -z "${SSH_CONNECTION:-}" ] || echo "devbox: \"Could not resolve host\" or no window? devbox up --ssh-name <the Host your laptop's Remote-SSH uses for this machine>; or in this window: Dev Containers: Attach to Running Container… → $NAME"
-    exec code --folder-uri "vscode-remote://attached-container+$hex$PROJECT" ;;
   run)
     need; [ "${1:-}" = -- ] && shift; [ $# -gt 0 ] || die "run -- CMD..."
     ts="$(date +%Y%m%d-%H%M%S)"; log="$PROJECT/.devbox/logs/job-$ts.log"; mkdir -p "$(dirname "$log")"

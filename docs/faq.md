@@ -50,28 +50,13 @@ shell, which skips `~/.zshrc`, where `~/.local/bin` usually joins `PATH`. Give t
 (`~/.local/bin/devbox`) or put `export PATH="$HOME/.local/bin:$PATH"` in `~/.zshenv`.
 
 *Why does devbox refuse to run in `~`?* devbox takes the current folder as the project. In `~`,
-`devbox code` or `attach` would start a container named after you with your whole home mounted
+`devbox attach` would start a container named after you with your whole home mounted
 read-write. New terminals (VS Code, ssh) open in `~`, so this was easy to do by accident.
 
 *What are `devbox-tg` and `devbox-proxy` in VS Code's container list?* devbox's own services:
 the Telegram daemon (one per machine and bot) and the egress proxy (`FIREWALL=proxy`). They run
 on purpose, restart with Docker, and are never attached to; your project's container is named after
 its folder.
-
-*`devbox code` opens a picker, or nothing.* Over SSH, `code` is VS Code's remote CLI and works only
-in the Remote-SSH window's own terminal; elsewhere devbox stops and says so. *Attach* on the laptop
-through a Docker context skips it.
-
-*`devbox code` from a Remote-SSH window: "cannot attach to the container … it no longer exists", or
-"Could not resolve host".* The new window belongs to the laptop's VS Code. Given only the container,
-it looks in the laptop's own Docker: on the first workstation it failed right after `devbox restart`
-although `docker --context anton ps` on the laptop listed the container. So `devbox code` names the
-SSH host too (`attached-container+…@ssh-remote+<host>`, the form Dev Containers builds for a
-container on a Remote-SSH host), and that has to be the laptop's name for the workstation: the
-`Host` in its `~/.ssh/config`, as in the Remote-SSH window's `SSH: …` corner. It defaults to the
-workstation's `hostname -s`; when the laptop says something else, `devbox up --ssh-name <it>` once
-(`SSH_NAME`, a machine setting; `devbox doctor` shows it in its SSH line). Lowercase only: VS Code
-lowercases that part of the address.
 
 *The attached window shows "Running the postAttachCommand … devbox-ide-sync … Done. Press any key".*
 That's fine: devbox installs your editor extensions into the container on attach (`IDE_EXTENSIONS`,

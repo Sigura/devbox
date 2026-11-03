@@ -49,7 +49,7 @@ Same image, other containers:
 
 Files (in this folder):
 - `Dockerfile`: **one image for all projects and users** (`devbox-claude:latest`). Ubuntu matching the host, node + Claude Code pinned, Bun (Telegram plugin), uv (pinned `UV_VERSION`, from its GitHub release with the release's sha256), tmux, git-lfs, ffmpeg, EGL. `entrypoint.sh` creates your user (uid/gid/home) at container start.
-- `devbox`: host CLI. Per project: `up / attach / sh / code / run / job / jobs / setup / restart / stop / down / mount / samples / ide`. Fleet: `ls / stats / images / build / upgrade / prune / clean`, `stop|down|restart --all`, `tg …`, `net …`. `devbox help` lists them.
+- `devbox`: host CLI. Per project: `up / attach / sh / run / job / jobs / setup / restart / stop / down / mount / samples / ide`. Fleet: `ls / stats / images / build / upgrade / prune / clean`, `stop|down|restart --all`, `tg …`, `net …`. `devbox help` lists them.
 - `wizard.sh` (first-run menus), `ide.sh` (editor extensions), sourced by `devbox`.
 - `entrypoint.sh`, `session.sh`, `profile.sh`, `firewall.sh`, `tg-claude.sh` (yours, unchanged), `ide-sync.sh` (`devbox-ide-sync` in the image).
 - `allowlist.txt`: hosts every container may reach, for both firewall modes. `proxy/devbox-proxy.mjs`: the egress proxy.
@@ -130,7 +130,7 @@ Docker can't add mounts to a running container. Two options:
 
 ### 3.6 VS Code
 **No SSH into the container is needed.** Use the Dev Containers extension's *Attach to Running Container*. It talks to the Docker socket on the host:
-- **On the workstation:** run `devbox code` (opens the project folder inside the container), or *Dev Containers: Attach to Running Container…* → `ml2perfect-smile`.
+- **On the workstation:** *Dev Containers: Attach to Running Container…* → `ml2perfect-smile`.
 - **From a laptop, with a Docker context (recommended):** `docker context create ws --docker "host=ssh://you@workstation"`, then `docker context use ws`. The laptop's Docker CLI (no daemon needed) reaches the workstation's Docker socket over your normal SSH login, so local VS Code's *Attach to Running Container* lists the workstation's containers and attaches in one step. `docker context use default` goes back to the laptop's Docker. It gives the laptop no more than your SSH login already has: you are in the workstation's docker group.
 - **From a laptop, through Remote-SSH:** Remote-SSH to the workstation first (your normal SSH key, to the host). Then attach from there.
 
