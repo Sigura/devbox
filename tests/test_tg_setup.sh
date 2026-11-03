@@ -41,6 +41,7 @@ EOF
 chmod +x "$T/bin/"*; export PATH="$T/bin:$PATH"
 printf '{\n  "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "mine.sh"}]}]},\n  "permissions": {"allow": ["Bash(ls)"]}\n}\n' > "$HOME/.claude/settings.json"
 export TG_SETTINGS_SNIPPET="$ROOT/telegram/settings.telegram.json" TG_PAIR_TIMEOUT=20
+eq "not the real Claude home" "${CLAUDE_CONFIG_DIR:-}${TELEGRAM_STATE_DIR:-}" ""
 STATE="$HOME/.claude/channels/telegram"
 
 # token: not a token, bad, then good · topics: Enter · pair Ada: y · done pairing: Enter (Y) · allowlist: Enter (Y) · hooks: Enter (Y)
