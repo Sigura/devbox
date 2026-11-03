@@ -109,10 +109,11 @@ are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every set
 ## Commands
 | Per project (run in the project, or `devbox -n <container> …` from anywhere) | |
 |---|---|
-| `devbox up [--continue\|--resume ID] [--rebuild] [--role ROLE] [--samples DIR[:N] …] [setup flags]` | create or start the container; Claude runs in tmux. An empty folder first gets the role's agent template (default `ml`, see [Roles](docs/roles.md)). [Setup flags](docs/setup-flags.md) answer the first-run questions, or change a saved answer |
+| `devbox up [--continue\|--resume ID] [--rebuild] [--role ROLE] [--samples DIR[:N] …] [setup flags]` | create or start the container; Claude runs in tmux. [Setup flags](docs/setup-flags.md) answer the first-run questions, or change a saved answer |
 | `devbox` | in a project: `devbox up`; in devbox's own clone: the first steps, nothing started |
 | `devbox init [setup flags]` | the first-run questions again; the current settings are the defaults (`--advanced` asks every one). When an answer changed, the project's container is restarted with it (Claude continues) |
 | `devbox approvals` | what still makes Claude ask in the container, how `APPROVALS` answers it, the last answers |
+| `devbox template NAME\|DIR\|GIT_URL` | add an agent template to the project's `.claude/`, from a repo or a folder; files already there are kept ([Roles](docs/roles.md)) |
 | `devbox inspect` | what Claude loads in the container, with where each comes from: devbox's part (Claude args, `APPROVALS` and its managed hook, Claude home, rules, network, devbox-gh), the settings files, enabled plugins, hooks by event, skills, slash commands, agents, MCP servers and CLAUDE.md files |
 | `devbox attach` / `sh` / `code` | tmux / login shell (`LOGIN_SHELL`) with conda / VS Code attached; a stopped container is started first. Run them in the project folder (devbox refuses `~`); from a laptop see [step by step](docs/laptop.md) |
 | `devbox run -- CMD…` | long job in a new tmux window, log in `.devbox/logs/` |

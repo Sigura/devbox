@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Roles: `devbox up` in an empty folder copies the role's agent template into .claude/ (default ml);
-# another role, none, or a folder with files gets nothing. Stub docker, local template repos.
+# Roles: no template by default; `devbox up` in an empty folder copies the template ROLE_TEMPLATES gives
+# its role into .claude/; another role, none, or a folder with files gets nothing. `devbox template`
+# adds one to any project, keeping what is there. Stub docker, local template repos.
 . "$(dirname "$0")/lib.sh"
 echo "test_roles"
 
@@ -77,6 +78,42 @@ has "bad template: warns" "$out" "can't clone $T/nowhere"
 has "bad template: container starts" "$(cat "$STUB_LOG")" "--name p8 "
 [ ! -e .claude ] && ok "bad template: no .claude" || fail "bad template: no .claude"
 
+# Nothing configured: an empty folder gets no template and no word about it.
+mkdir -p "$T/p9"; cd "$T/p9" || exit 1; git init -q
+out="$("$DEVBOX" up 2>&1 </dev/null)" || fail "up with no templates: $out"
+[ ! -e .claude ] && ok "default: no template" || fail "default: no template"
+eq "default: no word about templates" "$(grep -ci 'template' <<<"$out" || true)" 0
+
+# devbox template: from a repo, a plain folder, a name; existing files kept.
+tpl "$T/url-tpl" url
+out="$("$DEVBOX" template "file://$T/url-tpl" 2>&1)" || fail "template from a repo: $out"
+has "template from a repo: copied" "$(cat .claude/hooks/guard.py 2>&1)" "# url"
+has "template from a repo: version" "$(cat .claude/template-version 2>&1)" "url-tpl v3 @ "
+has "template from a repo: said so" "$out" "agent template url-tpl copied into .claude/"
+
+mkdir -p "$T/p10"; cd "$T/p10" || exit 1; git init -q; echo hi > README.md
+mkdir -p .claude/hooks; echo mine > .claude/hooks/guard.py; echo '{"mine": 1}' > .claude/settings.json
+mkdir -p "$T/plain/claude/agents"; echo agent > "$T/plain/claude/agents/a.md"
+out="$("$DEVBOX" template "$T/plain" 2>&1)" || fail "template from a folder: $out"
+has "template from a folder: copied" "$(cat .claude/agents/a.md 2>&1)" "agent"
+has "template from a folder: version" "$(cat .claude/template-version 2>&1)" "plain"
+out="$("$DEVBOX" template "$T/ml-tpl" 2>&1)" || fail "template over existing files: $out"
+eq "existing file kept" "$(cat .claude/hooks/guard.py)" mine
+eq "existing settings kept" "$(cat .claude/settings.json)" '{"mine": 1}'
+has "new file added" "$(cat .claude/skills/s/SKILL.md 2>&1)" "ml"
+has "kept files counted" "$out" "(files already there kept: 1)"
+printf 'ROLE_TEMPLATES=( "be=%s" )\n' "$T/be-tpl" > .devbox.conf
+out="$("$DEVBOX" template be 2>&1)" || fail "template by name: $out"
+has "template by name" "$out" "agent template be-tpl copied"
+has "running container: told to restart" "$(STUB_EXISTS=1 "$DEVBOX" template be 2>&1)" "devbox restart"
+
+! "$DEVBOX" template "$T/nowhere" >/dev/null 2>&1 && ok "bad source: fails" || fail "bad source: fails"
+has "bad source: says why" "$("$DEVBOX" template "$T/nowhere" 2>&1 || true)" "can't clone $T/nowhere"
+mkdir -p "$T/noclaude"
+has "no claude/: says so" "$("$DEVBOX" template "$T/noclaude" 2>&1 || true)" "has no claude/ folder"
+has "template needs a source" "$("$DEVBOX" template 2>&1 || true)" "template NAME|DIR|GIT_URL"
+
+cd "$T/p8" || exit 1
 has "--role needs a value" "$("$DEVBOX" up --role 2>&1 </dev/null)" "--role needs a role: ml none"
 has "config shows ROLE" "$("$DEVBOX" config)" 'ROLE="ml"'
 done_

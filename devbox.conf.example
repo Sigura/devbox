@@ -59,8 +59,8 @@ ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com
 # LLM_MODEL=local-coder         # its model name; LLM_SMALL_MODEL for background work (default: LLM_MODEL)
 # GIT_SIGNING=off               # your git config signs commits: turn signing off in containers only
 #                               # (keys never enter them); default host = your config as is
-# ROLE=none                     # an empty folder's first `up` adds no agent template (default ml; --role on up)
-# ROLE_TEMPLATES+=( "backend=git@github.com:smile2impress/<template>.git" )   # role → template; claude/ → .claude/
+# ROLE=none                     # no env built without asking (default ml; --role on up)
+# ROLE_TEMPLATES+=( "ml=git@github.com:smile2impress/ml2danlapko-agent-template.git" )   # role → template (repo or folder), added on an empty folder's first `up`; none by default
 # CLAUDE_RULES=none             # drop devbox-rules.md, or CLAUDE_RULES=/path/to/rules.md
 # PROTECT_PLUGINS=0             # only if a plugin must write into ~/.claude/plugins
 # PLUGINS_RW="telegram@claude-plugins-official other@market"   # private writable copy per container

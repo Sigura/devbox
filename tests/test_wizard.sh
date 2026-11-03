@@ -22,6 +22,7 @@ chmod +x "$T/bin/"*; export PATH="$T/bin:$PATH" SHELL=/bin/bash
 unset CONDA_DEFAULT_ENV
 export DEVBOX_IDE_CLIS=""   # editors installed on the test machine add no menu
 cd "$T/ws/proj" || exit 1
+printf 'ROLE_TEMPLATES=( "ml=%s" )\n' "$T/nowhere" > .devbox.conf   # the role menu needs a template
 # Your config: .bashrc stowed from ~/dotfiles, a .zshrc with a token in it, a tmux config.
 mkdir -p "$HOME/dotfiles/bash"; echo 'alias ll="ls -l"' > "$HOME/dotfiles/bash/.bashrc"
 ln -s "$HOME/dotfiles/bash/.bashrc" "$HOME/.bashrc"
@@ -96,6 +97,7 @@ eq "no host conda envs offered" "$(grep -c 'Conda env to use' <<<"$out" || true)
 
 # Second init: machine settings kept unless asked; project re-done with defaults.
 before="$(cat "$g")"
+sed -i "1i ROLE_TEMPLATES=( \"ml=$T/nowhere\" )" .devbox.conf
 out="$(printf '%s\n' n "" "" "" "" "" "" "" "" "" | "$DEVBOX" init 2>&1)" || fail "second init: $out"
 eq "machine settings kept" "$(cat "$g")" "$before"
 has "role none: no env, said once" "$out" "Role none: no Python env"
@@ -141,7 +143,6 @@ p="$T/ws/gamma"; mkdir -p "$p"; cd "$p" || exit 1; git init -q
 answers=(
   ""         # GPU: all
   n 2 n      # build image, login later, telegram
-  ""         # role: ml
   "" ""      # env read-only, siblings: none
   "" n "" "" ""   # writable, samples, port, secrets, domains
   ""         # write: yes
@@ -159,7 +160,8 @@ has "default: Claude home apart" "$(cat "$g")" "CLAUDE_HOME=devbox"
 has "default: your shell" "$(cat "$g")" "LOGIN_SHELL=zsh"
 has "default: all your config" "$(cat "$g")" "DOTFILES=( .bashrc .tmux.conf )"
 has "data: told about --data" "$out" "devbox up --data DIR"
-( f0=$FAILS; . "$p/.devbox.conf"; eq "role ml by default" "${ROLE:-}" ml; exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
+has "role ml by default" "$("$DEVBOX" config)" 'ROLE="ml"'
+eq "no templates: no role menu" "$(grep -c 'Agent setup' <<<"$out" || true)" 0
 
 # Telegram already set up: Enter at the login menu means /login inside the container, not the
 # setup-token token (it keeps channels off).

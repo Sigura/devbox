@@ -20,7 +20,7 @@ same flags, one line each.
 | Build the image now | — (`-y`: yes; `up` builds it anyway) | yes | — |
 | Claude login for containers (`later` = `/login` on first attach; needed for Telegram, and the default once Telegram is set up) | `--login token\|later` | yes | `devbox login` |
 | Set up Telegram | `--telegram yes\|no` | yes | `devbox tg setup` |
-| Agent template of an empty folder; `ml` also means an env without asking | `--role ml\|none\|…` | yes, in an empty folder (default `ml`); other roles skip the env and samples questions | `ROLE`, project |
+| Kind of project: `ml` builds an env without asking; a role in `ROLE_TEMPLATES` also gets its agent template in an empty folder | `--role ml\|none\|…` | only with `ROLE_TEMPLATES` set, in an empty folder (default `ml`); other roles skip the env and samples questions | `ROLE`, project |
 | Python env | `--conda-env new\|none\|PATH` (new: built in a container from the project's files with devbox's own conda; none: the image's Python; PATH: an env or venv folder, not one of your own conda's), `--env-setup CMD` (the build command; implies new) | no: role `ml` `new`, other roles `none` | `CONDA_ENV`, `ENV_SETUP`, project |
 | Can Claude install into it | `--conda-mode rw\|ro` | yes (default `rw`) | `CONDA_MODE`, project |
 | Folders next to the project, hidden ones too, not credentials or history (read-only) | `--siblings all\|none\|ml2cv,weights` (`all`: only the git repos) | yes | `RO_MOUNTS`, project |

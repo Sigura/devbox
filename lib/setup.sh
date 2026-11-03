@@ -44,7 +44,7 @@ parse_opts() {
       --samples-copy)    SAMPLES_COPY=1 ;;
       --samples-refresh) SAMPLES_REFRESH=1 ;;
       --rebuild)         REBUILD=1 ;;
-      --role)            val "$1" "${2:-}" "a role: $(role_names | paste -sd' ' -) none"; ROLE="$2"; ROLE_GIVEN=1; shift ;;
+      --role)            val "$1" "${2:-}" "a role: $(role_names | sed 's/$/ /' | tr -d '\n')none"; ROLE="$2"; ROLE_GIVEN=1; shift ;;
       --samples-anonymize) val "$1" "${2:-}" "a command"; ANS[anon]="$2"; shift ;;
       --gpus)            val "$1" "${2:-}"; ANS[gpus]="$(gpus_value "$1" "$2")" || exit 1; shift ;;
       --network)         val "$1" "${2:-}"; ANS[network]="$(pick_word "$1" "$2" ip=1 proxy=proxy open=0)" || exit 1; shift ;;
@@ -100,30 +100,56 @@ project_clean() {
 role_names() { local e; for e in "${ROLE_TEMPLATES[@]}"; do printf '%s\n' "${e%%=*}"; done; }
 role_url() { local e; for e in "${ROLE_TEMPLATES[@]}"; do [ "${e%%=*}" != "$1" ] || { printf '%s' "${e#*=}"; return 0; }; done; return 1; }
 
-# Cloned on the host, with your git credentials (containers have none), and copied the way the
-# template's sync.sh does: claude/ → .claude/, templates/settings.json → .claude/settings.json.
-# A clone that fails only warns: the container starts without the template.
-role_apply() {
-  local url tmp v
-  [ "$ROLE" != none ] && project_clean || return 0
-  url="$(role_url "$ROLE")" || { echo "devbox: role $ROLE has no template in ROLE_TEMPLATES: nothing added" >&2; return 0; }
-  tmp="$(mktemp -d)"
-  if ! GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 "$url" "$tmp/t" 2>"$tmp/err"; then
-    echo "devbox: role $ROLE: can't clone $url ($(tail -1 "$tmp/err")); starting without its template" >&2
-    rm -rf "$tmp"; return 0
+# SOURCE: a name in ROLE_TEMPLATES, a folder, or a git URL cloned on the host with your git credentials
+# (containers have none). Copied the way the template's sync.sh does: claude/ → .claude/,
+# templates/settings.json → .claude/settings.json. Files already there are kept.
+template_apply() {
+  local label="$1" src="$2" tmp dir f v rev kept=0 note=""
+  src="$(role_url "$src" || printf '%s' "$src")"
+  tmp="$(mktemp -d)"; dir="$src"
+  if [ ! -d "$src" ]; then
+    dir="$tmp/t"
+    if ! GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 "$src" "$dir" 2>"$tmp/err"; then
+      echo "devbox: ${label}can't clone $src ($(tail -1 "$tmp/err")); no template added" >&2
+      rm -rf "$tmp"; return 1
+    fi
   fi
-  if [ -d "$tmp/t/claude" ]; then
-    mkdir -p "$PROJECT/.claude"
-    cp -R "$tmp/t/claude/." "$PROJECT/.claude/"
-    [ ! -f "$tmp/t/templates/settings.json" ] || [ -f "$PROJECT/.claude/settings.json" ] \
-      || cp "$tmp/t/templates/settings.json" "$PROJECT/.claude/settings.json"
-    v="$(cat "$tmp/t/VERSION" 2>/dev/null || true)"
-    echo "$(basename "$url" .git)${v:+ v$v} @ $(git -C "$tmp/t" rev-parse --short HEAD)" > "$PROJECT/.claude/template-version"
-    echo "devbox: role $ROLE: agent template $(basename "$url" .git) copied into .claude/"
-  else
-    echo "devbox: role $ROLE: $url has no claude/ folder; nothing added" >&2
+  if [ ! -d "$dir/claude" ]; then
+    echo "devbox: ${label}$src has no claude/ folder; nothing added" >&2
+    rm -rf "$tmp"; return 1
   fi
+  mkdir -p "$PROJECT/.claude"
+  while IFS= read -r f; do
+    if [ -e "$PROJECT/.claude/$f" ] || [ -L "$PROJECT/.claude/$f" ]; then kept=$((kept + 1)); continue; fi
+    mkdir -p "$(dirname "$PROJECT/.claude/$f")"
+    cp -P "$dir/claude/$f" "$PROJECT/.claude/$f"
+  done < <(cd "$dir/claude" && find . ! -type d | sed 's|^\./||')
+  [ ! -f "$dir/templates/settings.json" ] || [ -f "$PROJECT/.claude/settings.json" ] \
+    || cp "$dir/templates/settings.json" "$PROJECT/.claude/settings.json"
+  v="$(cat "$dir/VERSION" 2>/dev/null || true)"
+  rev="$(git -C "$dir" rev-parse --short HEAD 2>/dev/null || true)"
+  src="$(basename "${src%/}" .git)"
+  echo "$src${v:+ v$v}${rev:+ @ $rev}" > "$PROJECT/.claude/template-version"
+  [ "$kept" = 0 ] || note=" (files already there kept: $kept)"
+  echo "devbox: ${label}agent template $src copied into .claude/$note"
   rm -rf "$tmp"
+}
+
+# An empty folder's first up, for a role with a template. A failed template only warns: the container starts.
+role_apply() {
+  [ "$ROLE" != none ] && project_clean || return 0
+  if ! role_url "$ROLE" >/dev/null; then
+    [ "$ROLE" = ml ] && [ -z "$ROLE_GIVEN" ] || echo "devbox: role $ROLE has no template in ROLE_TEMPLATES: nothing added" >&2
+    return 0
+  fi
+  template_apply "role $ROLE: " "$ROLE" || return 0
+}
+
+template_cmd() {
+  [ $# -eq 1 ] || die "template NAME|DIR|GIT_URL: the agent template to add to this project's .claude/ (names: $(role_names | paste -sd' ' -))"
+  in_project
+  template_apply "" "$1"
+  ! exists || echo "devbox: Claude loads it on its next start: devbox restart"
 }
 
 # --- setup answers given as flags after the first run ------------------------------------------
