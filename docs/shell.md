@@ -36,10 +36,15 @@ DOTFILES=( .zshrc .p10k.zsh .oh-my-zsh .inputrc .tmux.conf .tmux .vimrc .config/
   `devbox up` says which. Not brought: credentials and history (as above), and a sourced file that
   seems to set a secret (`…TOKEN=`, `…API_KEY=`): move that to `ENV_FILE`. Only literal `~/…` or
   `$HOME/…` paths are seen; one built from a variable still needs a `DOTFILES` entry.
-- **neovim and atuin keep their data in the container**: plugins that lazy.nvim or packer install go to
+- **Shell history is the project's own**, kept in `~/.devbox/history/<project>` on the host and shared by
+  the project's sessions: `~/.bash_history`, `~/.zsh_history`, `~/.local/share/fish` and
+  `~/.local/share/atuin` in the container link there, so it survives `devbox down`/`restart` and never
+  mixes with the host's. It works when your rc file keeps `HISTFILE` at one of those paths (and
+  `SAVEHIST` above 0 for zsh); zsh's `HIST_SAVE_BY_COPY` is turned off so a rewrite keeps the link.
+- **neovim keeps its data in the container**: plugins that lazy.nvim or packer install go to
   `~/.local/share/nvim` and are fetched again after a restart (GitHub is on the allowlist), and a
-  lockfile in the read-only `~/.config/nvim` isn't updated. atuin starts with an empty history: your
-  history and sync key (`~/.local/share/atuin`) are refused like other history.
+  lockfile in the read-only `~/.config/nvim` isn't updated. atuin starts with the project's history,
+  not yours: your history and sync key (`~/.local/share/atuin`) are refused like other history.
 - **Host-only lines** in your rc file run in the container too. A `conda init` block works (conda is
   at the same path) and doesn't switch away from the project env; lines for tools the image lacks
   (nvm, pyenv, cargo) fail with "command not found" unless they are guarded with

@@ -37,6 +37,15 @@ if [ -n "${DEVBOX_GH_SOCK:-}" ]; then
   args+=(--mcp-config /tmp/devbox-gh-mcp.json)
 fi
 
+# Shell history kept per project (DEVBOX_HISTORY): bash writes through a symlink, zsh does once
+# profile.sh unsets HIST_SAVE_BY_COPY, fish and atuin get their whole folder.
+if [ -n "${DEVBOX_HISTORY:-}" ]; then
+  mkdir -p "$HOME/.local/share" "$DEVBOX_HISTORY/fish" "$DEVBOX_HISTORY/atuin"
+  for l in .bash_history:bash_history .zsh_history:zsh_history .local/share/fish:fish .local/share/atuin:atuin; do
+    [ -e "$HOME/${l%%:*}" ] || [ -L "$HOME/${l%%:*}" ] || ln -s "$DEVBOX_HISTORY/${l#*:}" "$HOME/${l%%:*}"
+  done
+fi
+
 # VS Code / Cursor extensions for whichever IDE attaches (ide-sync.sh)
 [ -z "${DEVBOX_IDE_EXTENSIONS:-}" ] || { devbox-ide-sync --watch >/dev/null 2>&1 & }
 

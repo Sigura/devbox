@@ -22,6 +22,8 @@ fi
 [ -n "${DEVBOX_PROJECT:-}" ] && [ "$PWD" = "$HOME" ] && { cd "$DEVBOX_PROJECT" || true; }
 if [ -n "${ZSH_VERSION:-}" ]; then
   PS1='[devbox] %~ %# '   # an inherited PS1 is bash syntax; your ~/.zshrc theme replaces this
+  # By copy, zsh renames a new file over ~/.zsh_history and so drops session.sh's link to DEVBOX_HISTORY.
+  [ -z "${DEVBOX_HISTORY:-}" ] || unsetopt HIST_SAVE_BY_COPY
 else
   export PS1="[devbox] ${PS1:-\$ }"
   # A login bash reads ~/.profile, not ~/.bashrc. $HOME holds only your DOTFILES, so without a

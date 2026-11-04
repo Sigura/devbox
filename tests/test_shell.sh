@@ -56,6 +56,19 @@ eq "sourced: missing one skipped" "$(grep -c "$HOME/nope" <<<"$run" || true)" 0
 eq "sourced: secret file not mounted" "$(grep -c "secrets.sh" <<<"$run" || true)" 0
 has "sourced: secret file said" "$out" "sources ~/.secrets.sh, which seems to set a secret: not mounted"
 has "config shows them" "$("$DEVBOX" config)" "declare -- LOGIN_SHELL=\"zsh\""
+h="$HOME/.devbox/history/proj"
+has "history: the project's own, same path" "$run" "-e DEVBOX_HISTORY=$h -v $h:$h "
+eq "history: only you can read it" "$(stat -c %a "$h")" 700
+
+# session.sh's links: bash and zsh history files, fish and atuin folders; zsh writes in place.
+c="$T/ctr"; mkdir -p "$c/hist"
+sed -n '/^if \[ -n "${DEVBOX_HISTORY:-}" \]/,/^fi$/p' "$ROOT/session.sh" > "$T/hist.sh"
+HOME="$c" DEVBOX_HISTORY="$c/hist" bash -u "$T/hist.sh"
+eq "history: links" "$(cd "$c" && readlink .bash_history .zsh_history .local/share/fish .local/share/atuin | paste -sd' ' -)" \
+  "$c/hist/bash_history $c/hist/zsh_history $c/hist/fish $c/hist/atuin"
+HOME="$c" DEVBOX_HISTORY="$c/hist" zsh -f -i -c ". $ROOT/profile.sh; HISTFILE=\$HOME/.zsh_history SAVEHIST=10; print -s one; fc -W" </dev/null >/dev/null 2>&1
+eq "history: zsh keeps the link" "$(readlink "$c/.zsh_history"; cat "$c/hist/zsh_history")" "$c/hist/zsh_history
+one"
 
 # Credentials and history never go in, also through a symlink.
 for bad in .ssh .ssh/config .aws .bash_history .zsh_history .config .config/gh "$HOME/.netrc" .config/devbox .claude ""; do

@@ -196,6 +196,14 @@ agent_args() {
   mkdir -p "$d"; chmod 700 "$d"
   a+=(-e XDG_DATA_HOME="$d" -v "$d:$d")
 }
+# Shell history of the project's containers (all its sessions), apart from the host's: session.sh
+# links ~/.bash_history, ~/.zsh_history and fish's and atuin's history folders into it.
+history_args() {
+  local d
+  d="$HOME/.devbox/history/$(printf '%s' "${CONTAINER_NAME:-$(basename "$PROJECT")}" | tr -c 'a-zA-Z0-9_.-' '-')"
+  mkdir -p "$d"; chmod 700 "$d"
+  a+=(-e DEVBOX_HISTORY="$d" -v "$d:$d")
+}
 llm_args() {
   [ "$AGENT" != opencode ] || a+=(-e DEVBOX_LLM_MODEL="$LLM_MODEL" -e DEVBOX_LLM_SMALL_MODEL="$LLM_SMALL_MODEL")
   [ -n "$LLM_URL" ] || return 0
@@ -411,6 +419,7 @@ up() {
   fi
   [ "$GH_PR" != on ] || a+=(-e DEVBOX_GH_SOCK="$(gh_dir "$NAME")/sock" -v "$(gh_dir "$NAME"):$(gh_dir "$NAME")")
   agent_args
+  history_args
   login_note
   llm_args
   git_signing_note
