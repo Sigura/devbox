@@ -88,45 +88,45 @@ tg_check() {
   local rc=0 token me n
   echo "Telegram ${TG_BOT:+(TG_BOT=$TG_BOT) }in $TG_STATE:"
   token="$(sed -n 's/^TELEGRAM_BOT_TOKEN=//p' "$TG_STATE/.env" 2>/dev/null | tr -d '"'"'" )"
-  if [ -z "$token" ]; then echo "  FAIL token: none in $TG_STATE/.env (devbox tg setup)"; rc=1
+  if [ -z "$token" ]; then d_fail "token: none in $TG_STATE/.env (devbox tg setup)"; rc=1
   else
     me="$(curl -fsS -m 10 "https://api.telegram.org/bot$token/getMe" 2>/dev/null || true)"
-    if [ -z "$me" ]; then echo "  FAIL bot: getMe failed (token or network)"; rc=1
-    elif grep -q '"has_topics_enabled":true' <<<"$me"; then echo "  ok   bot @$(sed -n 's/.*"username":"\([^"]*\)".*/\1/p' <<<"$me"), topics on"
-    else echo "  --   topics are off: the chat goes to the session started last, one conversation. A topic per project: @BotFather → bot settings → enable topics (Threaded Mode)"; fi
+    if [ -z "$me" ]; then d_fail "bot: getMe failed (token or network)"; rc=1
+    elif grep -q '"has_topics_enabled":true' <<<"$me"; then d_ok "bot @$(sed -n 's/.*"username":"\([^"]*\)".*/\1/p' <<<"$me"), topics on"
+    else d_note "topics are off: the chat goes to the session started last, one conversation. A topic per project: @BotFather → bot settings → enable topics (Threaded Mode)"; fi
   fi
   n="$(tr -d ' \n' < "$TG_STATE/access.json" 2>/dev/null | grep -o '"allowFrom":\[[^]]*\]' | grep -o '"[0-9-]*"' | wc -l)"
-  if [ "$n" -gt 0 ]; then echo "  ok   $n paired chat(s)"; else echo "  FAIL no paired chat: devbox tg setup"; rc=1; fi
-  if bash "$HOME/.claude/scripts/tg-patch.sh" check 2>/dev/null; then echo "  ok   plugin patched"
-  else echo "  FAIL plugin not patched: devbox upgrade (or devbox tg setup)"; rc=1; fi
+  if [ "$n" -gt 0 ]; then d_ok "$n paired chat(s)"; else d_fail "no paired chat: devbox tg setup"; rc=1; fi
+  if bash "$HOME/.claude/scripts/tg-patch.sh" check 2>/dev/null; then d_ok "plugin patched"
+  else d_fail "plugin not patched: devbox upgrade (or devbox tg setup)"; rc=1; fi
   local f v off=""
   for f in "$HOME/.claude/settings.json" "$PROJECT/.claude/settings.json" "$PROJECT/.claude/settings.local.json"; do
     v="$(json_query '.enabledPlugins["telegram@claude-plugins-official"] | tostring' 2>/dev/null < "$f" || true)"
     [ "$v" != false ] || off="$f"
   done
-  if [ -n "$off" ]; then echo "  FAIL plugin turned off in $off (enabledPlugins): set it to true there, then devbox restart"; rc=1
-  else echo "  ok   plugin turned on"; fi
+  if [ -n "$off" ]; then d_fail "plugin turned off in $off (enabledPlugins): set it to true there, then devbox restart"; rc=1
+  else d_ok "plugin turned on"; fi
   case "$PROJECT" in "$HOME"|/) ;; *)
     f="$(claude_home)/.claude.json"
     # /mcp's switch-off: "plugin:telegram:telegram" in the project's disabledMcpServers (session.sh undoes it).
     n="$(json_query --arg p "$PROJECT" '[.projects[$p].disabledMcpServers // [] | .[] | select(. == "plugin:telegram:telegram")] | length' 2>/dev/null < "$f" || echo 0)"
-    [ "${n:-0}" = 0 ] || echo "  --   Telegram is switched off for this project in /mcp ($f): the container switches it back on when it starts: devbox restart"
+    [ "${n:-0}" = 0 ] || d_note "Telegram is switched off for this project in /mcp ($f): the container switches it back on when it starts: devbox restart"
     # Claude Code can refuse --channels for the account's organization: the plugin still connects to
     # the daemon (the session and its topic look fine), and types each message into Claude's terminal
     # as a prompt instead (telegram/README.md). Only Claude's startup lines say so.
     if running && ux "$NAME" tmux capture-pane -p -t claude -S -3000 2>/dev/null | grep -q -- '--channels blocked by org policy'; then
-      echo "  --   channels blocked by your organization's policy for the account in $NAME (Claude: \"--channels blocked by org policy\"): Telegram messages are typed into Claude's terminal as prompts instead, and permission prompts are answered there (devbox attach). For channels proper, an Owner of the account's claude.ai organization enables Organization settings → Claude Code → Channels (channelsEnabled); /status in devbox attach shows Channels: Configured but not active (blocked by org policy), and the account"
+      d_note "channels blocked by your organization's policy for the account in $NAME (Claude: \"--channels blocked by org policy\"): Telegram messages are typed into Claude's terminal as prompts instead, and permission prompts are answered there (devbox attach). For channels proper, an Owner of the account's claude.ai organization enables Organization settings → Claude Code → Channels (channelsEnabled); /status in devbox attach shows Channels: Configured but not active (blocked by org policy), and the account"
     fi
   esac
-  if tg_running; then echo "  ok   daemon container $TG_NAME running"
+  if tg_running; then d_ok "daemon container $TG_NAME running"
     # 409s in the daemon's first minute or two are the previous daemon's getUpdates still open at
     # Telegram; past 2 minutes, recent ones mean a second reader of the same bot.
     local up c409
     up=$(( $(date +%s) - $(date -d "$(docker inspect -f '{{.State.StartedAt}}' "$TG_NAME" 2>/dev/null)" +%s 2>/dev/null || date +%s) ))
     c409="$(docker logs --since 5m "$TG_NAME" 2>&1 | grep -c 'getUpdates 409' || true)"
     [ "$up" -le 120 ] || [ "${c409:-0}" = 0 ] \
-      || echo "  --   $c409 getUpdates 409s in the last 5 min, daemon up $((up / 60)) min: another program reads this bot (a host Claude with --channels, another machine, another TG_BOT's daemon): docs/faq.md: getUpdates 409"
-  else echo "  --   daemon container not running (devbox up starts it; or devbox tg up)"; fi
+      || d_note "$c409 getUpdates 409s in the last 5 min, daemon up $((up / 60)) min: another program reads this bot (a host Claude with --channels, another machine, another TG_BOT's daemon): docs/faq.md: getUpdates 409"
+  else d_note "daemon container not running (devbox up starts it; or devbox tg up)"; fi
   [ $rc -eq 0 ] || echo "Fix: devbox tg setup (re-running is safe, done steps are skipped); more in $DEVBOX_DIR/telegram/README.md#troubleshooting"
   return $rc
 }

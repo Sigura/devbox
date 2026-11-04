@@ -89,6 +89,12 @@ rm "$HOME/.claude-devbox/shared/.credentials.json"
 has "doctor in ~" "$(cd "$HOME" && "$DEVBOX" doctor 2>&1 || true)" "not in a project folder ($HOME)"
 has "all good" "$out" "Nothing blocks devbox up."
 has "containers: none" "$out" "info containers: none yet"
+# Colours on a terminal (script gives it one), none with NO_COLOR or when piped.
+tty_out="$(script -qec "$DEVBOX doctor" /dev/null 2>&1 || true)"
+has "terminal: ok in green" "$tty_out" $'\e[32mok\e[0m'
+has "terminal: verdict in green" "$tty_out" $'\e[32mNothing blocks devbox up.'
+eq "NO_COLOR: plain" "$(NO_COLOR=1 script -qec "$DEVBOX doctor" /dev/null 2>&1 | grep -c $'\e\\[3' || true)" 0
+eq "piped: plain" "$(grep -c $'\e' <<<"$out" || true)" 0
 
 # Another checkout's image: upgrade. An unlabelled one is judged by the last commit to its files.
 out="$(STUB_INPUTS=0000000000000000 "$DEVBOX" doctor 2>&1 || true)"

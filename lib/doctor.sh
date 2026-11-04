@@ -3,10 +3,16 @@
 
 # --- doctor: what a first run needs, one line each, with the fix ---------------------------------
 D_RC=0
-d_ok()   { echo "  ok   $*"; }
-d_fail() { echo "  FAIL $*"; D_RC=1; }
-d_note() { echo "  --   $*"; }
-d_info() { echo "  info $*"; }
+# Colours on a terminal only, and not with NO_COLOR (no-color.org): piped output stays plain text.
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+  D_OK=$'\e[32m' D_BAD=$'\e[1;31m' D_WARN=$'\e[33m' D_DIM=$'\e[2m' D_BOLD=$'\e[1m' D_OFF=$'\e[0m'
+else
+  D_OK="" D_BAD="" D_WARN="" D_DIM="" D_BOLD="" D_OFF=""
+fi
+d_ok()   { echo "  ${D_OK}ok${D_OFF}   $*"; }
+d_fail() { echo "  ${D_BAD}FAIL $*${D_OFF}"; D_RC=1; }
+d_note() { echo "  ${D_WARN}--${D_OFF}   $*"; }
+d_info() { echo "  ${D_DIM}info${D_OFF} $*"; }
 
 # Remote VS Code reaches the containers through the host's sshd (Remote-SSH, then attach): its port,
 # from sshd_config (DEVBOX_SSHD_CONFIG: tests), and whether anything listens there.
@@ -179,8 +185,7 @@ image_by_date() {
 
 # Every devbox container, running or stopped; this project's in bold on a terminal.
 d_containers() {
-  local c st proj b="" r="" up=0 down=0 lines=""
-  [ -t 1 ] && { b=$'\e[1m'; r=$'\e[0m'; }
+  local c st proj b="$D_BOLD" r="$D_OFF" up=0 down=0 lines=""
   for c in $(clean_containers); do
     st="$(docker inspect -f '{{.State.Status}}{{if eq .State.Status "exited"}}({{.State.ExitCode}}){{end}}' "$c" 2>/dev/null || true)"
     proj="$(label "$c" devbox.project 2>/dev/null || true)"
@@ -198,8 +203,7 @@ d_containers() {
 
 doctor() {
   local docker=1 have want owner m d n
-  local b="" r=""; [ -t 1 ] && { b=$'\e[1m'; r=$'\e[0m'; }
-  echo "devbox doctor${NAME:+ for $b$NAME$r} ($PROJECT):"
+  echo "${D_BOLD}devbox doctor${NAME:+ for $NAME} ($PROJECT):${D_OFF}"
   if [ -f "$HOME/.config/devbox/default.conf" ]; then d_ok "machine settings: ~/.config/devbox/default.conf"
   else d_note "no ~/.config/devbox/default.conf yet: the first devbox up asks (or devbox init)"; fi
   case "$PROJECT" in "$HOME"|/) d_note "not in a project folder ($PROJECT): cd ~/<project> and devbox doctor again for the project's checks" ;; esac
@@ -321,7 +325,7 @@ doctor() {
   done < <(dotfile_unmounted)
   d_resources "$docker"
 
-  [ -n "$NAME" ] || { d_gpus "$docker"; [ $D_RC = 0 ] && echo "Machine checks pass; run devbox doctor in a project for the rest."; return $D_RC; }
+  [ -n "$NAME" ] || { d_gpus "$docker"; [ $D_RC = 0 ] && echo "${D_OK}Machine checks pass${D_OFF}; run devbox doctor in a project for the rest."; return $D_RC; }
   { [ -f "$TG_STATE/.env" ] && [ "$TG_DAEMON" != off ]; } && d_tg_project
   # ROLE=ml's conda: Claude's container installs it on its first start; devbox never rebuilds it.
   local changed old f
@@ -354,6 +358,7 @@ doctor() {
 
   [ $docker = 0 ] || d_project_usage
 
-  if [ $D_RC = 0 ]; then echo "Nothing blocks devbox up."; else echo "Fix the FAIL lines, then run devbox doctor again (why each happens: docs/faq.md)."; fi
+  if [ $D_RC = 0 ]; then echo "${D_OK}Nothing blocks devbox up.${D_OFF}"
+  else echo "${D_BAD}Fix the FAIL lines${D_OFF}, then run devbox doctor again (why each happens: docs/faq.md)."; fi
   return $D_RC
 }
