@@ -14,7 +14,7 @@ DOTFILES=( .zshrc .p10k.zsh .oh-my-zsh .inputrc .tmux.conf .tmux .vimrc .config/
 - **Your rc file runs for Claude too**, as on the host: Claude Code loads it into its Bash tool. Wrap
   what Claude shouldn't get in `if [ -z "$CLAUDECODE" ]; then … fi`.
 - **fish** (`LOGIN_SHELL=fish`, `DOTFILES=( .config/fish … )`) is your shell in tmux windows, `devbox sh`
-  and VS Code terminals; it gets the conda env or venv from `/etc/fish/conf.d/devbox.fish`. Claude
+  and VS Code terminals; it gets the project's conda env (role `ml`) from `/etc/fish/conf.d/devbox.fish`. Claude
   Code's Bash tool only runs bash or zsh, so Claude gets bash (with your `~/.bashrc` if you list it).
   `~/.config/fish` is read-only: `set -U` and `fish_config` changes don't stick, and fish is the
   distro's (3.3 on Ubuntu 22.04, 3.7 on 24.04).

@@ -1,7 +1,7 @@
 # Claude Code devbox: one image for all projects and users. The user (uid/gid/home of whoever
 # runs `devbox up`) is created by entrypoint.sh at start, so paths and ownership match the host.
-# Project dependencies live in the project's env (a docker volume, built with devbox's own conda
-# volume), not here. BASE matches the host OS, for a CONDA_ENV folder of yours mounted as is.
+# Project dependencies live in the project's env, not here: ROLE=ml projects get conda installed
+# by devbox-conda into a docker volume of their own on the first start. BASE matches the host OS.
 ARG BASE=ubuntu:22.04
 FROM ${BASE}
 
@@ -79,6 +79,7 @@ COPY entrypoint.sh session.sh firewall.sh telegram/scripts/tg-claude.sh /usr/loc
 COPY devbox-rules.md /etc/devbox/CLAUDE.md
 COPY allowlist.txt /etc/devbox/allowlist.txt
 COPY ide-sync.sh /usr/local/bin/devbox-ide-sync
+COPY conda.sh /usr/local/bin/devbox-conda
 COPY opencode-config.sh /usr/local/bin/devbox-opencode-config
 COPY devbox-approve.py /usr/local/bin/devbox-approve
 COPY gh-mcp.py /usr/local/bin/devbox-gh-mcp

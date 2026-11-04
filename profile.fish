@@ -8,11 +8,8 @@ set -gx DISABLE_AUTO_UPDATE true
 if set -q DEVBOX_CONDA_ROOT; and test -f "$DEVBOX_CONDA_ROOT/etc/fish/conf.d/conda.fish"
     source "$DEVBOX_CONDA_ROOT/etc/fish/conf.d/conda.fish"
 end
-# The env is a venv (ENV_SETUP with uv venv) or a conda env.
-if set -q DEVBOX_CONDA_ENV; and test -f "$DEVBOX_CONDA_ENV/pyvenv.cfg"
-    set -gx VIRTUAL_ENV_DISABLE_PROMPT 1
-    source "$DEVBOX_CONDA_ENV/bin/activate.fish"
-else if set -q DEVBOX_CONDA_ENV; and test -n "$DEVBOX_CONDA_ENV"; and functions -q conda
+# ROLE=ml: the project env, once devbox-conda has made it (first start).
+if set -q DEVBOX_CONDA_ENV; and test -d "$DEVBOX_CONDA_ENV/conda-meta"; and functions -q conda
     conda activate "$DEVBOX_CONDA_ENV"
 end
 if set -q DEVBOX_PROJECT; and test "$PWD" = "$HOME"

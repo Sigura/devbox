@@ -13,8 +13,8 @@ where they say otherwise, follow them.
   more than a few minutes. Give the exact command instead, as `devbox job -- <command>` (with
   `--gpus device=N` to pick a GPU), for the user to start. Then you may follow its log in
   `.devbox/logs/`.
-- Dependencies: change the project's files (`requirements.txt`, `environment.yaml`, `pyproject.toml`), not the env.
-  If the project uses `ENV_SETUP`, the user's `devbox restart` rebuilds the env from them.
+- Dependencies: put lasting ones in the project's files (`requirements.txt`, `environment.yaml`, `pyproject.toml`).
+  With conda (`$DEVBOX_CONDA_ENV` set) you may install into the env; `devbox-conda update` syncs it with the files.
 - Git: commit on a feature branch when asked. Don't push with git: the container has no push
   credentials. With the devbox-gh tools, push and open or update PRs through them when asked;
   without them, the user pushes from the host. Never rewrite published history.

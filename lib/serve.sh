@@ -33,13 +33,11 @@ serve() {
     docker rm -f "$sname" >/dev/null
   fi
   need_image
-  conda_migrate
-  env_ready
+  conda_need
   mkdir -p "$(dirname "$log")"
   local a=(run -d --name "$sname" --hostname "$sname" --restart unless-stopped --label devbox.serve=1
-    --label devbox.serve.name="$svc" --label devbox.serve.cmd="$*" --label devbox.serve.ports="${ports[*]}"
-    -e DEVBOX_CONDA_ENV="$CONDA_ENV")
-  CONDA_MODE=ro; box_args job "$sname"
+    --label devbox.serve.name="$svc" --label devbox.serve.cmd="$*" --label devbox.serve.ports="${ports[*]}")
+  box_args job "$sname"
   local p; for p in "${ports[@]}"; do a+=(-p "$p"); done
   # Each (re)start appends to the log under a marker line, so Docker's restarts show in it.
   docker "${a[@]}" "$IMAGE" bash -lc "set -o pipefail; echo \"--- \$(date -Is) started\" >> $(printf '%q' "$log"); $(printf '%q ' "$@") 2>&1 | tee -a $(printf '%q' "$log")" >/dev/null

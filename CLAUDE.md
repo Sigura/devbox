@@ -14,8 +14,9 @@ make smoke   # real image build + container checks; needs Docker, CI runs it
 
 ## Invariants (break these and consumers' setups break)
 - Paths inside the container == host paths (project, ~/.claude, mounts); the container runs as the host uid/gid.
-  devbox's conda and project envs live in docker volumes at fixed paths (~/.devbox/conda, ~/.devbox/envs/<project>):
-  nothing is installed on the host, and the host's own conda is never mounted, run or written to.
+  ROLE=ml projects get conda installed by their container into a docker volume of the project's at a fixed path
+  (~/.devbox/conda; rw for Claude, ro for jobs/services): nothing is installed on the host, and the host's own
+  conda is never mounted, run or written to.
 - One image for all users and projects: nothing user- or project-specific in the Dockerfile.
 - The container never gets ~/.ssh, ~/.aws, the docker socket or push credentials.
 - Container labels `devbox`, `devbox.project`, `devbox.session` identify our containers; never touch one whose

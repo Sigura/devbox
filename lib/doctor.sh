@@ -66,8 +66,8 @@ d_resources() {
   root="$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || true)"
   [ -d "$root" ] && read -r free size < <(df -BG --output=avail,size "$root" 2>/dev/null | awk 'NR == 2 {print $1 + 0, $2 + 0}') || return 0
   if [ "${free:-0}" -lt 20 ]; then
-    d_note "disk: only $free GiB free of $size GiB where Docker keeps images and devbox's conda and env volumes ($root): devbox prune, docker volume ls --filter label=devbox.volume=1"
-  else d_info "disk: $free GiB free of $size GiB where Docker keeps images and devbox's conda and env volumes ($root)"; fi
+    d_note "disk: only $free GiB free of $size GiB where Docker keeps images and the projects' conda volumes ($root): devbox prune, docker volume ls --filter label=devbox.volume=1"
+  else d_info "disk: $free GiB free of $size GiB where Docker keeps images and the projects' conda volumes ($root)"; fi
 }
 
 # What GPUS gives the project's containers, in CUDA's numbering there: docker passes only those
@@ -197,7 +197,7 @@ d_containers() {
 }
 
 doctor() {
-  local docker=1 have want owner envp m d n
+  local docker=1 have want owner m d n
   local b="" r=""; [ -t 1 ] && { b=$'\e[1m'; r=$'\e[0m'; }
   echo "devbox doctor${NAME:+ for $b$NAME$r} ($PROJECT):"
   if [ -f "$HOME/.config/devbox/default.conf" ]; then d_ok "machine settings: ~/.config/devbox/default.conf"
@@ -323,25 +323,19 @@ doctor() {
 
   [ -n "$NAME" ] || { d_gpus "$docker"; [ $D_RC = 0 ] && echo "Machine checks pass; run devbox doctor in a project for the rest."; return $D_RC; }
   { [ -f "$TG_STATE/.env" ] && [ "$TG_DAEMON" != off ]; } && d_tg_project
-  envp="$(env_prefix)"
-  # devbox's own conda; the host's is never used (old settings naming it move on the next up).
-  if conda_ready; then d_ok "conda: devbox's own, docker volume $CONDA_VOL at ${CONDA_ROOT/#"$HOME"/\~} in containers (read-only; your own conda isn't used)"
-  elif [[ $ENV_SETUP == *conda* ]] || [[ -n $CONDA_ENV && $CONDA_ENV != /* ]]; then
-    d_note "conda: devbox's own isn't installed yet: the next devbox up installs Miniforge into the docker volume $CONDA_VOL (once for this machine)"
-  else d_ok "conda: not needed by this project ($(if [ -n "$ENV_SETUP" ]; then echo "ENV_SETUP makes a venv"; else echo "no conda env"; fi))"; fi
-  [ -z "$OLD_CONDA_ROOT" ] || [ "$OLD_CONDA_ROOT" = "$CONDA_ROOT" ] \
-    || d_note "CONDA_ROOT=$OLD_CONDA_ROOT in your settings: no longer used; the next devbox up removes the line (your conda stays as it is)"
-  local hc
-  if [[ -n $CONDA_ENV && $CONDA_ENV != /* ]] || hc="$(host_conda_of "${envp:-/nonexistent}")"; then
-    d_note "CONDA_ENV=$CONDA_ENV is an env of your own conda${hc:+ ($hc)}, which devbox no longer uses: the next devbox up builds the project its own env from: $(env_files | grep . || echo python + pip)"
-  elif [ -n "$ENV_SETUP" ]; then
-    if ! env_built; then d_note "env $envp not built yet: devbox up (or devbox setup) builds it with ENV_SETUP"
-    elif [ -f "$(env_stamp).failed" ]; then d_note "env $envp: its build failed (log: $(cat "$(env_stamp).failed")); Claude can fix it, or devbox up --rebuild builds again"
-    elif env_current; then d_ok "env $envp (docker volume $(env_volume)), built by ENV_SETUP, deps unchanged"
-    else d_note "env $envp: $(env_files) changed since it was built: devbox up --rebuild (or devbox setup)"; fi
-  elif [ -z "$CONDA_ENV" ]; then d_ok "env: none (system Python, or a .venv in the project; devbox up --conda-env new builds one)"
-  elif [ -d "$envp" ]; then d_ok "env $envp (CONDA_MODE=$CONDA_MODE)"
-  else d_fail "env $envp missing: CONDA_ENV in .devbox.conf, or devbox up --conda-env new to build one"; fi
+  # ROLE=ml's conda: Claude's container installs it on its first start; devbox never rebuilds it.
+  local changed old f
+  if ! conda_on; then d_ok "conda: none (ROLE=$ROLE: the image's python3 and uv)"
+  elif [ "$docker" = 0 ]; then d_note "conda: can't tell without Docker"
+  elif ! conda_built; then
+    d_note "conda: not installed yet: Claude's container installs it and the project env when it starts (devbox up; log .devbox/logs/conda-*.log)"
+  elif changed="$(conda_changed | paste -sd' ' -)"; [ -n "$changed" ]; then
+    d_note "conda env: $changed changed since the env was made; to update it: devbox sh -c 'devbox-conda update' (or ask Claude to run devbox-conda update)"
+  else d_ok "conda: the project's own in the docker volume $(conda_vol), env ${CONDA_ROOT/#"$HOME"/\~}/envs/$(basename "$PROJECT"), deps unchanged"; fi
+  old="$(for f in "$GLOBAL_CONF" "$PROJECT/.devbox.conf"; do [ ! -f "$f" ] || sed -nE 's/^(CONDA_ROOT|CONDA_ENV|CONDA_MODE|ENV_SETUP|ENV_SETUP_FILES)=.*/\1/p' "$f"; done | sort -u | paste -sd' ' -)"
+  [ -z "$old" ] || d_note "settings no longer used: $old (ROLE=ml gets conda now); remove them from .devbox.conf / default.conf"
+  [ "$docker" = 0 ] || old="$(docker volume ls -q --filter "name=^devbox-conda-$(id -un)\$"; docker volume ls -q --filter label=devbox.volume=1 --filter "label=devbox.project=$PROJECT" --filter name=^devbox-env-)"
+  [ -z "$old" ] || d_note "volumes an earlier devbox's conda used, no longer needed: docker volume rm $(paste -sd' ' - <<<"$old")"
   if on_wsl && [[ $PROJECT == /mnt/[a-z]/* ]]; then
     d_note "WSL2: $PROJECT is on a Windows drive: slow, and file modes (chmod 600) don't hold; clone into ~ instead"
   fi

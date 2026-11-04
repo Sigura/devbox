@@ -22,8 +22,7 @@ job() {
     GPUS="$gpus"
   fi
   need_image
-  conda_migrate
-  env_ready
+  conda_need
   local ts jname log n=1; ts="$(date +%Y%m%d-%H%M%S)"; jname="$NAME-job-$ts"
   # Two jobs in the same second: -2, -3, …
   while docker inspect "$jname" >/dev/null 2>&1 || [ -e "$PROJECT/.devbox/logs/$jname.log" ]; do
@@ -31,8 +30,8 @@ job() {
   done
   log="$PROJECT/.devbox/logs/$jname.log"; mkdir -p "$(dirname "$log")"
   local a=(run -d --name "$jname" --hostname "$jname" --label devbox.job=1
-    --label devbox.job.cmd="$*" --label devbox.job.gpus="$GPUS" -e DEVBOX_CONDA_ENV="$CONDA_ENV")
-  CONDA_MODE=ro; box_args job "$jname"
+    --label devbox.job.cmd="$*" --label devbox.job.gpus="$GPUS")
+  box_args job "$jname"
   docker "${a[@]}" "$IMAGE" bash -lc "set -o pipefail; $(printf '%q ' "$@") 2>&1 | tee $(printf '%q' "$log")" >/dev/null
   echo "devbox: $jname started${gpus:+ (GPUs $GPUS)}, log: $log (devbox jobs; devbox job logs -f ${jname##*-job-})"
   job_watch "$jname"

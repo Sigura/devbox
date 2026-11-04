@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # End-to-end on a real Docker daemon (CI, or locally): build the image, `devbox up` a throwaway
 # project and check the user, paths, tools, ownership, VS Code label and, with FIREWALL=1, egress.
-# No GPU or Claude login needed. SMOKE_CONDA=1 also installs devbox's real conda (Miniforge, ~130 MB
-# download, ~700 MB in the docker volume devbox-conda-<you>; kept if it was there) and builds a conda
-# env with it. The project's env volumes and their stamps are removed afterwards.
+# No GPU or Claude login needed. SMOKE_CONDA=1 also has the container install ROLE=ml's real conda
+# (Miniforge, ~130 MB download, ~700 MB in the project's docker volume) and a conda env with it.
+# The project's volumes are removed afterwards.
 # Usage: FIREWALL=0|1|proxy [SMOKE_CONDA=1] tests/smoke_docker.sh
 . "$(dirname "$0")/lib.sh"
 FIREWALL="${FIREWALL:-0}"
@@ -20,6 +20,7 @@ TG_BOT=smoketest
 IDE_EXTENSIONS="eamodio.gitlens"
 LOGIN_SHELL=zsh
 APPROVALS=allow
+ROLE=none
 DOTFILES=( $T/smoke.rc .devbox-smoke-missing )
 EOF
 echo 'alias smoke=true' > "$T/smoke.rc"
@@ -30,17 +31,14 @@ TG_STATE="$HOME/.claude/channels/telegram-smoketest" TG_SCRIPT="$HOME/.claude/sc
 mkdir -p "$TG_STATE" "$(dirname "$TG_SCRIPT")"; echo 'TELEGRAM_BOT_TOKEN=0:smoke' > "$TG_STATE/.env"
 made_proxy=""; docker inspect devbox-proxy >/dev/null 2>&1 || made_proxy=1
 made_script=""; [ -f "$TG_SCRIPT" ] || { cp "$ROOT/telegram/scripts/tg-daemon.ts" "$TG_SCRIPT"; made_script=1; }
-cvol="devbox-conda-$(id -un)"
-made_conda=""; docker volume inspect "$cvol" >/dev/null 2>&1 || made_conda=1
 cleanup() {
   "$DEVBOX" down >/dev/null 2>&1; docker rm -f devbox-tg-smoketest >/dev/null 2>&1
   docker ps -aq --filter label=devbox.project="$proj" | xargs -r docker rm -f >/dev/null 2>&1
   [ -z "$made_proxy" ] || docker rm -f devbox-proxy >/dev/null 2>&1
   rm -rf "$TG_STATE"; [ -z "$made_script" ] || rm -f "$TG_SCRIPT"
   for v in $(docker volume ls -q --filter label=devbox.project="$proj"); do
-    docker volume rm "$v" >/dev/null || true; rm -f "$HOME/.devbox/state/$v.setup"
+    docker volume rm "$v" >/dev/null || true
   done
-  [ -z "$made_conda" ] || { docker volume rm "$cvol" >/dev/null 2>&1 || true; rm -f "$HOME/.devbox/state/$cvol.installed"; }   # only one this run made
   rm -rf "$T"
 }
 trap cleanup EXIT
@@ -141,17 +139,6 @@ eq "stop: tini forwards the signal" "$(docker logs "$NAME" 2>&1 | grep -c 'forwa
 for _ in $(seq 30); do ux tmux has-session -t claude 2>/dev/null && break; sleep 2; done
 ux tmux has-session -t claude 2>/dev/null && ok "stop + up restarts" || fail "stop + up restarts"
 
-# ENV_SETUP builds the env in a one-off container as you, before the project container starts.
-"$DEVBOX" down >/dev/null
-env="$T/envs/smokeproj/env"
-printf 'CONDA_ENV=%s\nENV_SETUP=%q\n' "$env" 'mkdir -p "$DEVBOX_ENV/bin" && id -un > "$DEVBOX_ENV/built-by"' >> .devbox.conf
-"$DEVBOX" up </dev/null >/dev/null 2>&1 || fail "up with ENV_SETUP"
-for _ in $(seq 30); do ux tmux has-session -t claude 2>/dev/null && break; sleep 2; done
-eq "env built as you" "$(ux cat "$env/built-by" 2>/dev/null)" "$(id -un)"
-eq "env owned by you" "$(ux stat -c %u "$env")" "$(id -u)"
-[ ! -e "$env" ] && ok "env not on the host (a docker volume)" || fail "env not on the host (a docker volume)"
-eq "env visible, writable by default" "$(ux sh -c "cat '$env/built-by' >/dev/null && touch '$env/x' 2>/dev/null && echo rw || echo ro")" rw
-
 # devbox job: own container, same project path, logged, exit code kept.
 "$DEVBOX" job -- sh -c 'id -un; touch "$1/job-ran"; exit 3' _ "$proj" >/dev/null
 jc="$(docker ps -aq --filter label=devbox.job=1 --filter label=devbox.project="$proj" | head -1)"
@@ -166,23 +153,32 @@ jid="$("$DEVBOX" jobs | awk '/running/ {print $1}' | head -1)"
 has "job stop" "$("$DEVBOX" job stop "${jid##*-job-}")" "stopped $jid (exit"
 has "jobs: marked stopped" "$("$DEVBOX" jobs | grep "$jid")" "(stopped)"
 
-# devbox's own conda, for real: the first build that needs conda installs Miniforge into its docker
-# volume (release looked up on the host, installer run in a container), then builds the env with it.
+# ROLE=ml's conda, for real: the container installs Miniforge into the project's volume on its first
+# start, then the env from environment.yaml; Claude can write it, jobs only read it.
 if [ "${SMOKE_CONDA:-0}" = 1 ]; then
   "$DEVBOX" down >/dev/null
-  cenv="$T/envs/smokeconda/env"
-  sed -i '/^CONDA_ENV=/d; /^ENV_SETUP=/d' .devbox.conf
+  dconda="$HOME/.devbox/conda" cenv="$HOME/.devbox/conda/envs/smokeproj"
+  sed -i 's/^ROLE=none$/ROLE=ml/' .devbox.conf
   printf 'name: smoke\nchannels: [conda-forge]\ndependencies:\n  - python=3.11\n  - pip\n' > environment.yaml
-  printf 'CONDA_ENV=%s\nENV_SETUP=%q\n' "$cenv" 'conda env create -p "$DEVBOX_ENV" -f environment.yaml' >> .devbox.conf
-  out="$("$DEVBOX" up </dev/null 2>&1)" || { fail "up with devbox's conda"; echo "$out"; cat "$proj"/.devbox/logs/{conda,setup}-*.log 2>/dev/null | tail -40; }
-  [ -z "$made_conda" ] || has "conda: installed by devbox" "$out" "installing devbox's own conda (Miniforge) into the docker volume $cvol"
+  out="$("$DEVBOX" up </dev/null 2>&1)" || { fail "up with ROLE=ml"; echo "$out"; }
+  has "conda: up says the container installs it" "$out" "the container installs conda (Miniforge) and the project env on its first start"
+  for _ in $(seq 300); do [ -f .devbox/conda-env.sha256 ] && break; sleep 2; done
+  [ -f .devbox/conda-env.sha256 ] && ok "conda: installed by the container" || { fail "conda: installed by the container"; tail -40 .devbox/logs/conda-*.log; }
   for _ in $(seq 30); do ux tmux has-session -t claude 2>/dev/null && break; sleep 2; done
-  ux test -x "$HOME/.devbox/conda/bin/conda" && ok "conda: devbox's conda in the container" || fail "conda: devbox's conda in the container"
-  eq "conda: owned by you" "$(ux stat -c %u "$HOME/.devbox/conda/bin/conda")" "$(id -u)"
-  [ -n "$made_conda" ] && [ -e "$HOME/.devbox/conda/bin/conda" ] && fail "conda: nothing on the host" || ok "conda: nothing on the host"
+  eq "conda: owned by you" "$(ux stat -c %u "$dconda/bin/conda")" "$(id -u)"
+  [ ! -e "$cenv" ] && ok "conda: nothing on the host" || fail "conda: nothing on the host"
   eq "conda: the env is active in shells" "$(ux bash -lc 'python -c "import sys; print(sys.prefix)"')" "$cenv"
   has "conda: its Python" "$(ux bash -lc 'python -V')" "Python 3.11"
-  eq "conda: devbox's conda read-only" "$(ux sh -c "touch '$HOME/.devbox/conda/x' 2>/dev/null && echo rw || echo ro")" ro
-  has "conda: doctor" "$("$DEVBOX" doctor 2>&1 || true)" "ok   conda: devbox's own"
+  eq "conda: writable by Claude" "$(ux sh -c "touch '$dconda/x' 2>/dev/null && echo rw || echo ro")" rw
+  "$DEVBOX" job -- sh -c "touch '$dconda/y' 2>/dev/null && echo job-rw || echo job-ro; python -V" >/dev/null
+  jc="$(docker ps -aq --filter label=devbox.job=1 --filter label=devbox.project="$proj" | head -1)"; timeout 120 docker wait "$jc" >/dev/null
+  has "conda: read-only in jobs" "$("$DEVBOX" job logs)" "job-ro"
+  has "conda: the env in jobs" "$("$DEVBOX" job logs)" "Python 3.11"
+  has "conda: doctor" "$("$DEVBOX" doctor 2>&1 || true)" "ok   conda: the project's own"
+  printf '  - pyyaml\n' >> environment.yaml
+  has "conda: doctor sees changed deps" "$("$DEVBOX" doctor 2>&1 || true)" "conda env: environment.yaml changed"
+  ux bash -lc 'devbox-conda update' >/dev/null 2>&1 || fail "conda: devbox-conda update"   # what devbox sh -c runs, without a TTY
+  has "conda: updated" "$(ux bash -lc 'python -c "import yaml; print(yaml.__name__)"')" "yaml"
+  has "conda: doctor after update" "$("$DEVBOX" doctor 2>&1 || true)" "ok   conda: the project's own"
 fi
 done_

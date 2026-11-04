@@ -2,8 +2,8 @@
 # devbox: run Claude Code (+ Telegram channel) for the current project inside a Docker container.
 # One image for everything; one container per project, named after the project folder (+ -session).
 # Paths inside == paths on the host, so conda envs, symlinks and Claude's per-project history (~/.claude/projects/<path>) work unchanged.
-# Conda is devbox's own and envs are built in containers, both in docker volumes: nothing is installed on the
-# host, and the host's conda is never used.
+# ROLE=ml projects get conda, installed by their container into a docker volume of their own: nothing is
+# installed on the host, and the host's conda is never used.
 #
 #   devbox                                          in a project: devbox up; in devbox's own clone: the first steps
 #   devbox init [SETUP OPTS]                        menus for machine + project settings (first `up` runs it);
@@ -21,12 +21,12 @@
 #                                                   each GPU's load and user, which host GPU is cuda:N in the
 #                                                   containers, the container's CPU/memory, ports, Telegram topic,
 #                                                   every devbox container running/stopped (this project's in bold)
-#   devbox [-s NAME] up [--continue|--resume ID] [--rebuild] [--role ROLE] [SAMPLE OPTS] [SETUP OPTS]
+#   devbox [-s NAME] up [--continue|--resume ID] [--role ROLE] [SAMPLE OPTS] [SETUP OPTS]
 #                                                   create/start the container, claude runs in tmux; an empty
 #                                                   folder first gets ROLE's agent template in .claude/, if
-#                                                   ROLE_TEMPLATES has one (none by default);
-#                                                   --rebuild: build the env again with ENV_SETUP and
-#                                                   remake the container (Claude continues)
+#                                                   ROLE_TEMPLATES has one (none by default). ROLE=ml: the
+#                                                   first start installs conda and the project env in the
+#                                                   container (devbox-conda; doctor says when deps change)
 #   devbox samples DIR[:N] [SAMPLE OPTS]            only (re)fill the samples, no container
 #     SAMPLE OPTS: --samples DIR[:N] (repeatable)   all entries of DIR (N given: N random ones) -> inputs/samples/<DIR name>
 #                  --samples-n N  --samples-glob '*.txp'  --samples-seed S  --samples-copy  --samples-refresh
@@ -53,14 +53,9 @@
 #                                               (later: needed for Telegram; the token keeps channels off)
 #       --telegram yes|no                       set up Telegram now
 #      project (.devbox.conf):
-#       --role ml|none|NAME                     kind of project (default ml): ml builds it an env without
-#                                               asking, other roles get none and no env or samples
-#                                               questions; a role in ROLE_TEMPLATES also gets its template
-#       --conda-env new|none|PATH               env in the container; new: built from the project's files
-#                                               with devbox's own conda, into a docker volume (nothing
-#                                               on the host; your own conda is never used)
-#       --env-setup CMD                         the command that builds a new env (implies new)
-#       --conda-mode ro|rw                      can Claude install packages into the env
+#       --role ml|none|NAME                     kind of project (default ml): ml gets conda and a project
+#                                               env, writable by Claude; other roles get no conda and no
+#                                               samples questions; a role in ROLE_TEMPLATES also gets its template
 #       --siblings all|none|NAME,NAME           folders next to the project, mounted read-only (all: the git repos)
 #       --data DIR                              data folder, mounted read-only (repeatable; no menu)
 #       --rw DIR                                writable folder for outputs (repeatable)
@@ -80,7 +75,6 @@
 #                                                   (like a job), ports on localhost, restarted by Docker until
 #                                                   stopped (also after a reboot); no Telegram notice
 #   devbox serve [ls] | logs [-f] NAME | stop NAME  this project's services / a service's log / stop and remove it
-#   devbox [-s NAME] setup [--force]                build the project env with ENV_SETUP (up/job run it when deps change)
 #   devbox ide list | import FILE|code|cursor | sync   VS Code / Cursor extensions for the containers
 #   devbox approvals                                what still makes Claude ask in the container, and how
 #                                                   APPROVALS answers it; the last answers
@@ -89,14 +83,14 @@
 #                                                   host); files already there are kept
 #   devbox inspect                                  what Claude loads in the container: devbox's settings, hooks,
 #                                                   skills, commands, agents, MCP servers, CLAUDE.md files
-#   devbox [-s NAME] restart [--rebuild] [SETUP OPTS]   recreate (picks up config/mount changes) + --continue
+#   devbox [-s NAME] restart [SETUP OPTS]           recreate (picks up config/mount changes) + --continue
 #   devbox [-s NAME] mount SRC [rw]                 live-mount SRC at /mnt/devbox/<name> (needs sudo)
 #   devbox [-s NAME] umount NAME
 #   devbox [-s NAME] stop                           stop, keep the container (`up` starts it again)
 #   devbox [-s NAME] down                           stop and remove (history stays in ~/.claude)
 #   devbox reset [--machine] [--dry-run] [-y]       back to before the first `up`: this project's containers
-#                                                   and jobs, its env volume, .devbox.conf, .devbox/, samples;
-#                                                   --machine also default.conf and devbox's conda. Lists them
+#                                                   and jobs, its conda volume, .devbox.conf, .devbox/, samples;
+#                                                   --machine also default.conf. Lists them
 #                                                   and asks first on a terminal
 #   devbox logs | config
 #   devbox help [CMD] | CMD --help                  this text / the lines about CMD
@@ -157,7 +151,7 @@ label() { docker inspect -f "{{index .Config.Labels \"$2\"}}" "$1"; }
 all_boxes() { docker ps -a --filter label=devbox=1 --format '{{.Names}}' | sort; }
 all_jobs() { docker ps -a --filter label=devbox.job=1 --format '{{.Names}}' | sort; }
 all_serves() { docker ps -a --filter label=devbox.serve=1 --format '{{.Names}}' | sort; }
-COMMANDS="up attach sh run job jobs serve setup samples restart stop down logs mount umount config approvals inspect template doctor \
+COMMANDS="up attach sh run job jobs serve samples restart stop down logs mount umount config approvals inspect template doctor \
 reset init login ide ls stats build upgrade images prune clean tg net help"
 
 # `devbox CMD --help`: the header lines about CMD (its line and the indented ones under it).
@@ -291,15 +285,6 @@ PROJECT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 
 # --- config: defaults < ~/.config/devbox/default.conf < <project>/.devbox.conf ----------------
 GLOBAL_CONF="$HOME/.config/devbox/default.conf"
-# Conda: devbox's own Miniforge, one per machine, installed on the first start that needs it
-# (conda_install). The host's conda (~/miniconda3, …) is never mounted, run or written to.
-unset CONDA_ROOT        # not a setting any more: an old CONDA_ROOT line is moved away (conda_migrate)
-CONDA_ENV=""             # the env the containers activate: a path (built by ENV_SETUP, or an existing
-                         # env or venv folder); empty: none (system Python, or the project's own .venv)
-CONDA_MODE=rw            # rw: Claude can pip install into the env (only its volume, gone on a rebuild); ro: it can't break it
-ENV_SETUP=""             # command that builds CONDA_ENV (a path) in a one-off container, e.g.
-                         # 'conda env create -p "$DEVBOX_ENV" -f environment.yaml && conda run -p "$DEVBOX_ENV" pip install -r requirements.txt'
-ENV_SETUP_FILES="environment.yml environment.yaml requirements*.txt setup.py setup.cfg pyproject.toml uv.lock"   # changes re-run it
 GPUS=all                 # all | '"device=0,1"' | none
 NVIDIA_CAPS=all          # compute,utility,graphics(EGL rendering),video(nvenc)
 SHM_SIZE=16g MEMORY="" CPUS=""
@@ -353,13 +338,13 @@ GIT_SIGNING=host         # host: your git config as is (signed commits fail in c
                          # off: commit.gpgsign/tag.gpgSign false in containers only
 DOTFILES=()              # your shell/editor config, read-only at the same path: paths relative to ~ (or absolute),
                          # e.g. (.bashrc .inputrc .tmux.conf .oh-my-zsh); missing ones are skipped
-ROLE=ml                  # kind of project: ml also builds an env without asking (--role overrides); none
+ROLE=ml                  # kind of project: ml gets conda and a project env in a docker volume (--role overrides); none
 ROLE_TEMPLATES=()        # ROLE=template (git URL or folder): an empty folder of that role gets it on its first `up`.
                          # Its claude/ goes to .claude/, templates/settings.json to .claude/settings.json.
                          # None by default; devbox template adds one to any project
 # shellcheck disable=SC1090
 for f in "$GLOBAL_CONF" "$PROJECT/.devbox.conf"; do [ -f "$f" ] && . "$f"; done
-OLD_CONDA_ROOT="${CONDA_ROOT:-}" CONDA_ROOT="$HOME/.devbox/conda"
+CONDA_ROOT="$HOME/.devbox/conda"   # ROLE=ml's conda volume in the containers
 case "$FIREWALL" in 0|1|proxy) ;; *) die "FIREWALL must be 0, 1 or proxy" ;; esac
 # Never ask by default: the container is the safety net. With open egress, Claude would send data
 # anywhere unasked, so FIREWALL=0 keeps asking before commands unless CLAUDE_ARGS says otherwise.
@@ -407,7 +392,7 @@ LIVE_DIR="$HOME/.devbox/mounts/$NAME"
 # Commands that talk to Docker say so up front when it can't be reached, instead of its raw error
 # followed by a wrong hint ("not running").
 case "$cmd" in
-  build|upgrade|ls|stats|images|prune|clean|reset|login|up|attach|sh|run|job|jobs|serve|setup|restart|stop|down|logs) need_docker ;;
+  build|upgrade|ls|stats|images|prune|clean|reset|login|up|attach|sh|run|job|jobs|serve|restart|stop|down|logs) need_docker ;;
   tg)  case "${1:-check}" in setup|up|down|restart|status|logs) need_docker ;; esac ;;
   net) case "${1:-status}" in up|down|status) need_docker ;; esac ;;
   ide) [ "${1:-list}" != sync ] || need_docker ;;
@@ -444,7 +429,7 @@ if { [ "$cmd" = up ] || [ "$cmd" = restart ]; } && answers_given; then
 fi
 case "$cmd" in
   build)   build "$@" ;;
-  init)    conda_migrate; before="$(conf_sum)"
+  init)    before="$(conf_sum)"
            . "$DEVBOX_DIR/wizard.sh"; wizard_init
            # The settings reach a container when it is made: an existing one is made again with them.
            if [ "$(conf_sum)" != "$before" ] && docker_check && [ "$(label "$NAME" devbox.project 2>/dev/null)" = "$PROJECT" ]; then
@@ -572,16 +557,12 @@ case "$cmd" in
              *)    serve "$@" ;;
            esac ;;
   _job-notify) job_notify "${1:?_job-notify JOB}" ;;   # the watcher job_watch starts
-  setup)   conda_migrate
-           if [ "${1:-}" != --force ] && [ -n "$ENV_SETUP" ] && env_current && env_built; then
-             echo "devbox: env up to date: $(env_prefix) (setup --force rebuilds it)"
-           else env_setup; fi ;;
   samples) for d in "${REST[@]}"; do SAMPLES+=("$d"); done
            [ ${#SAMPLES[@]} -gt 0 ] || die "samples DIR[:N] (or SAMPLES=() in .devbox.conf)"; fill_samples ;;
   down)    docker rm -f "$NAME" >/dev/null && echo "devbox: removed $NAME"; rm -f "$PROXY_DIR/clients/$NAME"; gh_stop "$NAME" ;;
   reset)   dry=0 machine=0; in_project
            for x in "$@"; do case "$x" in --dry-run) dry=1 ;; --machine) machine=1 ;; *) die "reset [--machine] [--dry-run] [-y]" ;; esac; done
-           r_boxes="$(reset_containers)" r_vols="$(reset_volumes $machine)" r_files="$(reset_files $machine)"
+           r_boxes="$(reset_containers)" r_vols="$(reset_volumes)" r_files="$(reset_files $machine)"
            [ -n "$r_boxes$r_vols$r_files" ] || { echo "devbox: nothing to reset in $PROJECT"; exit 0; }
            for c in $r_boxes; do echo "  container $c ($(docker inspect -f '{{.State.Status}}' "$c"))"; done
            for v in $r_vols; do echo "  volume $v"; done
@@ -600,6 +581,6 @@ case "$cmd" in
            sudo umount "$LIVE_DIR/$1" && rmdir "$LIVE_DIR/$1" ;;
   config)
     # shellcheck disable=SC2090  # names, not expansions
-    declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT CONDA_VOL CONDA_ENV CONDA_MODE ENV_SETUP GPUS FIREWALL TG_BOT TG_DAEMON TG_NAME CLAUDE_RULES CLAUDE_HOME \
+    declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT GPUS FIREWALL TG_BOT TG_DAEMON TG_NAME CLAUDE_RULES CLAUDE_HOME \
              CLAUDE_ARGS BASH_MAX_OUTPUT ALLOW_DOMAINS IDE_EXTENSIONS JOB_NOTIFY APPROVALS LOGIN_SHELL DOTFILES ROLE ROLE_TEMPLATES RO_MOUNTS RW_MOUNTS PORTS SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
 esac

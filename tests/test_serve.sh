@@ -33,7 +33,7 @@ exit 0
 STUB
 chmod +x "$T/bin/docker"; export PATH="$T/bin:$PATH"
 cd "$T/proj" || exit 1
-echo GPUS=none > .devbox.conf
+printf "GPUS=none\nROLE=none\n" > .devbox.conf
 
 run_line() { grep -- '--label devbox.serve=1' "$STUB_LOG" | tail -1; }
 : > "$STUB_LOG"; out="$("$DEVBOX" serve legacy --port 8000 --port 8888 -- ./scripts/start.sh legacy-server 2>&1)" || fail "serve: $out"

@@ -27,8 +27,8 @@ ROLE_TEMPLATES+=( "ml=git@github.com:smile2impress/ml2danlapko-agent-template.gi
 
 ## Roles
 - `ROLE` is the kind of project: `ml` by default, or `devbox up --role NAME` / `ROLE=NAME` in
-  `.devbox.conf`. `--role none` adds no template and no env.
-- Role `ml` gives every project an env built on the first `up` without asking
-  ([Project env](env.md)). Other roles get no env (the image's Python), unless `--conda-env new` or
-  `--advanced`. The samples question comes only with `--data`, whatever the role.
-  Every conda env, whatever the role, is built with devbox's own conda.
+  `.devbox.conf`. `--role none` adds no template and no conda.
+- Role `ml` gets conda: the first start installs Miniforge and the project env in the container,
+  into a Docker volume of the project's, writable for Claude ([Project env](env.md)). Other roles
+  get no conda (the image's `python3` and `uv`). The samples question comes only with `--data`,
+  whatever the role.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # devbox init driven by piped answers: machine menus (GPU, allowlist, permissions) and project
-# menus (conda, sibling repos, folders, samples, port), then the written config files; the
+# menus (role, sibling repos, folders, samples, port), then the written config files; the
 # defaults of the questions only --advanced asks; flags with -y (nothing asked).
 # shellcheck disable=SC1090  # sources the generated .devbox.conf
 . "$(dirname "$0")/lib.sh"
@@ -41,8 +41,6 @@ answers=(
   2          # login: inside the container later
   n          # telegram: no
   2          # empty folder: role none (no agent template)
-  1 ""       # Python env: a new one, the suggested command
-  ""         # read-only
   2          # sibling: beta (data: --data)
   "$T/extra" ""            # another ro folder (--advanced), done
   "$T/out new" y ""        # writable folder (created), done
@@ -70,9 +68,6 @@ eq "history not offered" "$(grep -c bash_history <<<"$out" || true)" 0
 c="$T/ws/proj/.devbox.conf"
 ( f0=$FAILS; . "$c"
   eq "role asked in an empty folder" "$ROLE" none
-  eq "new env" "$CONDA_ENV" "$HOME/.devbox/envs/proj/env"
-  eq "new env: python + pip" "$ENV_SETUP" 'conda create -y -p "$DEVBOX_ENV" python pip'
-  eq "conda writable by default" "$CONDA_MODE" rw
   eq "ro mounts" "${RO_MOUNTS[*]}" "$T/ws/beta $T/data/ds1 $T/extra"
   eq "rw mount with space" "${RW_MOUNTS[0]}" "$T/out new"
   eq "samples" "${SAMPLES[*]}" "$T/data/ds1:5"
@@ -89,7 +84,7 @@ has "a hidden folder offered" "$out" "$T/ws/.hidden"
 has "config kept out of git" "$(cat "$T/ws/proj/.git/info/exclude")" "/.devbox.conf"
 has "devbox reads it" "$("$DEVBOX" config)" 'GPUS="device=1"'
 has "role menu: ml template and none" "$out" "1) ml"
-has "says devbox installs its own conda" "$out" "devbox installs its own conda (Miniforge) into a docker volume first"
+has "role none: no conda, said" "$out" "Role none: no conda; the image's python3 and uv"
 eq "no host conda envs offered" "$(grep -c 'Conda env to use' <<<"$out" || true)" 0
 
 # Second init: machine settings kept unless asked; project re-done with defaults.
@@ -97,9 +92,9 @@ before="$(cat "$g")"
 sed -i "1i ROLE_TEMPLATES=( \"ml=$T/nowhere\" )" .devbox.conf
 out="$(printf '%s\n' n "" "" "" "" "" "" "" "" "" | "$DEVBOX" init 2>&1)" || fail "second init: $out"
 eq "machine settings kept" "$(cat "$g")" "$before"
-has "role none: no env, said once" "$out" "Role none: no Python env"
+has "role none: no conda, said once" "$out" "Role none: no conda"
 eq "role none: no env menu" "$(grep -c 'Python env inside' <<<"$out" || true)" 0
-( f0=$FAILS; . "$c"; eq "re-init: no deps, default no env" "${CONDA_ENV:-}" ""
+( f0=$FAILS; . "$c"
   eq "re-init: role menu defaults to the set role" "$ROLE" none; exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
 
 # A project like ml2perfect-smile: environment.yaml + requirements, S3 and Gemini in the code.
@@ -109,8 +104,7 @@ echo 'torch==2.5.1' > requirements.txt; echo '-r requirements.txt' > requirement
 printf 'import os\nKEY = os.environ["GEMINI_API_KEY"]\nSRC = "s3://ml2datasets/txp/"\n' > fetch.py
 git add -A
 answers=(
-  ""         # (role ml: the project env without asking) read-only
-  "" ""      # siblings, writable: none
+  "" ""      # (role ml: conda without asking) siblings, writable: none
   y "$T/data/ds1" "" "" "" 2   # samples: Enter = all entries, any name, no seed, links
   ""         # port
   ""         # secrets
@@ -120,19 +114,15 @@ answers=(
   ""         # write: yes
 )
 out="$(printf '%s\n' n "${answers[@]}" | "$DEVBOX" init --data "$T/data/ds1" 2>&1)" || fail "init smile: $out"
-has "role ml: own env, not asked" "$out" "Role ml: an env for the project at $HOME/.devbox/envs/smile/env, built on the first devbox up from: environment.yaml requirements-dev.txt requirements.txt"
+has "role ml: conda, not asked" "$out" "Role ml: the first devbox up installs conda (Miniforge) and a project env in the container, from: environment.yaml requirements-dev.txt requirements.txt"
 eq "role ml: no env menu" "$(grep -c 'Python env inside' <<<"$out" || true)" 0
 has "gemini suggested" "$out" "Gemini API: generativelanguage.googleapis.com"
 eq "folder with files: no role menu" "$(grep -c 'Agent setup' <<<"$out" || true)" 0
 has "bucket suggested" "$out" "S3 buckets ml2datasets"
 ( f0=$FAILS; . "$p/.devbox.conf"
-  eq "env path" "$CONDA_ENV" "$HOME/.devbox/envs/smile/env"
-  eq "env writable by default" "$CONDA_MODE" rw
   eq "samples: all entries" "${SAMPLES[*]}" "$T/data/ds1"
-  eq "build command" "$ENV_SETUP" 'conda env create -p "$DEVBOX_ENV" -f environment.yaml && "$DEVBOX_ENV/bin/pip" install -r requirements-dev.txt'
   eq "domains" "$ALLOW_DOMAINS" "generativelanguage.googleapis.com s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com"
   exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
-has "devbox reads ENV_SETUP" "$("$DEVBOX" config)" 'ENV_SETUP='
 
 # First run without --advanced: network, permissions, Claude home, shell and dotfiles not asked.
 export HOME="$T/home2"; mkdir -p "$HOME"; touch "$HOME/.bashrc" "$HOME/.tmux.conf"
@@ -140,7 +130,7 @@ p="$T/ws/gamma"; mkdir -p "$p"; cd "$p" || exit 1; git init -q
 answers=(
   ""         # GPU: all
   n 2 n      # build image, login later, telegram
-  "" ""      # env read-only, siblings: none
+  ""         # (role ml: conda without asking) siblings: none
   "" n "" "" ""   # writable, samples, port, secrets, domains
   ""         # write: yes
 )
@@ -182,7 +172,7 @@ has "re-init keeps network" "$(cat "$g")" "FIREWALL=proxy"
 export HOME="$T/home3"; mkdir -p "$HOME"; touch "$HOME/.bashrc"
 p="$T/ws/delta"; mkdir -p "$p"; cd "$p" || exit 1; git init -q
 out="$("$DEVBOX" init -y --gpus device=0,1 --network proxy --ask commands --claude-home container --shell fish \
-  --dotfiles none --login later --telegram no --conda-env "$T/venv" --conda-mode rw --siblings alpha,nope \
+  --dotfiles none --login later --telegram no --siblings alpha,nope \
   --data "$T/data/ds2" --rw "$T/extra" --port 8888 --env-file "$HOME/.bashrc" --allow-domains "x.example.com" \
   --ide none --role none </dev/null 2>&1)" || fail "init -y: $out"
 eq "-y: no menu shown" "$(grep -cE 'choice \[|numbers \(|\[Y/n\]|\[y/N\]' <<<"$out" || true)" 0
@@ -196,8 +186,6 @@ g="$HOME/.config/devbox/default.conf"
   eq "flag: dotfiles none" "${DOTFILES[*]}" ""
   exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
 ( f0=$FAILS; . "$p/.devbox.conf"
-  eq "flag: conda env (a path)" "$CONDA_ENV" "$T/venv"
-  eq "flag: conda mode" "$CONDA_MODE" rw
   eq "flag: siblings + data" "${RO_MOUNTS[*]}" "$T/ws/alpha $T/data/ds2"
   eq "flag: rw" "${RW_MOUNTS[*]}" "$T/extra"
   eq "flag: port" "${PORTS[*]}" "127.0.0.1:8888:8888"
@@ -207,20 +195,11 @@ g="$HOME/.config/devbox/default.conf"
 has "unknown sibling skipped" "$out" "no folder nope next to the project"
 has "login later" "$out" "later: devbox login"
 
-# uv projects get a uv build command: from the Makefile's `uv venv` (ml2modules), or uv.lock.
-mkdir -p "$T/uvmk" "$T/uvlock"; touch "$T/uvlock/uv.lock"
-printf 'setup:\n\tuv venv -p 3.10 $(VENV)\n\tuv pip install -p $(PY) -e %s\n' "'.[dev]'" > "$T/uvmk/Makefile"
-# shellcheck disable=SC2030,SC2031  # PROJECT only for the guess
-eq "uv Makefile: venv + editable install" "$(PROJECT="$T/uvmk"; . "$ROOT/wizard.sh"; w_setup_guess)" \
-  "uv venv -p 3.10 \"\$DEVBOX_ENV\" && uv pip install -p \"\$DEVBOX_ENV/bin/python\" -e \".[dev]\""
-# shellcheck disable=SC2030,SC2031
-eq "uv.lock: uv sync into the env" "$(PROJECT="$T/uvlock"; . "$ROOT/wizard.sh"; w_setup_guess)" \
-  'UV_PROJECT_ENVIRONMENT="$DEVBOX_ENV" uv sync --frozen --all-extras'
 # A project in ~: every folder next to it is offered but credentials; --siblings all stays the repos.
 p="$HOME/nearby"; mkdir -p "$p" "$HOME/weights" "$HOME/.models" "$HOME/.ssh" "$HOME/.aws" "$HOME/repo/.git"
 cd "$p" || exit 1; git init -q; touch README.md
-# Env mode, folders, writable, then the port: a samples question would take the 7070 instead (no --data here).
-out="$(printf '%s\n' n "" "" "" 7070 "" "" "" "" "" "" | "$DEVBOX" init 2>&1)" || fail "init in ~: $out"
+# Folders, writable, then the port: a samples question would take the 7070 instead (no --data here).
+out="$(printf '%s\n' n "" "" 7070 "" "" "" "" "" "" | "$DEVBOX" init 2>&1)" || fail "init in ~: $out"
 has "no --data: no samples question" "$(cat .devbox.conf)" "7070"
 has "in ~: weights offered" "$out" ") $HOME/weights"
 has "in ~: hidden offered" "$out" ") $HOME/.models"

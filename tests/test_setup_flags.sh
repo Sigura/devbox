@@ -57,16 +57,13 @@ has "project override changed in place" "$(cat .devbox.conf)" "GPUS='none'"
 has "machine file untouched" "$(cat "$g")" "GPUS='device=1'"
 
 # Lists grow; other project answers.
-run up --siblings sib --port 6006 --allow-domains "a.example.com" --ask never --approvals refuse --conda-env new \
-  --env-setup 'uv venv "$DEVBOX_ENV"' >/dev/null || true   # saved first; the stub builds no env
+run up --siblings sib --port 6006 --allow-domains "a.example.com" --ask never --approvals refuse >/dev/null || true   # saved first
 ( f0=$FAILS; . "$g"; . .devbox.conf
   eq "siblings added" "${RO_MOUNTS[*]}" "$T/data/diseases $T/ws/sib"
   eq "port" "${PORTS[*]}" "127.0.0.1:6006:6006"
   eq "domains" "$ALLOW_DOMAINS" a.example.com
   eq "ask never" "$CLAUDE_ARGS" --dangerously-skip-permissions
   eq "approvals word" "$APPROVALS" deny
-  eq "new env path" "$CONDA_ENV" "$HOME/.devbox/envs/proj/env"
-  eq "env setup" "$ENV_SETUP" 'uv venv "$DEVBOX_ENV"'
   exit $((FAILS - f0)) ) || FAILS=$((FAILS + $?))
 
 # Words, not numbers; checked before anything runs.

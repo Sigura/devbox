@@ -69,7 +69,7 @@ eq "host mode: no duplicate mount targets" "$(grep -o -- '-v [^ ]*' <<<"$prj" | 
 sed -i '/^CLAUDE_HOME=/d' .devbox.conf
 
 # session.sh passes the rules file to claude
-grep -q -- '--append-system-prompt "$(cat "$rules")"' "$ROOT/session.sh" && ok "session appends rules" || fail "session appends rules"
+grep -qF -- '--append-system-prompt \"\$(cat $rules)\"' "$ROOT/session.sh" && ok "session appends rules" || fail "session appends rules"
 grep -q 'COPY devbox-rules.md /etc/devbox/CLAUDE.md' "$ROOT/Dockerfile" && ok "image ships rules" || fail "image ships rules"
 
 # tg install: copies scripts + hooks, keeps a changed file as .bak, fails cleanly without the plugin

@@ -43,8 +43,8 @@ has "tg --help: settings" "$out" "TG_BOT=NAME a bot of its own for this project"
 has "doctor --help: info lines" "$("$DEVBOX" doctor --help)" "sshd port for VS Code Remote-SSH"
 has "clone, a command: as usual" "$(cd "$ROOT" && "$DEVBOX" help)" "devbox [-s NAME] up"
 
-# --rebuild needs something to build the env with.
-has "--rebuild without ENV_SETUP" "$("$DEVBOX" up --rebuild 2>&1 </dev/null || true)" "--rebuild: this project has no ENV_SETUP"
+# devbox no longer builds envs (ROLE=ml's conda is the container's): --rebuild is gone.
+has "--rebuild: unknown" "$("$DEVBOX" up --rebuild 2>&1 </dev/null || true)" "unknown option --rebuild"
 
 # Help for one command, without touching Docker or starting anything.
 : > "$STUB_LOG"; out="$("$DEVBOX" up --help)" && ok "up --help exits 0" || fail "up --help exits 0"

@@ -1,6 +1,8 @@
 # Jobs
 `devbox job -- CMD` starts `<name>-job-<date>-<time>`: the same image, env, mounts, GPUs, firewall
 and secrets as Claude's container, but no Claude, no `~/.claude`, no ports and the env read-only.
+With role `ml`, a job (or service) refuses to start until Claude's container has installed conda on
+its first start ([Project env](env.md)).
 The output goes to `.devbox/logs/<job>.log` (same path inside and out).
 ```bash
 devbox job --gpus device=1 -- python train.py --epochs 50   # GPU 1 only; GPUS stays for Claude

@@ -64,8 +64,7 @@ has "image matches" "$out" "ok   image devbox-claude:latest matches"
 has "project settings" "$out" "ok   project settings: .devbox.conf"
 has "login missing" "$out" "FAIL Claude login: none for containers (CLAUDE_HOME=devbox): devbox login"
 has "telegram optional" "$out" "Telegram: not set up (optional)"
-has "conda: none needed" "$out" "ok   conda: not needed by this project (no conda env)"
-has "env: none" "$out" "ok   env: none (system Python"
+has "conda: ROLE=ml, not installed yet" "$out" "--   conda: not installed yet"
 eq "GPUS=none: no GPU check" "$(grep -c GPUs <<<"$out" || true)" 0
 
 mkdir -p "$HOME/.config/devbox"; echo 'CLAUDE_CODE_OAUTH_TOKEN=x' > "$HOME/.config/devbox/claude.env"
@@ -184,22 +183,20 @@ eq "tg channels fine: quiet" "$(STUB_BOX=1 STUB_OWNER="$T/proj" STUB_RUN=true ST
 eq "tg no 409: quiet" "$(STUB_TG_UP=600 STUB_TG_LOGS='2026-10-30T10:00:00 polling\n' "$DEVBOX" tg check 2>&1 | grep -c 'reads this bot' || true)" 0
 rm -r .claude "$HOME/.claude-devbox/shared/.claude.json" "$HOME/.claude/channels/telegram"
 
-# Project settings: env, mounts, secrets file, GPUs.
+# Project settings: mounts, secrets file, GPUs.
 cat >> .devbox.conf <<EOF
-CONDA_ENV=$T/nope
 RO_MOUNTS=("$T/gone")
 ENV_FILE="$T/secrets.env"
 GPUS=all
 FIREWALL=proxy
 EOF
 out="$("$DEVBOX" doctor 2>&1 || true)"
-has "env missing" "$out" "FAIL env $T/nope missing"
 has "mount missing" "$out" "FAIL mount $T/gone missing"
 has "env file missing" "$out" "FAIL ENV_FILE $T/secrets.env missing"
 has "no GPU" "$out" "FAIL GPUs: GPUS=all but nvidia-smi finds none"
 has "proxy not running" "$out" "FIREWALL=proxy, devbox-proxy not running: devbox up starts it"
-printf 'CONDA_ENV=%s\nENV_SETUP=true\nRO_MOUNTS=()\nENV_FILE=\nGPUS=none\n' "$T/envs/proj/env" >> .devbox.conf
-has "env not built yet" "$("$DEVBOX" doctor 2>&1)" "env $T/envs/proj/env not built yet: devbox up"
+printf 'RO_MOUNTS=()\nENV_FILE=\nGPUS=none\nROLE=none\n' >> .devbox.conf
+has "conda: ROLE=none, none" "$("$DEVBOX" doctor 2>&1)" "ok   conda: none (ROLE=none: the image's python3 and uv)"
 
 # WSL2: live mounts need a shared mount, ipset for FIREWALL=1, Docker Desktop has no live mounts.
 eq "not WSL: no WSL lines" "$(grep -c WSL2 <<<"$("$DEVBOX" doctor 2>&1)" || true)" 0

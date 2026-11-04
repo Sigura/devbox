@@ -34,12 +34,14 @@ case "$1" in
       p="$*"; p="${p##*devbox.project=}"; for n in "${!PROJ[@]}"; do [ "${PROJ[$n]}" != "${p%% *}" ] || echo "$n"; done
     elif [[ $* == *" -a "* ]]; then printf '%s\n' alpha beta-exp
     else echo alpha; fi ;;
-  volume) [ "$2" != ls ] || [[ $* != *"devbox.project=$STUB_ALPHA"* ]] || echo devbox-env-alpha-1234 ;;
+  volume) [ "$2" != ls ] || [[ $* != *"devbox.project=$STUB_ALPHA"* ]] || echo devbox-conda-alpha-1234 ;;
   images) [[ $* == *'{{.Tag}}' ]] && printf '%s\n' latest 20261029-1200 20261020-0900 20261001-0800 ;;
 esac
 exit 0
 EOF
 chmod +x "$T/bin/docker"; export PATH="$T/bin:$PATH"
+# The stub's containers carry no conda: these projects have none (ROLE=ml's conda: test_conda.sh).
+echo ROLE=none > "$T/alpha/.devbox.conf"; echo ROLE=none > "$T/beta/.devbox.conf"
 
 cd "$T/alpha" || exit 1
 eq "name = project folder" "$("$DEVBOX" config | sed -n 's/^declare -- NAME="\(.*\)"/\1/p')" alpha
@@ -99,24 +101,23 @@ has "attach: tmux as your uid" "$(cat "$STUB_LOG")" "docker exec -u $(id -u):$(i
 : > "$STUB_LOG"; out="$("$DEVBOX" -n alpha up 2>&1 </dev/null || true)"
 eq "up: a running box is not remade" "$(grep -c '^docker rm' "$STUB_LOG" || true)" 0
 
-# reset: this project's containers (by label), env volume and stamp, settings, logs and samples; nothing else.
+# reset: this project's containers (by label), conda volume, settings, logs and samples; nothing else.
 cd "$T/alpha" || exit 1
-mkdir -p .devbox/logs inputs/samples/d "$HOME/.devbox/state" "$HOME/.config/devbox"
-touch .devbox.conf "$HOME/.devbox/state/devbox-env-alpha-1234.setup" "$HOME/.config/devbox/default.conf"
+mkdir -p .devbox/logs inputs/samples/d "$HOME/.config/devbox"
+touch .devbox.conf "$HOME/.config/devbox/default.conf"
 : > "$STUB_LOG"; out="$("$DEVBOX" reset --dry-run)"
 has "reset plan: container" "$out" "container alpha (running)"
-has "reset plan: volume" "$out" "volume devbox-env-alpha-1234"
+has "reset plan: volume" "$out" "volume devbox-conda-alpha-1234"
 has "reset plan: settings" "$out" "$T/alpha/.devbox.conf"
 eq "reset plan: other projects' containers left out" "$(grep -c beta-exp <<<"$out" || true)" 0
-eq "reset plan: machine left out" "$(grep -c 'default.conf\|devbox-conda' <<<"$out" || true)" 0
+eq "reset plan: machine left out" "$(grep -c 'default.conf' <<<"$out" || true)" 0
 eq "reset --dry-run removes nothing" "$(grep -cE '^docker (rm|volume rm)' "$STUB_LOG" || true)" 0
 : > "$STUB_LOG"; "$DEVBOX" reset -y >/dev/null
 eq "reset removes only this project's container" "$(grep '^docker rm -f' "$STUB_LOG")" "docker rm -f alpha"
-eq "reset removes the env volume" "$(grep '^docker volume rm' "$STUB_LOG")" "docker volume rm devbox-env-alpha-1234"
+eq "reset removes the conda volume" "$(grep '^docker volume rm' "$STUB_LOG")" "docker volume rm devbox-conda-alpha-1234"
 eq "reset removes the files" "$(ls -A | paste -sd' ' -)" ".git inputs"
-[ ! -e "$HOME/.devbox/state/devbox-env-alpha-1234.setup" ] && ok "reset removes the env stamp" || fail "reset removes the env stamp"
 [ -f "$HOME/.config/devbox/default.conf" ] && ok "reset keeps default.conf" || fail "reset keeps default.conf"
-has "reset --machine plan" "$("$DEVBOX" reset --machine --dry-run)" "devbox-conda-$(id -un)"
+has "reset --machine plan" "$("$DEVBOX" reset --machine --dry-run)" "~/.config/devbox/default.conf"
 has "reset: bad option" "$("$DEVBOX" reset --force 2>&1 || true)" "reset [--machine] [--dry-run] [-y]"
 has "reset refuses ~" "$(cd "$HOME" && "$DEVBOX" reset -y 2>&1 || true)" "is not a project folder"
 # After a pull: upgrade updates the Telegram files first; a notice until then; the commit a container came from.

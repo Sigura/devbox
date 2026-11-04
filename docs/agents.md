@@ -111,8 +111,8 @@ Everything Claude-specific goes behind a small **adapter** per agent, a bash fil
 | `agent_events` | hooks → bridge | `notify` → a small script posting to the plugin's bridge |
 
 **Install without breaking "one image for all":** installing every agent makes the image heavy.
-Better, the way devbox's conda works: agents other than Claude are installed on first use into a
-volume (`devbox-agents-<you>`, mounted read-only like conda), pinned and checksum-checked, and
+Better: agents other than Claude are installed on first use into a
+volume (`devbox-agents-<you>`, mounted read-only), pinned and checksum-checked, and
 updated by `devbox upgrade`.
 
 **Approvals:** the container is the sandbox, so every agent runs in its "never ask" mode, as

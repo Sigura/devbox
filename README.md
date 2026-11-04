@@ -9,9 +9,9 @@ from VS Code.
   host paths, and the container runs as your user. Conda envs, symlinks, file ownership and
   Claude's session history (`--continue` / `--resume`) work unchanged.
 - **Safe by default.**
-  - Conda and datasets are mounted read-only; the project env is writable inside its volume only
-    (`CONDA_MODE=ro` locks it). Your own conda is never mounted.
-  - Nothing is installed on the host: devbox's conda and project envs live in Docker volumes.
+  - Datasets are mounted read-only. An `ml` project's conda is writable inside its own Docker volume
+    only (read-only in jobs). Your own conda is never mounted.
+  - Nothing is installed on the host: the projects' conda lives in Docker volumes.
   - All capabilities are dropped, with `no-new-privileges`.
   - Outbound traffic is limited to a domain allowlist ([`allowlist.txt`](allowlist.txt) plus
     the project's `ALLOW_DOMAINS`). With `FIREWALL=proxy`, every request goes through a devbox
@@ -31,9 +31,10 @@ from VS Code.
     Claude), with logs; `--gpus device=1` picks its GPU. `devbox jobs` lists them, and when one
     ends its exit code, run time and last log lines arrive in the project's Telegram topic.
     `devbox run -- …` runs it in a tmux window of Claude's container. See [Jobs](docs/jobs.md).
-- **Project env built in a container.** `ENV_SETUP` builds the project's conda env or venv from its
-  own files (`environment.yaml`, `requirements.txt`, `pyproject.toml`) inside a sandboxed container,
-  into a Docker volume, with devbox's own conda, and rebuilds it when they change. `uv` is in the image. See [Project env](docs/env.md).
+- **Conda for ML projects, installed in the container.** Role `ml` (the default): the first start
+  installs Miniforge and the project env from its own files (`environment.yaml`, `requirements.txt`,
+  `pyproject.toml`) into a Docker volume of the project's, writable for Claude; `devbox doctor` says
+  when the files change. Other roles get no conda. `uv` is in the image. See [Project env](docs/env.md).
 - **GPU-ready.** `--gpus`, EGL/video capabilities for rendering, and a large `/dev/shm` for PyTorch.
 - **Pull requests from the container, no credentials in it.** With `GH_PR=on`, Claude pushes
   feature branches and opens, updates and watches PRs (CI status and failed logs, review comments)
@@ -109,7 +110,7 @@ are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every set
 ## Commands
 | Per project (run in the project, or `devbox -n <container> …` from anywhere) | |
 |---|---|
-| `devbox up [--continue\|--resume ID] [--rebuild] [--role ROLE] [--samples DIR[:N] …] [setup flags]` | create or start the container; Claude runs in tmux. [Setup flags](docs/setup-flags.md) answer the first-run questions, or change a saved answer |
+| `devbox up [--continue\|--resume ID] [--role ROLE] [--samples DIR[:N] …] [setup flags]` | create or start the container; Claude runs in tmux. [Setup flags](docs/setup-flags.md) answer the first-run questions, or change a saved answer |
 | `devbox` | in a project: `devbox up`; in devbox's own clone: the first steps, nothing started |
 | `devbox init [setup flags]` | the first-run questions again; the current settings are the defaults (`--advanced` asks every one). When an answer changed, the project's container is restarted with it (Claude continues) |
 | `devbox approvals` | what still makes Claude ask in the container, how `APPROVALS` answers it, the last answers |
@@ -122,12 +123,11 @@ are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every set
 | `devbox job logs [-f] [ID]` / `job stop ID` | a job's log (`-f` follows it until the job ends) / stop it; ID = name or timestamp suffix, none = the newest |
 | `devbox serve NAME [--port N]… [--gpus G] -- CMD…` | a long-running service (a server) in its own container like a job, its ports on localhost, restarted by Docker until stopped, also after a reboot; log in `.devbox/logs/`. More: docs/jobs.md |
 | `devbox serve [ls]` / `serve logs [-f] NAME` / `serve stop NAME` | this project's services: state, restarts, ports, command / a service's log / stop and remove it (the log stays) |
-| `devbox setup [--force]` | build the project env with `ENV_SETUP` (`up` and `job` do it when the deps change) |
 | `devbox samples DIR[:N]` | only (re)fill `inputs/samples/<DIR>`: all entries, or N random ones; `--samples-refresh` re-picks |
 | `devbox mount SRC [rw]` / `umount NAME` | live-mount a folder at `/mnt/devbox/<name>` (sudo) |
 | `devbox ide list` / `import FILE\|code\|cursor` / `sync` | editor extensions for the container: show / add from a shared list or your editor's / install now |
-| `devbox restart [--rebuild] [setup flags]` / `stop` / `down` | recreate with `--continue`, so changed settings apply / stop / remove (history stays in `~/.claude`) |
-| `devbox reset [--machine] [--dry-run] [-y]` | back to before the first `devbox up`, to try the first run again: removes this project's containers and jobs, its env volume, `.devbox.conf`, `.devbox/` (logs) and `inputs/samples`; `--machine` also `~/.config/devbox/default.conf` and devbox's conda volume. Keeps the Claude login, Telegram, the image and caches; lists what goes and asks first on a terminal |
+| `devbox restart [setup flags]` / `stop` / `down` | recreate with `--continue`, so changed settings apply / stop / remove (history stays in `~/.claude`) |
+| `devbox reset [--machine] [--dry-run] [-y]` | back to before the first `devbox up`, to try the first run again: removes this project's containers and jobs, its conda volume, `.devbox.conf`, `.devbox/` (logs) and `inputs/samples`; `--machine` also `~/.config/devbox/default.conf`. Keeps the Claude login, Telegram, the image and caches; lists what goes and asks first on a terminal |
 | `devbox doctor` | what a first run needs, one line each: Docker access, image vs this checkout, Claude login (fails on the `devbox login` token with Telegram, notes it when it overrides a `/login`), Telegram (`tg check`), firewall/proxy, conda env, mounts, GPUs (fails on `no-cgroups = true` in NVIDIA's runtime config and when the running container can't open its GPU, "Failed to initialize NVML"; notes Docker's systemd cgroup driver). Each FAIL names its fix; exit 1 if any. `info` lines: the Claude account (email) the host and the containers are logged in with, the sshd port for VS Code Remote-SSH, the `docker context create` line for VS Code on a laptop, Docker's API version (and a warning when it's too old for current clients, or when `docker-ce` comes from another Ubuntu release's repository), the `ssh -t … devbox attach` line for a terminal on another machine, what to check when Telegram channels are refused, CPUs/load/memory, free disk where Docker keeps images and volumes, each GPU's memory and load and which devbox containers have it, which host GPU is `cuda:N` in the containers (and, while running, what the container sees), the container's and jobs' CPU and memory, forwarded ports (or one taken on the host), the project's Telegram topic and job notices, every devbox container running or stopped (this project's in bold) |
 | `devbox help` / `help CMD` / `CMD --help` | every command, with its options / just the lines about CMD |
 | `devbox --version` | this checkout's commit, and whether the image was built from it |

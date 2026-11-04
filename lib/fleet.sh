@@ -161,7 +161,7 @@ clean() {
   fi
   rm -rf "$HOME"/.devbox/plugins/*/ "$PROXY_DIR"/clients/*
   for d in "$HOME"/.devbox/mounts/*/; do rmdir "$d" 2>/dev/null || true; done
-  echo "devbox: volumes kept (conda, envs, caches): docker volume ls --filter label=devbox.volume=1; devbox build makes a new image"
+  echo "devbox: volumes kept (projects' conda, caches): docker volume ls --filter label=devbox.volume=1; devbox build makes a new image"
   return $rc
 }
 
@@ -169,7 +169,6 @@ clean() {
 reset_containers() { docker ps -a --filter "label=devbox.project=$PROJECT" --format '{{.Names}}' | sort -u; }
 reset_volumes() {
   docker volume ls -q --filter label=devbox.volume=1 --filter "label=devbox.project=$PROJECT" | sort -u
-  [ "$1" = 0 ] || ! docker volume inspect "devbox-conda-$(id -un)" >/dev/null 2>&1 || echo "devbox-conda-$(id -un)"
 }
 reset_files() {
   local f; for f in "$PROJECT/.devbox.conf" "$PROJECT/.devbox" "$PROJECT/${SAMPLES_DEST:?}"; do
@@ -182,9 +181,8 @@ reset() {
     if docker rm -f "$c" >/dev/null; then echo "devbox: removed $c"; else rc=1; fi
     rm -f "$PROXY_DIR/clients/$c"; gh_stop "$c"
   done
-  for v in $(reset_volumes "$1"); do
+  for v in $(reset_volumes); do
     if docker volume rm "$v" >/dev/null; then echo "devbox: removed volume $v"; else rc=1; fi
-    rm -f "$STATE_DIR/$v.setup" "$STATE_DIR/$v.setup.failed"
   done
   while IFS= read -r f; do
     [ -z "$f" ] || { rm -rf "$f" && echo "devbox: removed $f"; } || rc=1

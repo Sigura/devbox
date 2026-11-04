@@ -15,22 +15,10 @@ gpus_value() {
   [[ $2 =~ ^(all|none|[0-9]+|\"?device=[A-Za-z0-9,:-]+\"?)$ ]] || die "$1 takes all, none, a count or device=0,1"
   if [[ $2 == device=*,* ]]; then printf '"%s"' "$2"; else printf '%s' "$2"; fi
 }
-# --conda-env: new, none, or an env folder. A name meant an env of the host's conda, which devbox
-# no longer uses, so it gets the way to the same result instead.
-conda_env_value() {
-  local p r
-  case "$1" in
-    new|none) printf '%s' "$1"; return 0 ;;
-    */*|.*|~*) p="$(readlink -m "${1/#\~/$HOME}")" ;;
-    *) die "--conda-env $1: devbox no longer uses your own conda, so its envs can't be reused; --conda-env new builds the project its own from environment.yaml / requirements*.txt (your env stays as it is)" ;;
-  esac
-  ! r="$(host_conda_of "$p")" || die "--conda-env $1 is inside your own conda ($r), which devbox no longer mounts; --conda-env new builds the project its own"
-  printf '%s' "$p"
-}
 dir_value() { [ -d "${2/#\~/$HOME}" ] || die "$1: no folder ${2}"; readlink -f "${2/#\~/$HOME}"; }
 
 # Parses up/restart/init/samples options into globals. ANS[key] and the A_* lists hold setup answers.
-RESUME="" REST=() REBUILD=0 ROLE_GIVEN="" ADVANCED=0 A_DATA=() A_RW=() A_PORTS=()
+RESUME="" REST=() ROLE_GIVEN="" ADVANCED=0 A_DATA=() A_RW=() A_PORTS=()
 declare -A ANS=()
 parse_opts() {
   while [ $# -gt 0 ]; do
@@ -43,7 +31,6 @@ parse_opts() {
       --samples-seed)    val "$1" "${2:-}" "a seed"; SAMPLES_SEED="$2"; shift ;;
       --samples-copy)    SAMPLES_COPY=1 ;;
       --samples-refresh) SAMPLES_REFRESH=1 ;;
-      --rebuild)         REBUILD=1 ;;
       --role)            val "$1" "${2:-}" "a role: $(role_names | sed 's/$/ /' | tr -d '\n')none"; ROLE="$2"; ROLE_GIVEN=1; shift ;;
       --samples-anonymize) val "$1" "${2:-}" "a command"; ANS[anon]="$2"; shift ;;
       --gpus)            val "$1" "${2:-}"; ANS[gpus]="$(gpus_value "$1" "$2")" || exit 1; shift ;;
@@ -57,9 +44,6 @@ parse_opts() {
       --dotfiles)        val "$1" "${2:-}" "all, none or a list"; ANS[dotfiles]="$2"; shift ;;
       --login)           val "$1" "${2:-}"; ANS[login]="$(pick_word "$1" "$2" token=token later=later)" || exit 1; shift ;;
       --telegram)        val "$1" "${2:-}"; ANS[telegram]="$(pick_word "$1" "$2" yes=yes no=no)" || exit 1; shift ;;
-      --conda-env)       val "$1" "${2:-}" "new, none or a path"; ANS[conda_env]="$(conda_env_value "$2")" || exit 1; shift ;;
-      --env-setup)       val "$1" "${2:-}" "a command"; ANS[env_setup]="$2"; shift ;;
-      --conda-mode)      val "$1" "${2:-}"; ANS[conda_mode]="$(pick_word "$1" "$2" ro=ro rw=rw)" || exit 1; shift ;;
       --siblings)        val "$1" "${2:-}" "all, none or repo names"; ANS[siblings]="$2"; shift ;;
       --data)            val "$1" "${2:-}" "a folder"; A_DATA+=("$(dir_value "$1" "$2")") || exit 1; shift ;;
       --rw)              val "$1" "${2:-}" "a folder"; A_RW+=("$(dir_value "$1" "$2")") || exit 1; shift ;;
@@ -194,17 +178,6 @@ save_answers() {
     [ "${ANS[telegram]:-}" != yes ] || tg_wanted || tg_setup  # what devbox tg setup does, unless done
   fi
   [[ " ${DEVBOX_ASKED:-} " != *" project "* ]] || { [ $CHANGED = 1 ]; return; }
-  if [ "${ANS[conda_env]:-}" = new ] || { [ -n "${ANS[env_setup]+x}" ] && [ -z "${ANS[conda_env]+x}" ]; }; then
-    v="$HOME/.devbox/envs/$(basename "$PROJECT")/env"
-    [ "$v" = "$CONDA_ENV" ] || conf_put CONDA_ENV "$(printf 'CONDA_ENV=%q' "$v")"
-    v="${ANS[env_setup]:-${ENV_SETUP:-$(w_setup_guess)}}"
-    [ "$v" = "$ENV_SETUP" ] || conf_put ENV_SETUP "$(printf 'ENV_SETUP=%q' "$v")"
-  elif [ -n "${ANS[conda_env]+x}" ]; then   # an existing env, or none: nothing to build
-    v="${ANS[conda_env]}"; [ "$v" != none ] || v=""
-    [ "$v" = "$CONDA_ENV" ] || conf_put CONDA_ENV "$(printf 'CONDA_ENV=%q' "$v")"
-    [ -z "$ENV_SETUP" ] || conf_put ENV_SETUP "ENV_SETUP=''"
-  fi
-  [ -z "${ANS[conda_mode]+x}" ] || [ "${ANS[conda_mode]}" = "$CONDA_MODE" ] || conf_put CONDA_MODE "CONDA_MODE=${ANS[conda_mode]}"
   [ -z "${ANS[siblings]+x}" ] || mapfile -t sib < <(w_siblings "${ANS[siblings]}")
   conf_add RO_MOUNTS "${sib[@]}" "${A_DATA[@]}"
   conf_add RW_MOUNTS "${A_RW[@]}"

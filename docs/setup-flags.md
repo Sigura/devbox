@@ -19,9 +19,7 @@ same flags, one line each.
 | Build the image now | — (`-y`: yes; `up` builds it anyway) | yes | — |
 | Claude login for containers (`later` = `/login` on first attach; needed for Telegram, and the default once Telegram is set up) | `--login token\|later` | yes | `devbox login` |
 | Set up Telegram | `--telegram yes\|no` | yes | `devbox tg setup` |
-| Kind of project: `ml` builds an env without asking; a role in `ROLE_TEMPLATES` also gets its agent template in an empty folder | `--role ml\|none\|…` | only with `ROLE_TEMPLATES` set, in an empty folder (default `ml`); other roles skip the env and samples questions | `ROLE`, project |
-| Python env | `--conda-env new\|none\|PATH` (new: built in a container from the project's files with devbox's own conda; none: the image's Python; PATH: an env or venv folder, not one of your own conda's), `--env-setup CMD` (the build command; implies new) | no: role `ml` `new`, other roles `none` | `CONDA_ENV`, `ENV_SETUP`, project |
-| Can Claude install into it | `--conda-mode rw\|ro` | yes (default `rw`) | `CONDA_MODE`, project |
+| Kind of project: `ml` gets conda and a project env, installed by the container (writable for Claude); a role in `ROLE_TEMPLATES` also gets its agent template in an empty folder | `--role ml\|none\|…` | only with `ROLE_TEMPLATES` set, in an empty folder (default `ml`); other roles get no conda and skip the samples question | `ROLE`, project |
 | Folders next to the project, hidden ones too, not credentials or history (read-only) | `--siblings all\|none\|ml2cv,weights` (`all`: only the git repos) | yes | `RO_MOUNTS`, project |
 | Data folders (read-only) | `--data DIR` (repeatable) | no menu: flag only | `RO_MOUNTS`, project |
 | Another read-only folder | `--data DIR` | no | `RO_MOUNTS`, project |
@@ -34,7 +32,7 @@ same flags, one line each.
 
 The first run with nothing asked:
 ```bash
-devbox up -y --gpus device=1 --data /mnt/ml2datasets/diseases --conda-env new --login later --telegram no
+devbox up -y --gpus device=1 --data /mnt/ml2datasets/diseases --login later --telegram no
 ```
 
 **Changing an answer later.** Give the same flag to `devbox up` (or `devbox restart`). devbox saves

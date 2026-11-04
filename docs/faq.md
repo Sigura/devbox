@@ -249,5 +249,5 @@ itself, read-only, except credentials and files that seem to set a secret; `devb
 A path built from a variable (`source $ZSH_CUSTOM/x`) still needs a `DOTFILES` entry.
 
 *My conda env is active on the host; is it used in the container?* No. Your own conda is never
-mounted or run; the container uses devbox's conda and the project's env (`CONDA_ENV`), or the
-image's Python.
+mounted or run. Role `ml` projects get their own conda, installed by the container into a Docker
+volume ([Project env](env.md)); other roles use the image's Python.

@@ -66,29 +66,13 @@ w_array() {  # w_array NAME item... → NAME=( 'item' ... ) quoted for bash
   printf '%s=(' "$name"; [ $# -eq 0 ] || printf ' %q' "$@"; printf ' )\n'
 }
 
-# Build command for a new project env, from the files the project has (edited in the menu).
-w_setup_guess() {
-  local c f py
-  # uv projects: a lock file, or a Makefile that makes its venv with uv (ml2modules: make setup)
-  if [ -f "$PROJECT/uv.lock" ]; then
-    printf '%s' 'UV_PROJECT_ENVIRONMENT="$DEVBOX_ENV" uv sync --frozen --all-extras'; return
-  elif grep -qsE '^\s+uv venv' "$PROJECT/Makefile"; then
-    py="$(grep -soE 'uv venv +(-p|--python)[ =]*[0-9.]+' "$PROJECT/Makefile" | grep -oE '[0-9.]+$' | head -1)"
-    c="uv venv ${py:+-p $py }\"\$DEVBOX_ENV\" && uv pip install -p \"\$DEVBOX_ENV/bin/python\" -e "
-    if grep -qsF '.[dev]' "$PROJECT/Makefile"; then c+='".[dev]"'; else c+=.; fi
-    printf '%s' "$c"; return
-  fi
-  if [ -f "$PROJECT/environment.yaml" ] || [ -f "$PROJECT/environment.yml" ]; then
-    f=environment.yaml; [ -f "$PROJECT/$f" ] || f=environment.yml
-    c="conda env create -p \"\$DEVBOX_ENV\" -f $f"
-  else
-    c="conda create -y -p \"\$DEVBOX_ENV\" python pip"
-  fi
-  for f in requirements-dev.txt requirements.txt; do
-    [ -f "$PROJECT/$f" ] && { c+=" && \"\$DEVBOX_ENV/bin/pip\" install -r $f"; printf '%s' "$c"; return; }
+# What devbox-conda (conda.sh) makes the env from, for the note.
+w_conda_deps() {
+  local f out=""
+  for f in environment.yml environment.yaml requirements-dev.txt requirements.txt pyproject.toml setup.py; do
+    [ ! -f "$PROJECT/$f" ] || out+="${out:+ }$f"
   done
-  if [ -f "$PROJECT/setup.py" ] || [ -f "$PROJECT/pyproject.toml" ]; then c+=" && \"\$DEVBOX_ENV/bin/pip\" install -e ."; fi
-  printf '%s' "$c"
+  echo "${out:-python + pip}"
 }
 
 # Extra hosts for the network allowlist, suggested from what the project's tracked files use
@@ -346,50 +330,14 @@ wizard_project() {
     role="$(w_pick "The folder is empty. Agent setup to start with (.claude/ hooks, skills, settings from the role's template):" "$rdef" "${roles[@]}")"
     ROLE="$role"
   fi
-  [ -z "$ROLE_GIVEN" ] || role="$ROLE"   # --role: kept, it also decides the conda env below
+  [ -z "$ROLE_GIVEN" ] || role="$ROLE"   # --role: kept, it also decides conda below
   [ -n "$role" ] || [ "$ROLE" = ml ] || role="$ROLE"   # a role set before survives a re-init
 
-  # Every conda env is built with devbox's own conda (~/.devbox/conda, installed on the first build
-  # that needs it); the host's conda and its envs are never used.
-  local env="" cmode="$CONDA_MODE" setup="" deps new path conda_note=""
-  deps="$(env_files)"
-  new="a new env for this project, built in a container from: ${deps:-python + pip}"
-  path="$HOME/.devbox/envs/$(basename "$PROJECT")/env"
-  conda_ready || conda_note="  devbox installs its own conda (Miniforge) into a docker volume first, once for this machine (nothing on the host; your own conda isn't used)."
-  if w_flag conda_env || w_flag env_setup; then
-    env="${ANS[conda_env]:-new}"
-    case "$env" in
-      new)  env="$path"; setup="${ANS[env_setup]:-$(w_setup_guess)}" ;;
-      none) env="" ;;
-    esac
-  elif [ "$ROLE" = ml ] && ! w_asks advanced; then
-    # Role ml: the project's own env, built on the first up.
-    env="$path"; setup="$(w_setup_guess)"
-    w_note "Role ml: an env for the project at $env, built on the first devbox up from: ${deps:-python + pip}"
-    w_note "  ($setup; --conda-env none for no env, --advanced asks)"
-  elif [ "$ROLE" != ml ] && ! w_asks advanced; then
-    w_note "Role ${ROLE:-none}: no Python env, the image's Python (--conda-env new builds one, --advanced asks)"
-  elif w_asks; then
-    # The project's own env is the default when it lists its deps.
-    case "$(w_pick "Python env inside the container:" "$([ -n "$deps" ] && echo 1 || echo 2)" "$new" \
-        "none: the image's Python (a .venv you make in the project works too)")" in
-      none*) ;;
-      *) env="$path"
-         w_note "It is built at $env by a container with the network allowlist, so install scripts"
-         w_note "never run on the host. devbox up/job rebuild it when these files change: $ENV_SETUP_FILES"
-         setup="$(w_ask 'Command that builds it ($DEVBOX_ENV is the env path)' "$(w_setup_guess)")" ;;
-    esac
-  fi
-  [[ $setup != *conda* ]] || [ -z "$conda_note" ] || w_note "$conda_note"
-  if [ -n "$env" ]; then
-    if w_flag conda_mode; then cmode="${ANS[conda_mode]}"
-    elif w_asks; then
-      case "$(w_pick "Can Claude install packages into $(basename "$env")?" "$([ "$CONDA_MODE" = ro ] && echo 2 || echo 1)" \
-          "yes, writable (recommended; only its docker volume${setup:+, gone on a rebuild, so lasting deps go in the project files})" "no, read-only")" in
-        yes*) cmode=rw ;;
-        *)    cmode=ro ;;
-      esac
-    fi
+  if [ "$ROLE" = ml ]; then
+    w_note "Role ml: the first devbox up installs conda (Miniforge) and a project env in the container, from: $(w_conda_deps)"
+    w_note "  (a docker volume of the project's, writable by Claude; nothing on the host)"
+  else
+    w_note "Role ${ROLE:-none}: no conda; the image's python3 and uv (--role ml for conda)"
   fi
 
   local ro=() rw=()
@@ -450,8 +398,6 @@ wizard_project() {
   out="$(
     echo "# devbox settings for this project (devbox init). Plain bash; see devbox.conf.example."
     [ -z "$role" ] || echo "ROLE=$role"
-    [ -z "$env" ] || { printf 'CONDA_ENV=%q\n' "$env"; echo "CONDA_MODE=$cmode"; }
-    [ -z "$setup" ] || printf 'ENV_SETUP=%q\n' "$setup"
     w_array RO_MOUNTS "${ro[@]}"
     w_array RW_MOUNTS "${rw[@]}"
     if [ ${#samples[@]} -gt 0 ]; then

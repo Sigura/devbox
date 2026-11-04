@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # Every interactive shell (tmux windows, `devbox sh`, `devbox run`, VS Code terminals) gets the
-# mounted host conda env. Sourced from /etc/profile.d and /etc/bash.bashrc (bash), /etc/zsh/zprofile
+# project's conda env (ROLE=ml). Sourced from /etc/profile.d and /etc/bash.bashrc (bash), /etc/zsh/zprofile
 # and /etc/zsh/zshrc (zsh); once per shell. Your own ~/.bashrc / ~/.zshrc (DOTFILES) run after it.
 [ -n "${__devbox_profiled:-}" ] && return 0
 __devbox_profiled=1
@@ -15,10 +15,8 @@ export CONDA_AUTO_ACTIVATE=false DISABLE_AUTO_UPDATE=true
 if [ -n "${DEVBOX_CONDA_ROOT:-}" ] && [ -f "$DEVBOX_CONDA_ROOT/etc/profile.d/conda.sh" ]; then
   . "$DEVBOX_CONDA_ROOT/etc/profile.d/conda.sh"
 fi
-# The env is a venv (ENV_SETUP with uv venv) or a conda env.
-if [ -f "${DEVBOX_CONDA_ENV:-}/pyvenv.cfg" ]; then
-  VIRTUAL_ENV_DISABLE_PROMPT=1 . "$DEVBOX_CONDA_ENV/bin/activate"
-elif [ -d "${DEVBOX_CONDA_ENV:-/nonexistent}" ] && command -v conda >/dev/null; then   # a failed build may leave none
+# ROLE=ml: the project env, once devbox-conda has made it (first start).
+if [ -d "${DEVBOX_CONDA_ENV:-/nonexistent}/conda-meta" ] && command -v conda >/dev/null; then
   conda activate "$DEVBOX_CONDA_ENV"
 fi
 [ -n "${DEVBOX_PROJECT:-}" ] && [ "$PWD" = "$HOME" ] && { cd "$DEVBOX_PROJECT" || true; }

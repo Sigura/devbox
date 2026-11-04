@@ -13,15 +13,18 @@ args=()
 # shellcheck disable=SC2206  # flags are simple words, split on purpose
 args+=(${DEVBOX_CLAUDE_ARGS:-} ${DEVBOX_RESUME:-})
 # Container defaults for Claude (devbox-rules.md); project and user CLAUDE.md take precedence.
+# Read when window 0 starts Claude, after the conda install below may have added to it.
 rules="${DEVBOX_RULES:-/etc/devbox/CLAUDE.md}"
-# The env build failed (env_failed): Claude is the one to fix it.
-if [ -n "${DEVBOX_ENV_FAILED:-}" ]; then
-  { [ ! -f "$rules" ] || cat "$rules"
-    echo "- The project env's build failed (ENV_SETUP, log: $DEVBOX_ENV_FAILED), so the env may be missing or partial. Tell the user, read the log and fix it: install into the env, and put lasting deps in the project's files."
-  } > /tmp/devbox-rules.md
-  rules=/tmp/devbox-rules.md
+if [ "$rules" != none ] && [ -f "$rules" ]; then cp "$rules" /tmp/devbox-rules.md; else : > /tmp/devbox-rules.md; fi
+rules=/tmp/devbox-rules.md
+# ROLE=ml: conda and the project env, installed on the first start by devbox-conda in window 0 before
+# Claude, so attach shows it. A failed install doesn't stop Claude: it is told, and can fix it.
+pre=""
+if [ -n "${DEVBOX_CONDA_ROOT:-}" ] && { [ ! -x "$DEVBOX_CONDA_ENV/bin/python" ] || [ ! -f "$DEVBOX_PROJECT/.devbox/conda-env.sha256" ]; }; then
+  log="$DEVBOX_PROJECT/.devbox/logs/conda-$(date +%Y%m%d-%H%M%S).log"; mkdir -p "${log%/*}"
+  note="- Installing conda and the project env (devbox-conda install) failed (log: $log), so they may be missing or partial. Tell the user, read the log and fix it; devbox-conda install tries again, and lasting deps go in the project's files."
+  pre="set -o pipefail; devbox-conda install 2>&1 | tee $(printf '%q' "$log") || echo $(printf '%q' "$note") >> $rules; set +o pipefail; . /etc/profile.d/devbox.sh; "
 fi
-[ "$rules" != none ] && [ -f "$rules" ] && args+=(--append-system-prompt "$(cat "$rules")")
 # GH_PR=on: devbox-gh, PRs through the host's server (gh-mcp.py). Last: --mcp-config takes several values.
 if [ -n "${DEVBOX_GH_SOCK:-}" ]; then
   jq -n --arg s "$DEVBOX_GH_SOCK" '{mcpServers: {"devbox-gh": {command: "devbox-gh-mcp", args: ["bridge", $s]}}}' > /tmp/devbox-gh-mcp.json
@@ -33,11 +36,11 @@ fi
 
 # AGENT=opencode: OpenCode in window 0 instead of Claude Code, configured by devbox-opencode-config.
 if [ "${DEVBOX_AGENT:-claude}" = opencode ]; then
-  OPENCODE_CONFIG_CONTENT="$(DEVBOX_RULES="$rules" devbox-opencode-config)"; export OPENCODE_CONFIG_CONTENT
+  OPENCODE_CONFIG_CONTENT="$(DEVBOX_RULES="$([ -s "$rules" ] && echo "$rules" || echo none)" devbox-opencode-config)"; export OPENCODE_CONFIG_CONTENT
   oc=()
   case "${DEVBOX_RESUME:-}" in --continue) oc=(--continue) ;; --resume\ *) oc=(--session "${DEVBOX_RESUME#--resume }") ;; esac
   tmux new-session -d -s claude -n opencode -c "$DEVBOX_PROJECT" bash -c \
-    "opencode $(printf '%q ' "${oc[@]}"); echo 'opencode stopped; this is a shell'; exec $(printf '%q' "$SHELL") -l"
+    "${pre}opencode $(printf '%q ' "${oc[@]}"); echo 'opencode stopped; this is a shell'; exec $(printf '%q' "$SHELL") -l"
   while tmux has-session -t claude 2>/dev/null; do sleep 10; done
   exit 0
 fi
@@ -71,6 +74,6 @@ TG_MCP_ON='if (.disabledMcpServers | type) == "array" then .disabledMcpServers -
 
 # Window 0 runs under bash whatever the login shell (several args: tmux execs them directly).
 tmux new-session -d -s claude -n claude -c "$DEVBOX_PROJECT" bash -c \
-  "SHELL=$(printf '%q' "$claude_shell") tg-claude.sh $(printf '%q ' "${args[@]}"); echo 'claude stopped; this is a shell'; exec $(printf '%q' "$SHELL") -l"
+  "${pre}r=(); [ ! -s $rules ] || r=(--append-system-prompt \"\$(cat $rules)\"); SHELL=$(printf '%q' "$claude_shell") tg-claude.sh $(printf '%q ' "${args[@]}")\"\${r[@]}\"; echo 'claude stopped; this is a shell'; exec $(printf '%q' "$SHELL") -l"
 
 while tmux has-session -t claude 2>/dev/null; do sleep 10; done
