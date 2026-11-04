@@ -72,8 +72,9 @@ doesn't see your tmux session (`no sessions`). devbox's own commands pass `-u`.
 *`devbox up` in a new project, and Claude asks for `/login` again. Why not the host's session?* By
 design: containers keep history, sessions and login apart from the host (`CLAUDE_HOME`). With
 `devbox` (`--claude-home shared`) one `/login` serves every container; with `container` each container
-needs its own; with `host` they share `~/.claude`, your login and your history. `devbox up` says so
-before Claude asks. Change it with `devbox up --claude-home shared`.
+needs its own; with `host` they share `~/.claude`, your login and your history. When the host is
+logged in, `devbox up` copies its login into a Claude home that has none, so Claude asks only when
+neither has one; `devbox up` says so before Claude asks. Change it with `devbox up --claude-home shared`.
 
 *Claude asks for `/login` on every start.* The `devbox login` token (`~/.config/devbox/claude.env`)
 is passed to every container as `CLAUDE_CODE_OAUTH_TOKEN`, which wins over a `/login`. Remove the
@@ -93,8 +94,10 @@ which matters for what the organization allows (channels, below).
 
 *My personal account on the host, the company's in containers: do they clash?* Not by default.
 `CLAUDE_HOME=devbox` (one login for all containers) and `container` (one per container) keep the
-containers' login apart from the host's `~/.claude`. Only `CLAUDE_HOME=host` shares it, and then a
-`/login` on either side replaces the other's.
+containers' login apart from the host's `~/.claude`. The first `devbox up` starts them from a copy
+of the host's login; a `/login` in a container then replaces only that copy, and `devbox login
+--from-host` copies the host's again. Only `CLAUDE_HOME=host` shares it, and then a `/login` on
+either side replaces the other's.
 
 *Why isn't there a "trust this folder?" question?* The container marks its own project folder
 trusted at start: the container is the sandbox, and nobody is at the prompt when it starts.

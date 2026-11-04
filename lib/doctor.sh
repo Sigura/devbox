@@ -270,6 +270,7 @@ doctor() {
       d_note "Claude login: token from devbox login, which overrides the /login made in the container ($(claude_home)): rm $CLAUDE_LOGIN_ENV and devbox restart to use that login"
     else d_ok "Claude login: token from devbox login ($CLAUDE_LOGIN_ENV)"; fi
   elif [ -s "$(claude_home)/.credentials.json" ]; then d_ok "Claude login: logged in inside a container ($(claude_home))"
+  elif [ -s "$HOME/.claude/.credentials.json" ]; then d_ok "Claude login: devbox up copies the host's (~/.claude) into $(claude_home)"
   else d_fail "Claude login: none for containers (CLAUDE_HOME=$CLAUDE_HOME): devbox login"; fi
   # Which account each side uses (the host's can be personal, the containers' the company's): the
   # email /login recorded in .oauthAccount, nothing else (the credentials are in .credentials.json).

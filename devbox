@@ -12,6 +12,8 @@
 #   devbox login                                    long-lived Claude login for containers (claude setup-token);
 #                                                   not with Telegram: it keeps channels off and overrides
 #                                                   /login (there: /login in the attached Claude, once per machine)
+#   devbox login --from-host                        copy the host's Claude login (~/.claude) over the containers';
+#                                                   the first up copies it on its own when they have none
 #   devbox doctor                                   what a first run needs: docker, image vs this checkout, Claude login,
 #                                                   Telegram, network, conda env, mounts, GPUs; each FAIL says the fix.
 #                                                   Also (info): the Claude account (email) on the host and in
@@ -436,7 +438,11 @@ case "$cmd" in
              echo "devbox: settings changed, so restarting $NAME to apply them (Claude continues)" >&2
              exec "$SELF" ${SESSION:+-s "$SESSION"} restart
            fi ;;
-  login)   claude_login ;;
+  login)   case "${1:-}" in
+             "") claude_login ;;
+             --from-host) claude_login_from_host ;;
+             *) die "usage: devbox login [--from-host]" ;;
+           esac ;;
   version) echo "devbox $(git -C "$DEVBOX_DIR" log -1 --format='%h %cs' 2>/dev/null || echo '(not a git clone)') in $DEVBOX_DIR"
            if ! docker_check; then echo "image: can't tell ($DOCKER_ERR)"
            elif ! docker image inspect "$IMAGE" >/dev/null 2>&1; then echo "image: $IMAGE not built yet (devbox build)"

@@ -8,7 +8,11 @@
 
 Outside `host` mode, these stay shared from `~/.claude`: settings and hooks, your CLAUDE.md,
 plugins, agents, commands, skills and scripts (read-only), plus the Telegram state (writable,
-so one bot serves everyone). To log in once for every container, run **`devbox login`**: it runs
+so one bot serves everyone). A Claude home with no login starts from a copy of the host's
+(`~/.claude/.credentials.json`, if you are logged in there); a `/login` in the container later
+replaces only that copy and is kept. **`devbox login --from-host`** copies the host's login over it
+again when you want that; it changes nothing when the host has no login, and never writes to the
+host. To log in once for every container, run **`devbox login`**: it runs
 `claude setup-token` and stores the long-lived token in `~/.config/devbox/claude.env` (mode 600).
 The first-run menus offer it.
 

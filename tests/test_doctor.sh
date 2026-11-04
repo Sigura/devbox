@@ -63,6 +63,9 @@ has "docker API: laptop check" "$out" "info docker API 1.47 here (a laptop's cli
 has "image matches" "$out" "ok   image devbox-claude:latest matches"
 has "project settings" "$out" "ok   project settings: .devbox.conf"
 has "login missing" "$out" "FAIL Claude login: none for containers (CLAUDE_HOME=devbox): devbox login"
+mkdir -p "$HOME/.claude"; echo '{}' > "$HOME/.claude/.credentials.json"
+has "login: the host's copied on up" "$("$DEVBOX" doctor 2>&1 || true)" "ok   Claude login: devbox up copies the host's (~/.claude)"
+rm "$HOME/.claude/.credentials.json"
 has "telegram optional" "$out" "Telegram: not set up (optional)"
 has "conda: ROLE=ml, not installed yet" "$out" "--   conda: not installed yet"
 eq "GPUS=none: no GPU check" "$(grep -c GPUs <<<"$out" || true)" 0

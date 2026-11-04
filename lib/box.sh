@@ -51,7 +51,7 @@ claude_mounts() {
       ro=""; [ "$PROTECT_HOST" = 1 ] && ro=":ro"
       [ -e "$HOME/.claude/$item" ] && a+=(-v "$HOME/.claude/$item:$HOME/.claude/$item$ro")
     done
-    [ -f "$CLAUDE_LOGIN_ENV" ] && a+=(--env-file "$CLAUDE_LOGIN_ENV")
+    if [ -f "$CLAUDE_LOGIN_ENV" ]; then a+=(--env-file "$CLAUDE_LOGIN_ENV"); else claude_seed "$ch"; fi
   fi
   [ -d "$HOME/.claude/plugins" ] || return 0
   if [ "$PROTECT_HOST" = 1 ] && [ "$PROTECT_PLUGINS" = 1 ]; then
@@ -68,6 +68,24 @@ claude_mounts() {
   elif [ "$CLAUDE_HOME" != host ]; then
     a+=(-v "$HOME/.claude/plugins:$HOME/.claude/plugins")
   fi
+}
+
+# A Claude home without a login starts from a copy of the host's. It only fills a missing file, so a
+# /login made in the container later stays. Nothing is written to the host.
+claude_seed() {
+  local src="$HOME/.claude/.credentials.json"
+  [ "$AGENT" = claude ] && [ ! -s "$1/.credentials.json" ] && [ -s "$src" ] || return 0
+  install -m 600 "$src" "$1/.credentials.json"
+  echo "devbox: copied the host's Claude login into $1; a /login in the container replaces only that copy" >&2
+}
+claude_login_from_host() {
+  local src="$HOME/.claude/.credentials.json" ch
+  [ "$CLAUDE_HOME" != host ] || die "login --from-host: CLAUDE_HOME=host already uses ~/.claude"
+  [ -s "$src" ] || die "login --from-host: no Claude login on the host ($src): /login in devbox attach instead"
+  ch="$(claude_home)"; mkdir -p "$ch"
+  install -m 600 "$src" "$ch/.credentials.json"
+  echo "devbox: copied the host's Claude login into $ch; running containers use it after devbox restart" >&2
+  [ ! -f "$CLAUDE_LOGIN_ENV" ] || echo "devbox: the devbox login token ($CLAUDE_LOGIN_ENV) still wins over it: rm it to use this login" >&2
 }
 
 # Long-lived login for containers (CLAUDE_HOME devbox/container): `claude setup-token` in a one-off

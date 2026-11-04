@@ -150,6 +150,25 @@ touch "$HOME/.claude-devbox/proj/.x"; echo '{}' > "$HOME/.claude-devbox/proj/.cr
 eq "login note: none when logged in" "$("$DEVBOX" up 2>&1 | grep -c 'will ask for /login' || true)" 0
 sed -i '/^CLAUDE_HOME=/d' .devbox.conf
 
+# The host's login: copied into a Claude home that has none, a container /login kept, --from-host on request.
+host_cred="$HOME/.claude/.credentials.json"; box_cred="$HOME/.claude-devbox/shared/.credentials.json"
+mkdir -p "$HOME/.claude"; echo '{"host":1}' > "$host_cred"; rm -f "$box_cred"
+out="$("$DEVBOX" up 2>&1)"; has "login seed: copied" "$out" "copied the host's Claude login into $HOME/.claude-devbox/shared"
+eq "login seed: the host's" "$(cat "$box_cred")" '{"host":1}'
+eq "login seed: mode 600" "$(stat -c %a "$box_cred")" 600
+eq "login seed: no /login note" "$(grep -c 'will ask for /login' <<<"$out" || true)" 0
+echo '{"container":1}' > "$box_cred"; "$DEVBOX" up >/dev/null 2>&1
+eq "login seed: a container /login is kept" "$(cat "$box_cred")" '{"container":1}'
+eq "login seed: host untouched" "$(cat "$host_cred")" '{"host":1}'
+"$DEVBOX" login --from-host 2>/dev/null
+eq "login --from-host: the host's again" "$(cat "$box_cred")" '{"host":1}'
+echo '{"container":1}' > "$box_cred"; rm "$host_cred"
+has "login --from-host: none on the host" "$("$DEVBOX" login --from-host 2>&1 || true)" "no Claude login on the host"
+eq "login --from-host: container's kept" "$(cat "$box_cred")" '{"container":1}'
+eq "login --from-host: nothing written to the host" "$([ -e "$host_cred" ] && echo yes || echo no)" no
+has "login: bad option" "$("$DEVBOX" login --foo 2>&1 || true)" "usage: devbox login [--from-host]"
+rm -f "$box_cred"
+
 # help works anywhere; a typo is an error with the list, not a silent `up`.
 out="$(cd / && "$DEVBOX" help)" && ok "help exits 0" || fail "help exits 0"
 has "help lists commands" "$out" "devbox tg setup"
