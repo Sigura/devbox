@@ -22,6 +22,7 @@ case "$1" in
     case "$3" in
       *'"devbox.project"'*) echo "${PROJ[$last]}" ;;
       *'"devbox.session"'*) echo "${SESS[$last]}" ;;
+      *'"devbox.conf"'*) echo "${STUB_CONF_SUM:-}" ;;
       *'"devbox"'*) [ "$last" = postgres ] || echo 1 ;;
       *State.Running*) echo "${RUN[$last]}" ;;
       *State.Status*) [ "${RUN[$last]}" = true ] && echo running || echo exited ;;
@@ -100,6 +101,18 @@ has "attach: starts a stopped box" "$out" "beta-exp is not running; starting it"
 has "attach: tmux as your uid" "$(cat "$STUB_LOG")" "docker exec -u $(id -u):$(id -g) -it beta-exp tmux attach -t claude"
 : > "$STUB_LOG"; out="$("$DEVBOX" -n alpha up 2>&1 </dev/null || true)"
 eq "up: a running box is not remade" "$(grep -c '^docker rm' "$STUB_LOG" || true)" 0
+has "up: settings changed since a running box was made" "$out" "the settings changed since alpha was made: devbox restart applies them"
+sum() { local f; for f in "$HOME/.config/devbox/default.conf" "$1/.devbox.conf"; do [ ! -f "$f" ] || cat "$f"; done | cksum; }
+out="$(STUB_CONF_SUM="$(sum "$T/alpha")" "$DEVBOX" -n alpha up 2>&1 </dev/null || true)"
+eq "up: same settings, no notice" "$(grep -c 'settings changed' <<<"$out" || true)" 0
+
+# A new container: .devbox.conf (made if missing) is read-only inside, and its settings are labelled.
+mkdir -p "$T/gamma"; (cd "$T/gamma" && git init -q)
+: > "$STUB_LOG"; (cd "$T/gamma" && "$DEVBOX" up >/dev/null 2>&1 </dev/null || true)
+run="$(grep '^docker run -d --name gamma ' "$STUB_LOG")"
+[ -f "$T/gamma/.devbox.conf" ] && ok "up: .devbox.conf made before the mount" || fail "up: .devbox.conf made before the mount"
+has "up: .devbox.conf read-only" "$run" "-v $T/gamma/.devbox.conf:$T/gamma/.devbox.conf:ro"
+has "up: settings labelled" "$run" "--label devbox.conf=$(sum "$T/gamma")"
 
 # reset: this project's containers (by label), conda volume, settings, logs and samples; nothing else.
 cd "$T/alpha" || exit 1

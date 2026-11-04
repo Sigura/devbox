@@ -138,8 +138,10 @@ box_args() {
   for m in "${RO_MOUNTS[@]}"; do [ -e "$m" ] || die "missing $m"; a+=(-v "$m:$m:ro"); done
   for m in "${RW_MOUNTS[@]}"; do [ -e "$m" ] || die "missing $m"; a+=(-v "$m:$m"); done
   if [ "$PROTECT_HOST" = 1 ]; then
-    # Git files the container could edit that later execute on the host outside the sandbox.
-    for m in "$PROJECT/.git/hooks" "$PROJECT/.git/config"; do
+    # Files the container could edit that later execute on the host outside the sandbox. devbox
+    # sources .devbox.conf, so it must exist before the mount, or the container could create it.
+    [ -e "$PROJECT/.devbox.conf" ] || { echo "# devbox settings for this project: devbox init" > "$PROJECT/.devbox.conf"; conf_exclude; }
+    for m in "$PROJECT/.git/hooks" "$PROJECT/.git/config" "$PROJECT/.devbox.conf"; do
       [ -e "$m" ] && a+=(-v "$m:$m:ro")
     done
   fi
@@ -340,6 +342,9 @@ conda_stale() {
   [ "$v" != "$(if conda_on; then conda_vol; fi)" ]
 }
 
+# The settings files (.devbox.conf, ~/.config/devbox/default.conf) changed since the container was made → 0.
+conf_stale() { [ "$(label "$NAME" devbox.conf)" != "$(conf_sum)" ]; }
+
 up() {
   [ ${#REST[@]} -eq 0 ] || die "$cmd: unexpected ${REST[*]}"
   in_project
@@ -362,7 +367,8 @@ up() {
     if [ "$(docker inspect -f '{{.Image}}' "$NAME")" != "$(docker image inspect -f '{{.Id}}' "$IMAGE")" ]; then why="an older image"
     elif [ "${fw:-0}" != "$FIREWALL" ]; then why="FIREWALL=${fw:-0} (now $FIREWALL)"
     elif [ "$(agent_of "$NAME")" != "$AGENT" ]; then why="AGENT=$(agent_of "$NAME") (now $AGENT)"
-    elif gh_missing; then why="no devbox-gh (now GH_PR=on)"; fi
+    elif gh_missing; then why="no devbox-gh (now GH_PR=on)"
+    elif conf_stale; then why="older settings"; fi
     if [ -n "$why" ]; then
       echo "devbox: $NAME was made with $why: making it again (Claude continues)" >&2
       docker rm -f "$NAME" >/dev/null; resume="${RESUME:---continue}"
@@ -373,6 +379,7 @@ up() {
     running || docker start "$NAME" >/dev/null
     ! gh_missing || echo "devbox: GH_PR=on, but $NAME was made without devbox-gh: devbox ${SESSION:+-s $SESSION }restart gives it (Claude continues)" >&2
     [ "$(agent_of "$NAME")" = "$AGENT" ] || echo "devbox: $NAME runs AGENT=$(agent_of "$NAME"), the settings say $AGENT: devbox restart applies it" >&2
+    ! conf_stale || echo "devbox: the settings changed since $NAME was made: devbox ${SESSION:+-s $SESSION }restart applies them (Claude continues)" >&2
     update_notice
     echo "devbox: $NAME is up — devbox ${SESSION:+-s $SESSION }attach"; return
   fi
@@ -390,6 +397,7 @@ up() {
     --mount "type=bind,src=$LIVE_DIR,dst=/mnt/devbox,bind-propagation=rslave")
   [ "$AGENT" != opencode ] || ALLOW_DOMAINS+=" opencode.ai models.dev registry.npmjs.org"   # its model list, provider packages
   box_args claude "$NAME"
+  a+=(--label devbox.conf="$(conf_sum)")   # after box_args, which may create .devbox.conf
   [ -z "$BASH_MAX_OUTPUT" ] || a+=(-e BASH_MAX_OUTPUT_LENGTH="$BASH_MAX_OUTPUT")
   local p; for p in "${PORTS[@]}"; do a+=(-p "$p"); done
   claude_mounts

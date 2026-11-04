@@ -89,7 +89,7 @@ Install: see the [README](../README.md#quick-start).
 
 ### 3.3 Changing mounts/links while the container runs
 Docker can't add mounts to a running container. Two options:
-- **Planned mounts**: edit `.devbox.conf`, then `devbox restart`. The container is recreated and claude starts with `--continue`, so the conversation is kept (it lives in `~/.claude`) and you lose ~5 s. This is the normal path.
+- **Planned mounts**: edit `.devbox.conf` on the host, then `devbox restart` (`devbox up` says so when the settings changed since the container was made). The container is recreated and claude starts with `--continue`, so the conversation is kept (it lives in `~/.claude`) and you lose ~5 s. This is the normal path.
 - **Ad-hoc mounts**: `devbox mount /mnt/other/dataset`. On the host it `sudo mount --bind`s into `~/.devbox/mounts/<container>/`, which is mounted with `rslave` propagation, so it appears live at `/mnt/devbox/dataset` (ro by default). The catch: it's not at the original path, so absolute symlinks into it won't resolve. Use `devbox umount dataset` to remove it.
 - **Symlinks**: point them only at paths that are mounted at the same path. A symlink to an unmounted path is dangling inside, and that's the intended isolation.
 
@@ -161,6 +161,7 @@ Escape vectors that remain, and the mitigation for each:
 
 1. **Code that later runs on the host.** The project is rw, so anything Claude writes there can execute when *you* run it on the host:
    - `.git/hooks/*`, and `.git/config` (`core.hooksPath`, `core.fsmonitor` run commands): these are mounted **ro** (`PROTECT_HOST=1`).
+   - `.devbox.conf`: `devbox` sources it on the host, and it sets mounts and the firewall, so it is mounted **ro** too (`PROTECT_HOST=1`; made first if missing, so the container can't create it). Change settings on the host.
    - `~/.claude/settings.json` hooks, `~/.claude/hooks/`, `~/.claude/scripts/` and `~/.claude/plugins/` (`PROTECT_PLUGINS`): run by your host claude unsandboxed, so they're mounted **ro**. Side effect: `/plugin install`, plugin updates, `tg-patch.sh` and settings changes must be made on the host.
    - Makefile, `scripts/*.sh`, `.envrc`, notebooks: visible in `git diff`. Review the diff before running anything on the host. Prefer to run project code *in the devbox* (`devbox sh`).
 2. **Claude home.** By default (`CLAUDE_HOME=devbox`) containers keep history, sessions and login in `~/.claude-devbox/shared`, apart from the host, so a folder's host and container sessions don't mix. Settings, hooks, your CLAUDE.md, plugins and scripts are shared read-only, and the Telegram state is shared writable. `container` gives each container its own home; `host` shares `~/.claude` as before. `devbox login` stores a long-lived `claude setup-token` token in `~/.config/devbox/claude.env`. Docker-group members can read it through `docker inspect`, like any env var.
