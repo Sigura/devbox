@@ -10,8 +10,14 @@ cd "$DEVBOX_PROJECT"
 
 args=()
 [ -n "${DEVBOX_TG_BOT:-}" ] && args+=(-s "$DEVBOX_TG_BOT")
+# restart/upgrade pass --continue, but with no earlier session of this folder in this Claude home (a new
+# CLAUDE_HOME=container one, say) Claude exits "No conversation found to continue": start fresh instead.
+# One line: tests/test_tg_cli.sh runs it. Claude names the folder by its path, non-alphanumerics as -.
+has_session() { compgen -G "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/${1//[^a-zA-Z0-9]/-}/*.jsonl" >/dev/null; }
+resume="${DEVBOX_RESUME:-}"
+[ "$resume" != --continue ] || has_session "$DEVBOX_PROJECT" || resume=""
 # shellcheck disable=SC2206  # flags are simple words, split on purpose
-args+=(${DEVBOX_CLAUDE_ARGS:-} ${DEVBOX_RESUME:-})
+args+=(${DEVBOX_CLAUDE_ARGS:-} $resume)
 # Container defaults for Claude (devbox-rules.md); project and user CLAUDE.md take precedence.
 # Read when window 0 starts Claude, after the conda install below may have added to it.
 rules="${DEVBOX_RULES:-/etc/devbox/CLAUDE.md}"

@@ -71,6 +71,12 @@ sed -i '/^CLAUDE_HOME=/d' .devbox.conf
 # session.sh passes the rules file to claude
 grep -qF -- '--append-system-prompt \"\$(cat $rules)\"' "$ROOT/session.sh" && ok "session appends rules" || fail "session appends rules"
 grep -q 'COPY devbox-rules.md /etc/devbox/CLAUDE.md' "$ROOT/Dockerfile" && ok "image ships rules" || fail "image ships rules"
+# --continue only when this Claude home has a session of the folder
+eval "$(grep '^has_session()' "$ROOT/session.sh")"
+mkdir -p "$T/ch/projects/-home-u-my-proj"
+eq "no session: no --continue" "$(CLAUDE_CONFIG_DIR="$T/ch" has_session /home/u/my_proj && echo yes || echo no)" no
+touch "$T/ch/projects/-home-u-my-proj/a.jsonl"
+eq "session: --continue" "$(CLAUDE_CONFIG_DIR="$T/ch" has_session /home/u/my_proj && echo yes || echo no)" yes
 
 # tg install: copies scripts + hooks, keeps a changed file as .bak, fails cleanly without the plugin
 echo old > "$HOME/.claude/scripts/tg-claude.sh"
