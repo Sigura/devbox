@@ -117,7 +117,7 @@ eq "reset removes only this project's container" "$(grep '^docker rm -f' "$STUB_
 eq "reset removes the conda volume" "$(grep '^docker volume rm' "$STUB_LOG")" "docker volume rm devbox-conda-alpha-1234"
 eq "reset removes the files" "$(ls -A | paste -sd' ' -)" ".git inputs"
 [ -f "$HOME/.config/devbox/default.conf" ] && ok "reset keeps default.conf" || fail "reset keeps default.conf"
-has "reset --machine plan" "$("$DEVBOX" reset --machine --dry-run)" "~/.config/devbox/default.conf"
+has "reset --machine plan" "$("$DEVBOX" reset --machine --dry-run)" "  ~/.config/devbox/default.conf"
 has "reset: bad option" "$("$DEVBOX" reset --force 2>&1 || true)" "reset [--machine] [--dry-run] [-y]"
 has "reset refuses ~" "$(cd "$HOME" && "$DEVBOX" reset -y 2>&1 || true)" "is not a project folder"
 # After a pull: upgrade updates the Telegram files first; a notice until then; the commit a container came from.
