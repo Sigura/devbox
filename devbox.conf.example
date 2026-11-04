@@ -41,8 +41,8 @@ ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com
 #                               # (then devbox tg setup: new token; it offers your existing pairing)
 # TG_DAEMON=off                 # don't start the Telegram daemon container (default: auto)
 # JOB_NOTIFY=off                # no Telegram message when a devbox job ends (default: auto, if Telegram is set up)
-# GH_PR=on                      # devbox-gh: Claude pushes feature branches and opens/updates PRs through
-#                               # a server on the host with your gh login (docs/gh.md); default: off
+# GH_PR=off                     # no devbox-gh (default: on, Claude pushes feature branches and opens/updates PRs through
+#                               # a server on the host with your gh login, docs/gh.md)
 # GH_PUSH_BRANCHES="feat/* fix/* claude/*"   # branches it may push (never master/main/default)
 # AGENT=opencode                # OpenCode instead of Claude Code in the container; no Telegram yet (docs/opencode.md)
 # LLM_URL=http://host.docker.internal:4000   # another model behind Claude Code: an Anthropic-compatible

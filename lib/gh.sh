@@ -7,12 +7,15 @@
 # (devbox-gh-mcp bridge) that relays to it.
 gh_dir() { echo "$HOME/.devbox/gh/$1"; }
 gh_running() { command -v python3 >/dev/null && python3 -I "$DEVBOX_DIR/gh-mcp.py" ping "$(gh_dir "$1")/sock"; }
+gh_lack() { local t; for t in python3 gh git; do command -v $t >/dev/null || { echo $t; return; }; done; }
+gh_on() { [ "$GH_PR" = on ] && [ -z "$(gh_lack)" ]; }
 gh_up() {
   [ "$GH_PR" = on ] || return 0
-  local d t; d="$(gh_dir "$NAME")"
-  for t in python3 gh git; do
-    command -v $t >/dev/null || die "GH_PR=on needs $t on the host (devbox-gh runs there): install it, or GH_PR=off"
-  done
+  local d t; d="$(gh_dir "$NAME")"; t="$(gh_lack)"
+  if [ -n "$t" ]; then
+    echo "devbox: GH_PR=on needs $t on the host (devbox-gh runs there), so $NAME has no PR tools: install it, or GH_PR=off" >&2
+    return 0
+  fi
   gh_running "$NAME" && return 0
   mkdir -p "$d" "$PROJECT/.devbox/logs"; chmod 700 "$d"
   # A watchdog loop starts the server again if it dies; the bridge in the container reconnects.
@@ -30,5 +33,5 @@ gh_stop() {
 }
 # A container made before GH_PR=on has no socket mount.
 gh_missing() {
-  [ "$GH_PR" = on ] && ! docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$NAME" | grep -q '^DEVBOX_GH_SOCK='
+  gh_on && ! docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$NAME" | grep -q '^DEVBOX_GH_SOCK='
 }

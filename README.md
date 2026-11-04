@@ -36,7 +36,7 @@ from VS Code.
   `pyproject.toml`) into a Docker volume of the project's, writable for Claude; `devbox doctor` says
   when the files change. Other roles get no conda. `uv` is in the image. See [Project env](docs/env.md).
 - **GPU-ready.** `--gpus`, EGL/video capabilities for rendering, and a large `/dev/shm` for PyTorch.
-- **Pull requests from the container, no credentials in it.** With `GH_PR=on`, Claude pushes
+- **Pull requests from the container, no credentials in it.** Claude pushes
   feature branches and opens, updates and watches PRs (CI status and failed logs, review comments)
   through **devbox-gh**, an MCP server on the host that uses your own `gh` login, for the
   project's repo only. See [Pull requests](docs/gh.md).

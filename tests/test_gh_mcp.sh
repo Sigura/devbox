@@ -157,5 +157,7 @@ mkdir -p "$T/nogh"; IFS=: read -ra dirs <<<"$PATH"
 for dir in "${dirs[@]}"; do for f in "$dir"/*; do
   n="${f##*/}"; [ "$n" = gh ] || [ -e "$T/nogh/$n" ] || [ ! -x "$f" ] || ln -s "$f" "$T/nogh/$n"
 done; done
-has "GH_PR=on without gh: says so" "$(PATH="$T/nogh" "$DEVBOX" up 2>&1 || true)" "GH_PR=on needs gh on the host"
+printf 'GPUS=none\n' > .devbox.conf
+out="$(PATH="$T/nogh" "$DEVBOX" up 2>&1)" && ok "default GH_PR without gh: up goes on" || fail "default GH_PR without gh: up goes on: $out"
+has "GH_PR=on by default; without gh: says so" "$out" "GH_PR=on needs gh on the host"
 done_

@@ -244,7 +244,8 @@ inspect() {
   echo "  Claude home: CLAUDE_HOME=$CLAUDE_HOME ($(claude_home)); rules: $rules"
   echo "  Command output: ${BASH_MAX_OUTPUT:-the Claude Code default} characters inline (BASH_MAX_OUTPUT)"
   echo "  Network: FIREWALL=$FIREWALL${ALLOW_DOMAINS:+, ALLOW_DOMAINS=$ALLOW_DOMAINS}"
-  if [ "$GH_PR" = on ]; then echo "  MCP from devbox: devbox-gh (GH_PR=on, pushes to $GH_PUSH_BRANCHES)"; fi
+  if gh_on; then echo "  MCP from devbox: devbox-gh (GH_PR=on, pushes to $GH_PUSH_BRANCHES)"
+  elif [ "$GH_PR" = on ]; then echo "  MCP from devbox: devbox-gh off: GH_PR=on, but no $(gh_lack) on the host"; fi
   if [ "$AGENT" = opencode ]; then echo "  Model: ${LLM_MODEL:-(OpenCode picks: opencode auth login in the container)}${LLM_URL:+ at $LLM_URL}"
   elif [ -n "$LLM_URL" ]; then echo "  Model: ${LLM_MODEL:-(the endpoint default)} at $LLM_URL (LLM_URL), not Anthropic"
   else echo "  Model: Anthropic (Claude Code's default, or --model in CLAUDE_ARGS)"; fi
@@ -437,7 +438,7 @@ up() {
   elif [ -n "$TG_BOT" ] && [ "$TG_DAEMON" != off ]; then
     echo "devbox: TG_BOT=$TG_BOT isn't set up yet, so this project has no Telegram: devbox tg setup (it offers your existing pairing)" >&2
   fi
-  [ "$GH_PR" != on ] || a+=(-e DEVBOX_GH_SOCK="$(gh_dir "$NAME")/sock" -v "$(gh_dir "$NAME"):$(gh_dir "$NAME")")
+  ! gh_on || a+=(-e DEVBOX_GH_SOCK="$(gh_dir "$NAME")/sock" -v "$(gh_dir "$NAME"):$(gh_dir "$NAME")")
   agent_args
   history_args
   login_note

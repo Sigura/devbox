@@ -1,12 +1,14 @@
 # Pull requests from the container (`GH_PR`)
-The container has no push credentials. With `GH_PR=on`, Claude still pushes its branch and works
-on the PR, through **devbox-gh**: an MCP server that runs on the host, in the project folder, with
-your own `gh` login and git credentials. Nothing secret enters the container.
+The container has no push credentials. Claude still pushes its branch and works on the PR,
+through **devbox-gh** (`GH_PR=on`, the default): an MCP server that runs on the host, in the project
+folder, with your own `gh` login and git credentials. Nothing secret enters the container.
 
-**Turn it on** (the host needs `gh`, logged in with `gh auth login`, and `python3`):
+The host needs `gh`, logged in with `gh auth login`, and `python3`; `devbox doctor` checks them and
+the server. A container made while it was off gets it with `devbox restart` (Claude continues).
+**Turn it off**:
 ```bash
-echo 'GH_PR=on' >> .devbox.conf    # this project; or in ~/.config/devbox/default.conf for all
-devbox restart                     # Claude continues; devbox doctor checks gh and the server
+echo 'GH_PR=off' >> .devbox.conf   # this project; or in ~/.config/devbox/default.conf for all
+devbox restart
 ```
 
 **What Claude can do**, always on the project's `origin` repo on GitHub:
@@ -43,6 +45,8 @@ on GitHub too. More in [the design doc](design.md#4-security-model-and-what-you-
   the bridge connects to the new one, and only a call made at that moment gets an error.
 - `/mcp` in Claude shows `devbox-gh` failed: no server for over a minute (after a host reboot, say):
   `devbox up` starts it, then `/mcp` → reconnect `devbox-gh` (or `/mcp` in Telegram).
+- `GH_PR=on needs gh on the host …, so … has no PR tools`: the container starts without devbox-gh;
+  install `gh` (and `gh auth login`) and `devbox restart`, or set `GH_PR=off` to stop the message.
 - `GH_PR=on, but … was made without devbox-gh`: the container predates the setting: `devbox restart`.
 - A tool says `origin is not a GitHub repo`: devbox-gh works with GitHub remotes only.
 - A push refused as non-fast-forward: the remote branch has commits the local one lacks; devbox-gh
