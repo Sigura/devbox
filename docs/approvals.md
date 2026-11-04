@@ -25,6 +25,10 @@ that prompt, so Claude would sit there until you attach. devbox answers instead:
   `--dangerously-skip-permissions` behind the network allowlist. With `FIREWALL=0` it falls back to
   `--permission-mode acceptEdits` (every command outside the allow rules is a prompt), unless you set
   `CLAUDE_ARGS` yourself. Set `CLAUDE_ARGS="--permission-mode acceptEdits"` to be asked again.
+- When a container that never asked is made again (`up`, `restart`, `upgrade`) with settings that ask,
+  devbox says so, names the file that sets them (or devbox's defaults, e.g. after `FIREWALL=0`) and
+  gives the two lines that bring never asking back. The last mode per container is in
+  `~/.devbox/asks/`.
 - How: entrypoint.sh writes `/etc/claude-code/managed-settings.json` (root-owned, so Claude can't
   change it) with a `PermissionRequest` hook (`devbox-approve.py`) and, in bypass mode,
   `skipDangerousModePermissionPrompt`, so the one-time bypass consent dialog doesn't stop a fresh

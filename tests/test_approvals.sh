@@ -82,6 +82,23 @@ eq "auto + bypass: allow" "$(upmode 'CLAUDE_ARGS=--dangerously-skip-permissions'
 eq "auto + acceptEdits: ask" "$(upmode 'CLAUDE_ARGS="--permission-mode acceptEdits"')" "DEVBOX_APPROVALS=ask DEVBOX_BYPASS=0"
 eq "explicit deny" "$(upmode 'APPROVALS=deny')" "DEVBOX_APPROVALS=deny DEVBOX_BYPASS=0"
 has "bad value refused" "$(upmode 'APPROVALS=yes'; "$DEVBOX" config 2>&1 || true)" "APPROVALS must be auto, allow, deny or ask"
+# A container that never asked, made again with settings that ask: where they're set, how to get back.
+upnote() { printf 'GPUS=none\n%s\n' "$1" > .devbox.conf; "$DEVBOX" up 2>&1 >/dev/null </dev/null || true; }
+rm -rf "$HOME/.devbox/asks"
+eq "asks: first container, no note" "$(upnote 'FIREWALL=0' | grep -c 'ask before acting' || true)" 0
+upnote 'FIREWALL=1' >/dev/null
+out="$(upnote 'FIREWALL=0')"
+has "asks: from never to asking" "$out" "Claude in proj will ask before acting again: CLAUDE_ARGS=\"--permission-mode acceptEdits\" APPROVALS=auto (set in devbox's defaults, FIREWALL=0)."
+has "asks: back to never in default.conf" "$out" "put these in ~/.config/devbox/default.conf and run devbox restart:
+    CLAUDE_ARGS=\"--dangerously-skip-permissions\"
+    APPROVALS=allow"
+eq "asks: said once" "$(upnote 'FIREWALL=0' | grep -c 'ask before acting' || true)" 0
+mkdir -p "$HOME/.config/devbox"; echo 'CLAUDE_ARGS=--dangerously-skip-permissions' > "$HOME/.config/devbox/default.conf"
+eq "asks: never from default.conf, no note" "$(upnote 'FIREWALL=0' | grep -c 'ask before acting' || true)" 0
+out="$(upnote 'APPROVALS=ask')"
+has "asks: both files named" "$out" "(set in ~/.config/devbox/default.conf, $T/proj/.devbox.conf)."
+has "asks: the project's file wins" "$out" "put these in $T/proj/.devbox.conf and run"
+rm "$HOME/.config/devbox/default.conf"
 printf 'CLAUDE_ARGS=--dangerously-skip-permissions\n' > .devbox.conf
 out="$("$DEVBOX" approvals 2>&1)"
 has "approvals: mode" "$out" "Approvals: allow"

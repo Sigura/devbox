@@ -353,6 +353,25 @@ conda_stale() {
 # The settings files (.devbox.conf, ~/.config/devbox/default.conf) changed since the container was made → 0.
 conf_stale() { [ "$(label "$NAME" devbox.conf)" != "$(conf_sum)" ]; }
 
+# A container that never asked (bypass mode, APPROVALS answering allow) is about to be made with
+# settings that ask: say which file sets them and what to put back. The last mode per container
+# is kept on the host, since restart removes the container (and its labels) before up.
+asks_note() {
+  local f="$HOME/.devbox/asks/$NAME" now c src="" target="$GLOBAL_CONF"
+  if bypass && [ "$(approvals)" = allow ]; then now=never; else now="CLAUDE_ARGS=\"$CLAUDE_ARGS\" APPROVALS=$APPROVALS"; fi
+  if [ "$(cat "$f" 2>/dev/null)" = never ] && [ "$now" != never ]; then
+    for c in "$GLOBAL_CONF" "$PROJECT/.devbox.conf"; do
+      grep -qE '^[[:space:]]*(export[[:space:]]+)?(CLAUDE_ARGS|APPROVALS)=' "$c" 2>/dev/null && { src+="${src:+, }${c/#$HOME/\~}"; target="$c"; }
+    done
+    [ -n "$src" ] || src="devbox's defaults, FIREWALL=$FIREWALL"
+    echo "devbox: Claude in $NAME will ask before acting again: $now (set in $src)." >&2
+    echo "  To never ask again, put these in ${target/#$HOME/\~} and run devbox ${SESSION:+-s $SESSION }restart:" >&2
+    echo "    CLAUDE_ARGS=\"--dangerously-skip-permissions\"" >&2
+    echo "    APPROVALS=allow" >&2
+  fi
+  mkdir -p "${f%/*}"; echo "$now" > "$f"
+}
+
 up() {
   [ ${#REST[@]} -eq 0 ] || die "$cmd: unexpected ${REST[*]}"
   in_project
@@ -393,6 +412,7 @@ up() {
   fi
   need_image
   mkdir -p "$LIVE_DIR"
+  [ "$AGENT" != claude ] || asks_note
   ! conda_on || conda_built \
     || echo "devbox: the container installs conda (Miniforge) and the project env on its first start, a few minutes before Claude starts: devbox attach shows it (log: .devbox/logs/conda-*.log)" >&2
 
