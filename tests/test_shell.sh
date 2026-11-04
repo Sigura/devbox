@@ -66,9 +66,13 @@ sed -n '/^if \[ -n "${DEVBOX_HISTORY:-}" \]/,/^fi$/p' "$ROOT/session.sh" > "$T/h
 HOME="$c" DEVBOX_HISTORY="$c/hist" bash -u "$T/hist.sh"
 eq "history: links" "$(cd "$c" && readlink .bash_history .zsh_history .local/share/fish .local/share/atuin | paste -sd' ' -)" \
   "$c/hist/bash_history $c/hist/zsh_history $c/hist/fish $c/hist/atuin"
-HOME="$c" DEVBOX_HISTORY="$c/hist" zsh -f -i -c ". $ROOT/profile.sh; HISTFILE=\$HOME/.zsh_history SAVEHIST=10; print -s one; fc -W" </dev/null >/dev/null 2>&1
-eq "history: zsh keeps the link" "$(readlink "$c/.zsh_history"; cat "$c/hist/zsh_history")" "$c/hist/zsh_history
+if command -v zsh >/dev/null; then
+  HOME="$c" DEVBOX_HISTORY="$c/hist" zsh -f -i -c ". $ROOT/profile.sh; HISTFILE=\$HOME/.zsh_history SAVEHIST=10; print -s one; fc -W" </dev/null >/dev/null 2>&1
+  eq "history: zsh keeps the link" "$(readlink "$c/.zsh_history"; cat "$c/hist/zsh_history")" "$c/hist/zsh_history
 one"
+else
+  echo "  skip history: zsh keeps the link (no zsh; CI runs it)"
+fi
 
 # Credentials and history never go in, also through a symlink.
 for bad in .ssh .ssh/config .aws .bash_history .zsh_history .config .config/gh "$HOME/.netrc" .config/devbox .claude ""; do
