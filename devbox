@@ -108,7 +108,8 @@
 #         devbox stop|down|restart --all [-y]   (restart: running ones); asks first on a terminal
 #         devbox build [--no-cache]    new image, tagged :latest and :<date>
 #         devbox upgrade [-y]          after a git pull, everything: Telegram scripts and patch, new image,
-#                                      then restart the daemon, proxy, devbox-gh and running containers (--continue)
+#                                      then restart the daemon, proxy, devbox-gh and running containers (--continue),
+#                                      then remove devbox image tags beyond the newest KEEP_IMAGES (as prune --all)
 #         devbox images                image tags, size, used by
 #         devbox prune [--all [--cache]] [--dry-run] [-y]   this project's stopped containers and finished
 #                                      jobs, stale mount dirs; --all: every project's, unused old tags,
@@ -152,7 +153,7 @@ shopt -s extglob
 DEVBOX_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 SELF="$(readlink -f "$0")"
 IMAGE_REPO=devbox-claude
-KEEP_IMAGES=2            # prune keeps this many newest dated tags (plus any in use)
+KEEP_IMAGES=2            # prune --all and upgrade keep this many newest dated tags (plus any in use)
 die() { echo "devbox: $*" >&2; exit 1; }
 usage() { awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$SELF"; }   # the header above
 label() { docker inspect -f "{{index .Config.Labels \"$2\"}}" "$1"; }
@@ -482,7 +483,8 @@ case "$cmd" in
            for c in $tgs; do docker rm -f "$c" >/dev/null; done
            docker rm -f "$PROXY_NAME" >/dev/null 2>&1 || true   # running containers' restart brings it back
            for c in $(docker ps --filter label=devbox=1 --format '{{.Names}}'); do "$SELF" -n "$c" restart; done
-           [ -z "$tgs" ] || tg_running || tg_up ;;
+           [ -z "$tgs" ] || tg_running || tg_up
+           prune_images ;;
   tg)
     case "${1:-check}" in
       setup)   tg_setup ;;

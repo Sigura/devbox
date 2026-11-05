@@ -134,18 +134,23 @@ prune_stale() {
   done
 }
 
+# Our dated tags beyond the newest $KEEP_IMAGES, and our untagged ones; docker refuses to remove
+# ones a container still uses.
+prune_images() {
+  { docker images "$IMAGE_REPO" --format '{{.Tag}}' | grep -E '^[0-9]{8}-[0-9]{4}$' || true; } | sort -r \
+    | tail -n +"$((KEEP_IMAGES + 1))" | while read -r t; do
+        if docker rmi "$IMAGE_REPO:$t" >/dev/null 2>&1; then echo "devbox: removed image $IMAGE_REPO:$t"; fi
+      done
+  docker image prune -f --filter label=devbox.image=1 >/dev/null
+}
+
 prune() {
   local c
   for c in $(stopped_boxes); do docker rm "$c" >/dev/null && echo "devbox: removed stopped $c"; done
   for c in $(finished_jobs); do docker rm "$c" >/dev/null && echo "devbox: removed finished job $c"; done
   prune_stale
   [ "$ALL" = 1 ] || return 0
-  # dated tags beyond the newest $KEEP_IMAGES; docker refuses to remove ones a container still uses
-  { docker images "$IMAGE_REPO" --format '{{.Tag}}' | grep -E '^[0-9]{8}-[0-9]{4}$' || true; } | sort -r \
-    | tail -n +"$((KEEP_IMAGES + 1))" | while read -r t; do
-        if docker rmi "$IMAGE_REPO:$t" >/dev/null 2>&1; then echo "devbox: removed image $IMAGE_REPO:$t"; fi
-      done
-  docker image prune -f --filter label=devbox.image=1 >/dev/null
+  prune_images
   if [ "${1:-}" = --cache ]; then
     docker volume rm "devbox-cache-$(id -un)" "devbox-vscode-$(id -un)" "devbox-cursor-$(id -un)" >/dev/null && echo "devbox: removed cache volumes"
   fi

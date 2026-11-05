@@ -30,7 +30,7 @@ case "$1" in
     esac ;;
   ps)
     if [[ $* == *status=exited* ]]; then [[ $* == *devbox.project=* && $* != *"devbox.project=$STUB_BETA "* ]] || echo beta-exp
-    elif [[ $* == *ancestor* ]]; then :
+    elif [[ $* == *ancestor* || $* == *devbox.tg=1* ]]; then :
     elif [[ $* == *devbox.project=* ]]; then
       p="$*"; p="${p##*devbox.project=}"; for n in "${!PROJ[@]}"; do [ "${PROJ[$n]}" != "${p%% *}" ] || echo "$n"; done
     elif [[ $* == *" -a "* ]]; then printf '%s\n' alpha beta-exp
@@ -149,7 +149,8 @@ cd "$T/alpha" || exit 1
 mkdir -p "$HOME/.claude/scripts/telegram-patch"
 printf '#!/bin/sh\nexit 1\n' > "$HOME/.claude/scripts/tg-patch.sh"
 has "notice: what is behind" "$("$DEVBOX" attach 2>&1 </dev/null || true)" "behind this checkout (image, Telegram patch): devbox upgrade"
-out="$("$DEVBOX" upgrade -y 2>&1 </dev/null || true)"
+: > "$STUB_LOG"; out="$("$DEVBOX" upgrade -y 2>&1 </dev/null || true)"
+eq "upgrade: removes old devbox tags only" "$(grep '^docker rmi' "$STUB_LOG")" "docker rmi devbox-claude:20261001-0800"
 cmp -s "$ROOT/telegram/scripts/telegram-patch/ours.ts" "$HOME/.claude/scripts/telegram-patch/ours.ts" \
   && ok "upgrade: new patch copied" || fail "upgrade: new patch copied"
 has "upgrade: says when the patch fails" "$out" "the Telegram patch didn't apply: devbox tg setup"

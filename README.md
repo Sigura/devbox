@@ -135,7 +135,7 @@ are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every set
 | Fleet | |
 |---|---|
 | `devbox ls` / `stats` | all containers and jobs, current or outdated image / CPU, memory, GPU |
-| `devbox build` / `upgrade [-y]` | new image (`:latest` + `:<date>`) / after a `git pull`, everything: Telegram scripts and patch, the image, then the daemon, proxy, devbox-gh and running containers, with Claude continuing (asks first on a terminal). `up` and `attach` say when something is behind |
+| `devbox build` / `upgrade [-y]` | new image (`:latest` + `:<date>`) / after a `git pull`, everything: Telegram scripts and patch, the image, then the daemon, proxy, devbox-gh and running containers, with Claude continuing (asks first on a terminal), then old devbox image tags beyond `KEEP_IMAGES` go. `up` and `attach` say when something is behind |
 | `devbox images` / `prune [--all [--cache]] [--dry-run] [-y]` | tags and who uses them / clean up this project's stopped containers and finished jobs; `--all` every project's, plus old tags and (`--cache`) caches; lists what goes and asks first on a terminal, `--dry-run` only lists |
 | `devbox stop\|down\|restart --all [-y]` | whole fleet (asks first on a terminal) |
 | `devbox clean [--all] [--dry-run] [-y]` | stop and remove this project's containers (sessions, jobs, services); `--all` every devbox container (projects, jobs, Telegram daemon, proxy) and every `devbox-claude` image; volumes (conda, envs, caches) and `~/.claude` stay; lists them and asks first on a terminal |

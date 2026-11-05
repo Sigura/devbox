@@ -112,7 +112,7 @@ Docker can't add mounts to a running container. Two options:
 | `devbox -n <container> <cmd>` | Any per-project command from anywhere, e.g. `devbox -n ml2modules attach`. It looks up the project path and session from the container's labels. |
 | `devbox stop --all` / `down --all` / `restart --all` | Whole fleet. `restart` only touches running ones and resumes with `--continue`. |
 | `devbox build [--no-cache]` | New image, tagged `:latest` and `:YYYYMMDD-HHMM`, so you can roll back with `IMAGE=devbox-claude:<tag>` in `.devbox.conf`. |
-| `devbox upgrade` | `build` + `restart` of everything running. |
+| `devbox upgrade` | `build` + `restart` of everything running, then the image part of `prune --all` (dated tags beyond `KEEP_IMAGES`, untagged devbox images). |
 | `devbox doctor` | What a first run needs, with the fix for each failure. The image carries a `devbox.inputs` label (hash of the Dockerfile and what it COPYs), so doctor knows whether it matches this checkout without comparing clocks; older images without the label are compared with the last commit to those files. |
 | `devbox images` | Tags, size, age, and which containers use each. |
 | `devbox prune [--all [--cache]]` | Removes the project's stopped containers and finished jobs (label `devbox.project`), plus stale live-mount dirs of containers that are gone. `--all`: every project's, and dated tags beyond the newest `KEEP_IMAGES=2` (tags still in use are kept); `--cache` also drops the pip/torch/VS Code cache volumes, which every project shares. |
