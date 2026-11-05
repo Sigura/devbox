@@ -117,6 +117,7 @@ are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every set
 | `devbox template NAME\|DIR\|GIT_URL` | add an agent template to the project's `.claude/`, from a repo or a folder; files already there are kept ([Roles](docs/roles.md)) |
 | `devbox inspect` | what Claude loads in the container, with where each comes from: devbox's part (Claude args, `APPROVALS` and its managed hook, Claude home, rules, network, devbox-gh), the settings files, enabled plugins, hooks by event, skills, slash commands, agents, MCP servers and CLAUDE.md files |
 | `devbox attach` / `sh` | tmux / login shell (`LOGIN_SHELL`) with conda; a stopped container is started first. Run them in the project folder (devbox refuses `~`); from a laptop see [step by step](docs/laptop.md) |
+| `devbox install PKG...` | `apt-get install` into the running container as root (plain `docker exec -u root apt-get` fails: the container has no `DAC_OVERRIDE`); gone when the container is made again, so for a lasting one build an image `FROM devbox-claude:latest` and set `IMAGE` |
 | `devbox run -- CMD…` | long job in a new tmux window, log in `.devbox/logs/` |
 | `devbox job [--gpus G] -- CMD…` | full run in its own container (same env/mounts/GPU, no Claude), log in `.devbox/logs/`; `--gpus` for this job only |
 | `devbox jobs` | this project's jobs: state or exit code, start, run time, GPUs, log |

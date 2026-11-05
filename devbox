@@ -72,6 +72,8 @@
 #   devbox [-s NAME] attach                         attach to tmux (detach: C-b d); starts a stopped container
 #   devbox [-s NAME] sh                             login shell (LOGIN_SHELL) with conda env
 #   devbox [-s NAME] run -- CMD...                  long job in a new tmux window, log in .devbox/logs
+#   devbox [-s NAME] install PKG...                 apt-get install as root into the running container; gone
+#                                                   when it is made again (lasting: an IMAGE FROM devbox-claude)
 #   devbox [-s NAME] job [--gpus G] -- CMD...       full run in its own container: same env/mounts/GPU, no Claude;
 #                                                   --gpus overrides GPUS for this job (device=1, device=0,1, none)
 #   devbox jobs                                     this project's jobs: state/exit code, started, run time, GPUs, log
@@ -160,7 +162,7 @@ label() { docker inspect -f "{{index .Config.Labels \"$2\"}}" "$1"; }
 all_boxes() { docker ps -a --filter label=devbox=1 --format '{{.Names}}' | sort; }
 all_jobs() { docker ps -a --filter label=devbox.job=1 --format '{{.Names}}' | sort; }
 all_serves() { docker ps -a --filter label=devbox.serve=1 --format '{{.Names}}' | sort; }
-COMMANDS="up attach sh run job jobs serve samples restart stop down logs mount umount config approvals inspect template doctor \
+COMMANDS="up attach sh run install job jobs serve samples restart stop down logs mount umount config approvals inspect template doctor \
 reset init login ide ls stats build upgrade images prune clean tg net help"
 
 # `devbox CMD --help`: the header lines about CMD (its line and the indented ones under it).
@@ -417,7 +419,7 @@ LIVE_DIR="$HOME/.devbox/mounts/$NAME"
 # Commands that talk to Docker say so up front when it can't be reached, instead of its raw error
 # followed by a wrong hint ("not running").
 case "$cmd" in
-  build|upgrade|ls|stats|images|prune|clean|reset|login|up|attach|sh|run|job|jobs|serve|restart|stop|down|logs) need_docker ;;
+  build|upgrade|ls|stats|images|prune|clean|reset|login|up|attach|sh|run|install|job|jobs|serve|restart|stop|down|logs) need_docker ;;
   tg)  case "${1:-check}" in setup|up|down|restart|status|logs) need_docker ;; esac ;;
   net) case "${1:-status}" in up|down|status) need_docker ;; esac ;;
   ide) [ "${1:-list}" != sync ] || need_docker ;;
@@ -569,6 +571,12 @@ case "$cmd" in
   template) template_cmd "$@" ;;
   doctor)  doctor ;;
   sh)      need; ux -it -w "$PROJECT" "$NAME" sh -c 's="${DEVBOX_SHELL:-bash}"; command -v "$s" >/dev/null || s=bash; exec "$s" -l "$@"' sh "$@" ;;
+  install)
+    need; [ $# -gt 0 ] || die "install PKG..."
+    # The container's root has no DAC_OVERRIDE/FOWNER (--cap-drop ALL), which apt's _apt sandbox needs
+    docker exec --privileged -u root -e DEBIAN_FRONTEND=noninteractive "$NAME" \
+      sh -c 'apt-get update && apt-get install -y --no-install-recommends -- "$@"' sh "$@"
+    echo "devbox: installed in $NAME until it is made again (restart, upgrade); lasting: IMAGE in .devbox.conf (docs/design.md)" ;;
   run)
     need; [ "${1:-}" = -- ] && shift; [ $# -gt 0 ] || die "run -- CMD..."
     ts="$(date +%Y%m%d-%H%M%S)"; log="$PROJECT/.devbox/logs/job-$ts.log"; mkdir -p "$(dirname "$log")"

@@ -110,6 +110,12 @@ grep -q '^docker rm -f beta-exp' "$STUB_LOG" && ok "up: old box removed" || fail
 has "attach: starts a stopped box" "$out" "beta-exp is not running; starting it"
 # as you, not the image's root: root can't write ~/.claude (EACCES) or see your tmux socket
 has "attach: tmux as your uid" "$(cat "$STUB_LOG")" "docker exec -u $(id -u):$(id -g) -it beta-exp tmux attach -t claude"
+: > "$STUB_LOG"; out="$(cd "$T/beta" && "$DEVBOX" -s exp install espeak-ng sox 2>&1 </dev/null || true)"
+# root alone gets EACCES on apt's _apt-owned partial dirs: the container drops DAC_OVERRIDE/FOWNER
+has "install: apt as privileged root" "$(cat "$STUB_LOG")" "docker exec --privileged -u root -e DEBIAN_FRONTEND=noninteractive beta-exp sh -c"
+has "install: packages passed" "$(grep 'apt-get install' "$STUB_LOG")" "sh espeak-ng sox"
+has "install: says it doesn't last" "$out" "until it is made again"
+has "install: needs a package" "$(cd "$T/beta" && "$DEVBOX" -s exp install 2>&1 </dev/null || true)" "install PKG..."
 : > "$STUB_LOG"; out="$("$DEVBOX" -n alpha up 2>&1 </dev/null || true)"
 eq "up: a running box is not remade" "$(grep -c '^docker rm' "$STUB_LOG" || true)" 0
 has "up: settings changed since a running box was made" "$out" "the settings changed since alpha was made: devbox restart applies them"
