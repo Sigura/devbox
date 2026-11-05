@@ -429,6 +429,7 @@ case "$cmd" in
   up|restart|init) parse_opts "$@"; [ "$cmd" != init ] || [ ${#REST[@]} -eq 0 ] || die "init: unexpected ${REST[*]}" ;;
   samples) parse_opts "$@"; ! answers_given || die "setup options go with up, restart or init" ;;
 esac
+case "$cmd" in build|upgrade|ls|stats|images|prune|clean|tg|login|net|version) ;; *) box_role ;; esac
 
 # First run on a terminal: menus (flags answer some, -y all), then start over with the new settings.
 # DEVBOX_ASKED tells the second pass which files the menus just wrote, so their flags aren't saved twice.

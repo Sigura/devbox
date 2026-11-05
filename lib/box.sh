@@ -391,6 +391,12 @@ git_signing_note() {
 on_wsl() { [[ "$(uname -r)" == *[Mm]icrosoft* ]]; }
 PROPAGATION_FIX="[boot] systemd=true in /etc/wsl.conf, then wsl --shutdown (or sudo mount --make-rshared / after each start)"
 
+# A container keeps the role it was made with until --role gives another (it is then made again).
+box_role() {
+  [ -z "$ROLE_GIVEN" ] && [ "$(label "$NAME" devbox.project 2>/dev/null)" = "$PROJECT" ] || return 0
+  local r; r="$(label "$NAME" devbox.role)"; [ -z "$r" ] || [ "$r" = "<no value>" ] || ROLE="$r"
+}
+
 # A container made with another conda (an earlier devbox's shared one, or ROLE changed) → 0.
 conda_stale() {
   local v; v="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$NAME" | sed -n 's/^DEVBOX_CONDA_VOL=//p')"
@@ -467,7 +473,7 @@ up() {
   ! conda_on || conda_built \
     || echo "devbox: the container installs conda (Miniforge) and the project env on its first start, a few minutes before Claude starts: devbox attach shows it (log: .devbox/logs/conda-*.log)" >&2
 
-  local a=(run -d --name "$NAME" --hostname "$NAME" --label devbox=1 --label devbox.session="$SESSION" --label devbox.commit="$(devbox_commit)"
+  local a=(run -d --name "$NAME" --hostname "$NAME" --label devbox=1 --label devbox.session="$SESSION" --label devbox.role="$ROLE" --label devbox.commit="$(devbox_commit)"
     -e CLAUDE_CONFIG_DIR="$HOME/.claude"
     -e DEVBOX_TG_BOT="$TG_BOT" -e DEVBOX_CLAUDE_ARGS="$CLAUDE_ARGS" -e DEVBOX_RESUME="$resume" -e DEVBOX_SHELL="$LOGIN_SHELL"
     -e DEVBOX_APPROVALS="$(approvals)" -e DEVBOX_BYPASS="$(bypass && echo 1 || echo 0)"

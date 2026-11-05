@@ -6,7 +6,7 @@
 echo "test_conda"
 
 mkdir -p "$T/bin" "$HOME/.config/devbox"
-export STUB_LOG="$T/docker.log" STUB_BOX="$T/box-env" STUB_VOLS="$T/vols"   # STUB_BOX there: a container made with its env vars
+export STUB_LOG="$T/docker.log" STUB_BOX="$T/box-env" STUB_VOLS="$T/vols" STUB_ROLE="$T/box-role"   # STUB_BOX there: a container made with its env vars
 mkdir -p "$STUB_VOLS"
 cat > "$T/bin/docker" <<'STUB'
 #!/usr/bin/env bash
@@ -15,7 +15,7 @@ case "$1 ${2:-}" in
   "image inspect") exit 0 ;;
   "inspect -f")
     [ -f "$STUB_BOX" ] && [ "${4:-}" = "$(basename "$PWD")" ] || exit 1
-    case "$3" in *devbox.project*) pwd ;; *Running*) echo true ;; *Config.Env*) cat "$STUB_BOX" ;; esac ;;
+    case "$3" in *devbox.project*) pwd ;; *devbox.role*) cat "$STUB_ROLE" 2>/dev/null ;; *Running*) echo true ;; *Config.Env*) cat "$STUB_BOX" ;; esac ;;
   "inspect "*) [ -f "$STUB_BOX" ] && [ "${2:-}" = "$(basename "$PWD")" ] || exit 1 ;;
   "rm -f") rm -f "$STUB_BOX" ;;
   "volume inspect") [ -e "$STUB_VOLS/$3" ] || exit 1 ;;
@@ -83,6 +83,22 @@ eq "role none: no conda mount" "$(run_line p2 | grep -c "$dconda" || true)" 0
 eq "role none: no volume" "$(grep -c 'volume create' "$STUB_LOG" || true)" 0
 has "role none: job runs" "$("$DEVBOX" job -- true 2>&1)" "started"
 has "doctor: none" "$("$DEVBOX" doctor 2>&1 || true)" "ok   conda: none (ROLE=none"
+
+# The container keeps its role: made with --role, it isn't made again with conda by a later up or
+# attach (the settings say ml); another --role does that.
+proj p3
+"$DEVBOX" init -y </dev/null >/dev/null 2>&1 || fail "init p3"
+: > "$STUB_LOG"; "$DEVBOX" up --role cli </dev/null >/dev/null 2>&1 || fail "up p3 --role cli"
+has "role: labelled on the container" "$(run_line p3)" "--label devbox.role=cli "
+eq "role cli: no conda" "$(run_line p3 | grep -c "$dconda" || true)" 0
+: > "$STUB_BOX"; echo cli > "$STUB_ROLE"
+: > "$STUB_LOG"; out="$("$DEVBOX" up </dev/null 2>&1)" || fail "up p3 again: $out"
+eq "role kept: not made again" "$(grep -c 'rm -f p3' "$STUB_LOG" || true)" 0
+has "role kept: config" "$("$DEVBOX" config)" 'ROLE="cli"'
+: > "$STUB_LOG"; out="$("$DEVBOX" up --role ml </dev/null 2>&1)" || fail "up p3 --role ml: $out"
+has "--role: made again with conda" "$out" "was made with another conda (ROLE=ml"
+has "--role: new label" "$(run_line p3)" "--label devbox.role=ml "
+rm -f "$STUB_BOX" "$STUB_ROLE"
 
 # conda.sh in the container: Miniforge checked against the release's digest, the env made from the
 # project's files, the hashes left for doctor; quick when done; update brings the env in line.

@@ -14,7 +14,7 @@ printf '%s\n' "docker $*" >> "$STUB_LOG"
 case "$1 ${2:-}" in
   "image inspect") exit 0 ;;
   "inspect -f") [ -n "$STUB_EXISTS" ] || exit 1
-    case "$3" in *devbox.project*) pwd ;; *.Mounts*) printf '%s\n' $STUB_MOUNTS ;; *) echo true ;; esac ;;
+    case "$3" in *devbox.project*) pwd ;; *devbox.role*) ;; *.Mounts*) printf '%s\n' $STUB_MOUNTS ;; *) echo true ;; esac ;;
   "inspect "*) [ -n "$STUB_EXISTS" ] || exit 1 ;;
 esac
 exit 0
