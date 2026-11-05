@@ -11,3 +11,8 @@
   takes effect without a restart. Tools that ignore `HTTPS_PROXY` can't get out at all. The
   Telegram daemon keeps the IP allowlist.
 - **`0`**: no limits.
+
+Every container may reach the hosts in [allowlist.txt](../allowlist.txt): Claude, Telegram, GitHub,
+GitLab, Bitbucket, PyPI, PyTorch, NVIDIA wheels, conda, npm/Yarn, Cargo, Go modules, Ubuntu apt,
+VS Code/Open VSX and Hugging Face. Anything else goes in the project's `ALLOW_DOMAINS`
+(`devbox net allow HOST…`).

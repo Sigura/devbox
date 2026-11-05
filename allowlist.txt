@@ -16,3 +16,16 @@ marketplace.visualstudio.com vscode.gallerycdn.vsassets.io gallerycdn.vsassets.i
 vscode.blob.core.windows.net
 # Open VSX, the extension registry of Cursor and other VS Code forks
 open-vsx.org openvsxorg.blob.core.windows.net
+# Hugging Face: hub, LFS and Xet storage. The dotted entries cover the proxy; FIREWALL=1 resolves
+# only the names spelled out, so the CDN hosts are listed too.
+.huggingface.co .hf.co huggingface.co hf.co cdn-lfs.huggingface.co cdn-lfs-us-1.huggingface.co
+cdn-lfs.hf.co cdn-lfs-us-1.hf.co cas-bridge.xethub.hf.co cas-server.xethub.hf.co transfer.xethub.hf.co
+# apt (devbox install) and the image's NodeSource repo
+archive.ubuntu.com security.ubuntu.com deb.nodesource.com
+# NVIDIA's Python wheels and CUDA downloads
+pypi.nvidia.com pypi.ngc.nvidia.com developer.download.nvidia.com
+# other package registries: prefix.dev (pixi), Yarn, Cargo, Go modules
+repo.prefix.dev registry.yarnpkg.com crates.io index.crates.io static.crates.io
+proxy.golang.org sum.golang.org
+# GitLab, Bitbucket
+gitlab.com bitbucket.org
