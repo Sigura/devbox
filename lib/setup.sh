@@ -42,7 +42,7 @@ parse_opts() {
       --claude-home)     val "$1" "${2:-}"; ANS[claude_home]="$(pick_word "$1" "$2" shared=devbox container=container host=host)" || exit 1; shift ;;
       --shell)           val "$1" "${2:-}"; ANS[shell]="$(pick_word "$1" "$2" bash=bash zsh=zsh fish=fish)" || exit 1; shift ;;
       --dotfiles)        val "$1" "${2:-}" "all, none or a list"; ANS[dotfiles]="$2"; shift ;;
-      --login)           val "$1" "${2:-}"; ANS[login]="$(pick_word "$1" "$2" token=token later=later)" || exit 1; shift ;;
+      --login)           val "$1" "${2:-}"; ANS[login]="$(pick_word "$1" "$2" now=now later=later token=token)" || exit 1; shift ;;
       --telegram)        val "$1" "${2:-}"; ANS[telegram]="$(pick_word "$1" "$2" yes=yes no=no)" || exit 1; shift ;;
       --siblings)        val "$1" "${2:-}" "all, none or repo names"; ANS[siblings]="$2"; shift ;;
       --data)            val "$1" "${2:-}" "a folder"; A_DATA+=("$(dir_value "$1" "$2")") || exit 1; shift ;;
@@ -175,6 +175,7 @@ save_answers() {
       [ "${dots[*]}" = "${DOTFILES[*]}" ] || conf_put DOTFILES "$(w_array DOTFILES "${dots[@]}")"
     fi
     [ "${ANS[login]:-}" != token ] || claude_login          # what devbox login does
+    [ "${ANS[login]:-}" != now ] || claude_account_login    # what devbox login --account does
     [ "${ANS[telegram]:-}" != yes ] || tg_wanted || tg_setup  # what devbox tg setup does, unless done
   fi
   [[ " ${DEVBOX_ASKED:-} " != *" project "* ]] || { [ $CHANGED = 1 ]; return; }

@@ -3,7 +3,7 @@ Every first-run question has a flag on `devbox up`, `devbox restart` and `devbox
 answered by a flag isn't asked. Answers are words, not menu numbers. `devbox up --help` lists the
 same flags, one line each.
 - `-y`: ask nothing; the recommended answer for every question no flag answers. Those include the
-  Claude login (a token, made in your browser) and Telegram setup, which still talk to you: skip
+  Claude login (made in your browser) and Telegram setup, which still talk to you: skip
   them with `--login later --telegram no`.
 - `--advanced`: also ask the questions marked "no" below.
 
@@ -17,7 +17,7 @@ same flags, one line each.
 | Your shell in containers | `--shell bash\|zsh\|fish` | no: your `$SHELL` | `LOGIN_SHELL`, machine |
 | Your config to bring along | `--dotfiles all\|none\|'.bashrc .tmux.conf'` | no: `all` found in `~` (and the dotfiles repo they link into) | `DOTFILES`, machine |
 | Build the image now | — (`-y`: yes; `up` builds it anyway) | yes | — |
-| Claude login for containers (`later` = `/login` on first attach; needed for Telegram, and the default once Telegram is set up) | `--login token\|later` | yes | `devbox login` |
+| Claude login for containers (`now` = sign in with the account they should use, apart from the host's, the default; `later` = `/login` on first attach, the default when they are logged in already; `token` keeps Telegram channels off) | `--login now\|later\|token` | yes | `devbox login --account` / `devbox login` |
 | Set up Telegram | `--telegram yes\|no` | yes | `devbox tg setup` |
 | Kind of project: `ml` gets conda and a project env, installed by the container (writable for Claude); a role in `ROLE_TEMPLATES` also gets its agent template in an empty folder | `--role ml\|none\|…` | only with `ROLE_TEMPLATES` set, in an empty folder (default `ml`); other roles get no conda and skip the samples question | `ROLE`, project |
 | Folders next to the project, hidden ones too, not credentials or history (read-only) | `--siblings all\|none\|ml2cv,weights` (`all`: only the git repos) | yes | `RO_MOUNTS`, project |
@@ -52,7 +52,7 @@ devbox up --data /mnt/ml2datasets/diseases --port 6006   # lists grow: one more 
   `.devbox.conf`. If the project's `.devbox.conf` already sets a machine key (say `GPUS=…` for
   this project only), it is changed there.
 - A flag that changes nothing saved (the same answer again) leaves a running container alone.
-- `--login token` logs in again (as `devbox login`), `--telegram yes` sets up Telegram if it isn't
+- `--login now` signs in again (as `devbox login --account`), `--login token` makes a token (as `devbox login`), `--telegram yes` sets up Telegram if it isn't
   yet (as `devbox tg setup`), `--ide all|project` adds extensions from your editor.
 - The same goes for `devbox up --samples DIR`: a container without a mount for DIR is remade with
   one.

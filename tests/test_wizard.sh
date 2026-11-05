@@ -150,15 +150,21 @@ has "data: told about --data" "$out" "devbox up --data DIR"
 has "role ml by default" "$("$DEVBOX" config)" 'ROLE="ml"'
 eq "no templates: no role menu" "$(grep -c 'Agent setup' <<<"$out" || true)" 0
 
-# Telegram already set up: Enter at the login menu means /login inside the container, not the
+# Telegram already set up: Enter at the login menu signs the containers' home in now, not with the
 # setup-token token (it keeps channels off).
 export HOME="$T/home3"; mkdir -p "$HOME/.claude/channels/telegram" "$HOME/.claude/scripts"
 echo 'TELEGRAM_BOT_TOKEN=1:x' > "$HOME/.claude/channels/telegram/.env"; touch "$HOME/.claude/scripts/tg-daemon.ts"
 p3="$T/ws/delta"; mkdir -p "$p3"; cd "$p3" || exit 1; git init -q
 out3="$(printf '%s\n' "" n "" "" "" "" "" n "" "" "" "" | "$DEVBOX" init 2>&1)" || fail "init with Telegram: $out3"
-has "tg set up: login default /login" "$out3" "later: devbox login"
+has "tg set up: login default signs in now" "$out3" "claude auth login opens a login link"
 eq "tg set up: no setup-token" "$(grep -c 'claude setup-token opens' <<<"$out3" || true)" 0
 has "tg set up: not asked again" "$out3" "Telegram is set up already"
+# A containers' home logged in already: the default keeps that login.
+echo '{}' > "$HOME/.claude-devbox/shared/.credentials.json"
+out3="$("$DEVBOX" init -y --telegram no </dev/null 2>&1)" || fail "init -y logged in: $out3"
+has "logged in: said" "$out3" "is logged in already: Enter keeps it"
+has "logged in: kept" "$out3" "later: devbox login --account"
+eq "logged in: no new sign-in" "$(grep -c 'claude auth login opens' <<<"$out3" || true)" 0
 export HOME="$T/home2"; cd "$p" || exit 1
 
 # init --advanced on a set-up machine: the current settings are the defaults (Enter keeps them).

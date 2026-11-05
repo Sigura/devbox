@@ -12,9 +12,11 @@ so one bot serves everyone). A Claude home with no login starts from a copy of t
 (`~/.claude/.credentials.json`, if you are logged in there); a `/login` in the container later
 replaces only that copy and is kept. **`devbox login --from-host`** copies the host's login over it
 again when you want that; it changes nothing when the host has no login, and never writes to the
-host. To log in once for every container, run **`devbox login`**: it runs
-`claude setup-token` and stores the long-lived token in `~/.config/devbox/claude.env` (mode 600).
-The first-run menus offer it.
+host. **`devbox login --account`** signs the containers' home in with the account you choose
+(`claude auth login` in a one-off container, the same as `/login` in `devbox attach`), so it can
+differ from the host's: a personal account for Telegram, say. The first-run menus offer it first.
+**`devbox login`** instead runs `claude setup-token` and stores the long-lived token in
+`~/.config/devbox/claude.env` (mode 600); it keeps Telegram channels off.
 
 To log in with a browser profile other than your default (a company one, say): Claude opens your
 default browser (from a VS Code or Cursor terminal, the host's), and 3 seconds later shows the login

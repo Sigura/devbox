@@ -172,7 +172,14 @@ echo '{"container":1}' > "$box_cred"; rm "$host_cred"
 has "login --from-host: none on the host" "$("$DEVBOX" login --from-host 2>&1 || true)" "no Claude login on the host"
 eq "login --from-host: container's kept" "$(cat "$box_cred")" '{"container":1}'
 eq "login --from-host: nothing written to the host" "$([ -e "$host_cred" ] && echo yes || echo no)" no
-has "login: bad option" "$("$DEVBOX" login --foo 2>&1 || true)" "usage: devbox login [--from-host]"
+has "login: bad option" "$("$DEVBOX" login --foo 2>&1 || true)" "usage: devbox login [--account|--from-host]"
+: > "$STUB_LOG"; out="$("$DEVBOX" login --account 2>&1)"
+has "login --account: says what it opens" "$out" "claude auth login opens a login link"
+has "login --account: into the containers' home" "$(cat "$STUB_LOG")" "-e CLAUDE_CONFIG_DIR=$HOME/.claude -v $HOME/.claude-devbox/shared:$HOME/.claude"
+has "login --account: claude auth login" "$(cat "$STUB_LOG")" "claude auth login --claudeai && claude auth status --text"
+echo 'CLAUDE_HOME=host' >> .devbox.conf
+has "login --account: refused with CLAUDE_HOME=host" "$("$DEVBOX" login --account 2>&1 || true)" "CLAUDE_HOME=host shares ~/.claude"
+sed -i '/^CLAUDE_HOME=/d' .devbox.conf
 rm -f "$box_cred"
 
 # help works anywhere; a typo is an error with the list, not a silent `up`.

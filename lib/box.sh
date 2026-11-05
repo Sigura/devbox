@@ -88,6 +88,28 @@ claude_login_from_host() {
   [ ! -f "$CLAUDE_LOGIN_ENV" ] || echo "devbox: the devbox login token ($CLAUDE_LOGIN_ENV) still wins over it: rm it to use this login" >&2
 }
 
+# Signs the containers' Claude home in (what /login in devbox attach does) in a one-off container, so
+# the account can differ from the host's and Telegram channels work from the first start (a
+# setup-token token keeps them off). claude_seed only fills a missing login, so this one stays.
+claude_account_login() {
+  local ch
+  [ "$CLAUDE_HOME" != host ] || die "login --account: CLAUDE_HOME=host shares ~/.claude: /login on the host"
+  need_image
+  ch="$(claude_home)"; mkdir -p "$ch"
+  [ -f "$ch/.claude.json" ] || echo '{"hasCompletedOnboarding": true}' > "$ch/.claude.json"
+  echo "devbox: claude auth login opens a login link: sign in with the account the containers should use (with Telegram, one whose organization allows channels)" >&2
+  if docker run --rm -it --init --security-opt no-new-privileges --cap-drop ALL \
+      --cap-add SETUID --cap-add SETGID --cap-add CHOWN --cap-add KILL \
+      -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)" \
+      -e CLAUDE_CONFIG_DIR="$HOME/.claude" -v "$ch:$HOME/.claude" \
+      "$IMAGE" bash -c 'claude auth login --claudeai && claude auth status --text'; then
+    echo "devbox: logged in $ch; running containers use it after devbox restart" >&2
+  else
+    echo "devbox: not logged in; /login in devbox attach instead (or devbox login --account again)" >&2
+  fi
+  [ ! -f "$CLAUDE_LOGIN_ENV" ] || echo "devbox: the devbox login token ($CLAUDE_LOGIN_ENV) still wins over it: rm it to use this login" >&2
+}
+
 # Long-lived login for containers (CLAUDE_HOME devbox/container): `claude setup-token` in a one-off
 # container, then the token goes to $CLAUDE_LOGIN_ENV (mode 600), passed to every container.
 claude_login() {
