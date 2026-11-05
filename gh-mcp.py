@@ -28,6 +28,7 @@ import time
 PROTECTED = {"master", "main"}
 LOG_LINES = 150
 RECONNECT_S = 60
+FAILED = ("failure", "timed_out", "startup_failure")
 ERRORS = re.compile(r"\bFAIL|\berror\b|\bfailed\b|Traceback|\bpanic", re.I)
 
 
@@ -158,17 +159,21 @@ class Project:
                        "number,title,url,state,isDraft,headRefName,baseRefName,headRefOid,mergeable,"
                        "reviewDecision,statusCheckRollup,body")
 
-    def ci_logs(self, a):
-        n = positive(a.get("number"))
+    def head_runs(self, n):  # → the runs of PR n's head commit, and that commit
         pr = json.loads(self.gh("pr", "view", str(n), "-R", self.repo(), "--json", "headRefName,headRefOid"))
         runs = [r for r in json.loads(self.gh("run", "list", "-R", self.repo(), "-b", pr["headRefName"], "-L", "30",
                                               "--json", "databaseId,name,status,conclusion,headSha,url"))
                 if r.get("headSha") == pr["headRefOid"]]
+        return runs, pr["headRefOid"][:12]
+
+    def ci_logs(self, a):
+        n = positive(a.get("number"))
+        runs, head = self.head_runs(n)
         if not runs:
-            return f"no workflow runs for PR #{n}'s head {pr['headRefOid'][:12]} yet"
+            return f"no workflow runs for PR #{n}'s head {head} yet"
         out = [f"{r['name']}: {r['status']} {r.get('conclusion') or ''} {r['url']}" for r in runs]
         for r in runs:
-            if r.get("conclusion") in ("failure", "timed_out", "startup_failure"):
+            if r.get("conclusion") in FAILED:
                 log = self.gh("run", "view", str(r["databaseId"]), "-R", self.repo(), "--log-failed", timeout=180)
                 lines = log.splitlines()
                 # A failing test can sit far above the tail: its lines come first.
@@ -177,6 +182,16 @@ class Project:
                     out += ["", f"== {r['name']}: error lines before the tail", *errs]
                 out += ["", f"== {r['name']}: last {LOG_LINES} lines of the failed steps", *lines[-LOG_LINES:]]
         return "\n".join(out)
+
+    def rerun_ci(self, a):
+        n = positive(a.get("number"))
+        runs, head = self.head_runs(n)
+        failed = [r for r in runs if r.get("conclusion") in FAILED]
+        if not failed:
+            return f"no failed runs for PR #{n}'s head {head}: nothing to re-run"
+        for r in failed:
+            self.gh("run", "rerun", str(r["databaseId"]), "-R", self.repo(), "--failed")
+        return "\n".join(f"re-running the failed jobs of {r['name']}: {r['url']}" for r in failed)
 
     def review_comments(self, a):
         n = positive(a.get("number"))
@@ -216,6 +231,9 @@ TOOLS = {
                   {"number": I}, ["number"]),
     "ci_logs": ("The CI runs for a pull request's head commit, with the last lines of failed steps' logs.",
                 {"number": I}, ["number"]),
+    "rerun_ci": ("Re-run the failed jobs of a pull request's head-commit CI runs. Only for a failure ci_logs shows "
+                 "is not the change's (a network flake, a runner problem); otherwise fix the cause.",
+                 {"number": I}, ["number"]),
     "review_comments": ("Review comments (inline, with ids), reviews and comments of a pull request.",
                         {"number": I}, ["number"]),
     "reply_review_comment": ("Reply to an inline review comment.", {"number": I, "comment_id": I, "body": S},

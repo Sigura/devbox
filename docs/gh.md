@@ -22,10 +22,11 @@ devbox restart
 | `comment` | comment on a PR |
 | `list_prs`, `pr_status` | the repo's PRs; one PR's state, checks (CI), review decision, mergeability, description |
 | `ci_logs` | the CI runs of a PR's head commit, with the last 150 lines of failed steps and error lines (FAIL, error, Traceback) above them |
+| `rerun_ci` | re-run the failed jobs of a PR's head-commit runs (`gh run rerun --failed`), for a failure that isn't the change's: a network flake, a runner problem |
 | `review_comments`, `reply_review_comment` | inline review comments (with ids), reviews and comments; reply to one |
 
 No merge, close, branch deletion or other repo. A typical run: Claude commits, `push`, `create_pr`
-(number 12), then `pr_status 12` until CI ends, `ci_logs 12` when it fails, fixes, commits, `push`
+(number 12), then `pr_status 12` until CI ends, `ci_logs 12` when it fails, fixes (or `rerun_ci 12` when the failure is a flake), commits, `push`
 again, and `update_pr 12` with the result. With Telegram it can send you the link.
 
 **How it works.** `devbox up` starts `gh-mcp.py serve` on the host, detached, one per container,
@@ -37,7 +38,7 @@ fixed `git` or `gh` command with checked arguments, git hooks off (`core.hooksPa
 `--no-verify`). `devbox down` and `devbox reset` stop it.
 
 **What remains.** Whoever steers Claude, a prompt injection included, can push branches matching
-`GH_PUSH_BRANCHES` and open, edit and comment on PRs in this one repo. Protect the default branch
+`GH_PUSH_BRANCHES`, open, edit and comment on PRs and re-run their failed CI jobs in this one repo. Protect the default branch
 on GitHub too. More in [the design doc](design.md#4-security-model-and-what-you-may-have-missed).
 
 **Troubleshooting**

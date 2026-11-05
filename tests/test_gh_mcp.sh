@@ -57,7 +57,7 @@ for l in sys.stdin:
 out="$(mcp '{"jsonrpc":"2.0","id":1,"method":"tools/list"}')"
 has "initialize: server name" "$out" '"name": "devbox-gh"'
 eq "tools listed" "$(sed -n 2p <<<"$out" | python3 -c 'import json,sys; print(" ".join(t["name"] for t in json.load(sys.stdin)["result"]["tools"]))')" \
-  "push fetch create_pr update_pr comment list_prs pr_status ci_logs review_comments reply_review_comment"
+  "push fetch create_pr update_pr comment list_prs pr_status ci_logs rerun_ci review_comments reply_review_comment"
 
 has "push: current branch" "$(call push '{}')" "pushed feat/x to o/r"
 eq "push: on origin" "$(git --git-dir="$T/origin.git" rev-parse feat/x)" "$sha"
@@ -96,6 +96,11 @@ eq "ci_logs: other commits' runs left out" "$(grep -c 'old:' <<<"$out" || true)"
 has "ci_logs: last lines" "$out" "log line 300"
 eq "ci_logs: only the tail" "$(grep -c 'log line' <<<"$out")" 150
 has "ci_logs: an error above the tail" "$out" "  FAIL early test"
+
+: > "$GH_LOG"; out="$(call rerun_ci '{"number":7}')"
+has "rerun_ci: the head commit's failed run" "$out" "re-running the failed jobs of CI: u"
+has "rerun_ci: only its failed jobs" "$(cat "$GH_LOG")" "gh run rerun 11 -R o/r --failed"
+eq "rerun_ci: other commits' runs left alone" "$(grep -c 'run rerun 12' "$GH_LOG" || true)" 0
 
 has "unknown tool" "$(mcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"merge","arguments":{}}}')" "unknown tool merge"
 has "calls logged without bodies" "$(cat "$p/../serve.log")" 'update_pr {"number": 7}: ok'
