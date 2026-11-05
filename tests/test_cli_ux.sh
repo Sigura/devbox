@@ -12,7 +12,11 @@ printf '%s\n' "docker $*" >> "$STUB_LOG"
 [ -z "$STUB_DOWN" ] || { echo "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?" >&2; exit 1; }
 case "$1" in
   version) echo 27.0 ;;
-  context) case "$2" in inspect) echo "${STUB_CTX_HOST:-unix:///var/run/docker.sock}" ;; show) echo anton ;; esac ;;
+  context) case "$2" in
+             inspect) if [ "${DOCKER_CONTEXT:-}" = default ]; then echo unix:///var/run/docker.sock
+                      else echo "${STUB_CTX_HOST:-unix:///var/run/docker.sock}"; fi ;;
+             show) echo anton ;;
+           esac ;;
   inspect) case "$*" in *devbox.project*) echo /elsewhere ;; *) exit 1 ;; esac ;;
   ps) case "$*" in
         *devbox.job=1*status=exited*) echo old-job-20261030-101500 ;;
@@ -80,17 +84,15 @@ eq "docker down: ls has no header" "$(grep -c CONTAINER <<<"$("$DEVBOX" ls 2>&1 
 has "docker down: --version still works" "$("$DEVBOX" --version)" "image: can't tell"
 unset STUB_DOWN
 
-# A daemon on another machine: its bind mounts would be that machine's paths, so devbox stops.
+# A daemon on another machine: its bind mounts would be that machine's paths, so devbox uses the local one.
 export STUB_CTX_HOST=ssh://anton
-out="$("$DEVBOX" stop 2>&1 || true)"
-has "remote context: named" "$out" "devbox: docker: the daemon is at ssh://anton (docker context anton), not this machine"
-has "remote context: fix" "$out" "docker context use default"
-eq "remote context: one line" "$(wc -l <<<"$out")" 1
-out="$(DOCKER_HOST=tcp://10.0.0.5:2375 "$DEVBOX" stop 2>&1 || true)"
-has "remote DOCKER_HOST: named" "$out" "the daemon is at tcp://10.0.0.5:2375 (DOCKER_HOST)"
-has "remote DOCKER_HOST: fix" "$out" "unset DOCKER_HOST"
-out="$(DOCKER_HOST=tcp://localhost:2375 "$DEVBOX" stop 2>&1 || true)"
-eq "local tcp DOCKER_HOST: no complaint" "$(grep -c 'the daemon is at' <<<"$out" || true)" 0
+: > "$STUB_LOG"; out="$(DOCKER_CONTEXT=anton "$DEVBOX" ls 2>&1 >/dev/null)"
+eq "remote context: switched, one line" "$out" "devbox: docker context anton is ssh://anton, another machine; devbox uses this machine's daemon (DOCKER_CONTEXT=default)"
+grep -q '^docker ps' "$STUB_LOG" && ok "remote context: devbox goes on" || fail "remote context: devbox goes on"
+out="$(DOCKER_HOST=tcp://10.0.0.5:2375 "$DEVBOX" ls 2>&1 >/dev/null)"
+has "remote DOCKER_HOST: switched" "$out" "DOCKER_HOST is tcp://10.0.0.5:2375, another machine"
+out="$(DOCKER_HOST=tcp://localhost:2375 "$DEVBOX" ls 2>&1 >/dev/null || true)"
+eq "local tcp DOCKER_HOST: kept" "$(grep -c 'another machine' <<<"$out" || true)" 0
 export STUB_CTX_HOST=""
 
 has "--version: checkout" "$("$DEVBOX" --version)" "devbox $(git -C "$ROOT" log -1 --format=%h)"

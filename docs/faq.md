@@ -229,11 +229,11 @@ offered a newer Docker. `devbox doctor` warns about both.
 (Docker 25); 29.3 and later go down to API 1.40 (Docker 19.03). So an old workstation can also be
 reached by updating the laptop's Docker to 29.3+. `devbox doctor` shows the workstation's API version.
 
-*`docker: the daemon is at ssh://… (docker context …), not this machine`, or `up` fails with
-`bind source path does not exist: ~/.devbox/mounts/…`.* The Docker CLI here talks to another
-machine's daemon (a `docker context use` for VS Code, or `DOCKER_HOST`), which looks the bind mounts'
-paths up on its own disk. `docker context use default` (or `unset DOCKER_HOST`); for one command,
-`DOCKER_CONTEXT=default devbox up`. Run devbox on the machine whose daemon it should use.
+*`devbox: docker context … is ssh://…, another machine; devbox uses this machine's daemon`.* The
+Docker CLI here talks to another machine's daemon (a `docker context use` for VS Code, or
+`DOCKER_HOST`), which would look the bind mounts' paths up on its own disk (`bind source path does
+not exist: ~/.devbox/mounts/…`). devbox runs its own docker commands with `DOCKER_CONTEXT=default`
+instead; your shell's context stays. Run devbox on the machine whose daemon it should use.
 
 *What happens to my containers when Docker is upgraded or restarted?* They stop; images, volumes,
 `~/.claude` and devbox's settings stay. `devbox up` in the project starts it again (Claude continues),

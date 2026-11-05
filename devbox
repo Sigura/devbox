@@ -198,25 +198,27 @@ in_docker_group() { id -nG | tr ' ' '\n' | grep -qx docker; }
 docker_check() {
   DOCKER_V="" DOCKER_ERR=""
   if ! command -v docker >/dev/null; then DOCKER_ERR="docker: not installed (README: Requirements)"
-  elif DOCKER_V="$(docker version -f '{{.Server.Version}}' 2>&1)"; then
-    docker_remote || return 0
+  elif docker_local; DOCKER_V="$(docker version -f '{{.Server.Version}}' 2>&1)"; then return 0
   elif [[ $DOCKER_V != *"permission denied"* ]]; then DOCKER_ERR="docker: daemon not reachable: $(grep -m1 . <<<"$DOCKER_V" || true)"
   elif in_docker_group; then DOCKER_ERR="docker: permission denied though you're in the docker group: log out and back in (or newgrp docker)"
   else DOCKER_ERR="docker: permission denied: sudo usermod -aG docker $(id -un), then log out and back in"; fi
   return 1
 }
 # A daemon on another machine (a docker context or DOCKER_HOST over ssh or tcp) resolves the bind
-# mounts' paths on its own disk: up fails on a missing folder, or mounts that machine's ones.
-docker_remote() {
-  local ep from fix
-  if [ -n "${DOCKER_HOST:-}" ]; then ep="$DOCKER_HOST" from="DOCKER_HOST" fix="unset DOCKER_HOST"
-  else ep="$(docker context inspect -f '{{.Endpoints.docker.Host}}')" from="docker context $(docker context show)"
-    fix="docker context use default (or DOCKER_CONTEXT=default devbox ... for one command)"; fi
+# mounts' paths on its own disk: up fails on a missing folder, or mounts that machine's ones. So devbox
+# (and the devbox processes it starts) talks to this machine's daemon; the shell's context stays.
+docker_local() {
+  local ep from
+  if [ -n "${DOCKER_HOST:-}" ]; then ep="$DOCKER_HOST" from="DOCKER_HOST"
+  else ep="$(docker context inspect -f '{{.Endpoints.docker.Host}}' 2>/dev/null)" || return 0
+    from="docker context $(docker context show)"; fi
   case "$ep" in
-    ssh://*|tcp://*) case "$ep" in tcp://localhost|tcp://localhost:*|tcp://127.0.0.1|tcp://127.0.0.1:*) return 1 ;; esac ;;
-    *) return 1 ;;
+    tcp://localhost|tcp://localhost:*|tcp://127.0.0.1|tcp://127.0.0.1:*) return 0 ;;
+    ssh://*|tcp://*) ;;
+    *) return 0 ;;
   esac
-  DOCKER_ERR="docker: the daemon is at $ep ($from), not this machine; devbox mounts this machine's folders, so it needs the local one: $fix"
+  unset DOCKER_HOST; export DOCKER_CONTEXT=default
+  echo "devbox: $from is $ep, another machine; devbox uses this machine's daemon (DOCKER_CONTEXT=default)" >&2
 }
 need_docker() { docker_check || die "$DOCKER_ERR"; }
 
