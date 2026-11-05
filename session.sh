@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs as the user: starts tmux session "claude" with tg-claude.sh in window 0 and keeps the
+# Runs as the user: starts tmux session "claude" with Claude in window 0 and keeps the
 # container alive while tmux lives. When claude exits for good, the window drops to a shell.
 set -euo pipefail
 export HOME="${HOME:-/home/$DEVBOX_USER}" USER="$DEVBOX_USER"
@@ -9,7 +9,11 @@ set +u; . /etc/profile.d/devbox.sh; set -u  # conda scripts are not nounset-safe
 cd "$DEVBOX_PROJECT"
 
 args=()
-[ -n "${DEVBOX_TG_BOT:-}" ] && args+=(-s "$DEVBOX_TG_BOT")
+# Telegram (tg-claude.sh: --channels, /restart) only when devbox up started its daemon for this
+# container: before devbox tg setup, tg-claude.sh exits on the missing bot folder and Claude never
+# starts; with TG_DAEMON=off or a TG_BOT not set up yet there is no Telegram either.
+# One line: tests/test_tg_cli.sh runs it.
+launcher() { if [ "${TG_DAEMON_EXTERNAL:-}" = 1 ]; then echo "tg-claude.sh${DEVBOX_TG_BOT:+ -s $DEVBOX_TG_BOT}"; else echo claude; fi; }
 # restart/upgrade pass --continue, but with no earlier session of this folder in this Claude home (a new
 # CLAUDE_HOME=container one, say) Claude exits "No conversation found to continue": start fresh instead.
 # One line: tests/test_tg_cli.sh runs it. Claude names the folder by its path, non-alphanumerics as -.
@@ -89,6 +93,6 @@ TG_MCP_ON='if (.disabledMcpServers | type) == "array" then .disabledMcpServers -
 
 # Window 0 runs under bash whatever the login shell (several args: tmux execs them directly).
 tmux new-session -d -s claude -n claude -c "$DEVBOX_PROJECT" bash -c \
-  "${pre}r=(); [ ! -s $rules ] || r=(--append-system-prompt \"\$(cat $rules)\"); SHELL=$(printf '%q' "$claude_shell") tg-claude.sh $(printf '%q ' "${args[@]}")\"\${r[@]}\"; echo 'claude stopped; this is a shell'; exec $(printf '%q' "$SHELL") -l"
+  "${pre}r=(); [ ! -s $rules ] || r=(--append-system-prompt \"\$(cat $rules)\"); SHELL=$(printf '%q' "$claude_shell") $(launcher) $(printf '%q ' "${args[@]}")\"\${r[@]}\"; echo 'claude stopped; this is a shell'; exec $(printf '%q' "$SHELL") -l"
 
 while tmux has-session -t claude 2>/dev/null; do sleep 10; done

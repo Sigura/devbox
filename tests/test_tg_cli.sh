@@ -71,6 +71,11 @@ sed -i '/^CLAUDE_HOME=/d' .devbox.conf
 # session.sh passes the rules file to claude
 grep -qF -- '--append-system-prompt \"\$(cat $rules)\"' "$ROOT/session.sh" && ok "session appends rules" || fail "session appends rules"
 grep -q 'COPY devbox-rules.md /etc/devbox/CLAUDE.md' "$ROOT/Dockerfile" && ok "image ships rules" || fail "image ships rules"
+# Window 0: tg-claude.sh only with the Telegram daemon; plain claude before tg setup or with TG_DAEMON=off
+eval "$(grep '^launcher()' "$ROOT/session.sh")"
+eq "launch: no Telegram, plain claude" "$(TG_DAEMON_EXTERNAL='' DEVBOX_TG_BOT=b launcher)" claude
+eq "launch: with the daemon" "$(TG_DAEMON_EXTERNAL=1 DEVBOX_TG_BOT='' launcher)" tg-claude.sh
+eq "launch: its own bot" "$(TG_DAEMON_EXTERNAL=1 DEVBOX_TG_BOT=b launcher)" "tg-claude.sh -s b"
 # --continue only when this Claude home has a session of the folder
 eval "$(grep '^has_session()' "$ROOT/session.sh")"
 mkdir -p "$T/ch/projects/-home-u-my-proj"

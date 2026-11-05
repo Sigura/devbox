@@ -12,7 +12,7 @@ change monthly.
 |---|---|---|
 | Sandbox | container, uid, mounts, firewall/proxy, no `~/.ssh`/push credentials, read-only `.git/hooks` | **yes**: any CLI runs inside it |
 | Install | `npm install -g @anthropic-ai/claude-code` in the Dockerfile (`CLAUDE_VERSION`) | no |
-| Launch | `session.sh` → `tg-claude.sh` → `claude --channels … --dangerously-skip-permissions --continue --append-system-prompt … --mcp-config …` in tmux | no: flags differ |
+| Launch | `session.sh` → `tg-claude.sh` → `claude --channels … --dangerously-skip-permissions --continue --append-system-prompt … --mcp-config …` in tmux (without Telegram, `claude …` directly) | no: flags differ |
 | Home and login | `~/.claude` mounts, `CLAUDE_HOME`, `.claude.json` trust/onboarding, `devbox login` (`claude setup-token`) | no |
 | Rules | `devbox-rules.md` appended to the system prompt; the project's `CLAUDE.md` | partly: most others read `AGENTS.md` |
 | Approvals | managed settings with a `PermissionRequest` hook (`devbox-approve`); `devbox approvals`/`inspect` read Claude's settings | no |
