@@ -298,7 +298,7 @@ doctor() {
 
   if [ "$GH_PR" = on ]; then
     if ! command -v gh >/dev/null || ! command -v python3 >/dev/null; then d_note "devbox-gh: GH_PR=on needs gh and python3 on the host, so the containers have no PR tools: install them, or GH_PR=off"
-    elif ! gh auth status >/dev/null 2>&1; then d_fail "devbox-gh: gh isn't logged in on the host: gh auth login"
+    elif ! gh auth status >/dev/null 2>&1; then d_note "devbox-gh: gh isn't logged in on the host, so the PR tools fail: gh auth login, or GH_PR=off"
     elif ! git -C "$PROJECT" remote get-url origin 2>/dev/null | grep -q 'github\.com'; then d_note "devbox-gh: the project's origin isn't on GitHub, so its tools refuse"
     elif gh_running "$NAME"; then d_ok "devbox-gh: running for $NAME, pushes to $GH_PUSH_BRANCHES (log: .devbox/logs/gh.log)"
     else d_note "devbox-gh: not running for $NAME: devbox up starts it"; fi
