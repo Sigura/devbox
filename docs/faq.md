@@ -169,6 +169,15 @@ in Claude lists them (and pending pairings, groups). Strangers' messages are dro
 
 ## GPUs
 
+*"warning: GPUs: NVIDIA driver/library version mismatch … starts without GPUs"; `nvidia-smi` on the
+host: "Failed to initialize NVML: Driver/library version mismatch".* The NVIDIA driver was updated
+(apt, unattended-upgrades) and the machine not rebooted since: the new libraries meet the old kernel
+module still loaded, and NVIDIA's container hook refuses every `--gpus` container. Rather than not
+start at all, `devbox up`, `job` and `serve` start their containers without GPUs and warn (`doctor`
+too). Reboot the machine; then `devbox restart` gives Claude's container its GPUs (Claude continues;
+`devbox up` reminds you), and jobs or services get them when started again. GPUS=none in
+`.devbox.conf` turns GPUs off for the project and silences the warning.
+
 *`nvidia-smi` in the container: "Failed to initialize NVML: Unknown Error", though `/dev/nvidia*` is
 there.* The container can't open its GPU. First check whether any container gets one:
 `docker run --rm --gpus device=0 ubuntu:24.04 nvidia-smi -L`.

@@ -349,7 +349,9 @@ doctor() {
   done
   [ -z "$ENV_FILE" ] || [ -f "$ENV_FILE" ] || d_fail "ENV_FILE $ENV_FILE missing: devbox up stops on it"
   if [ "$GPUS" != none ]; then
-    if ! n="$(nvidia-smi -L 2>/dev/null | grep -c '^GPU')"; then d_fail "GPUs: GPUS=$GPUS but nvidia-smi finds none: GPUS=none in ~/.config/devbox/default.conf (this machine) or .devbox.conf, or install the driver"
+    if gpu_broken; then
+      d_note "GPUs: $(gpu_mismatch "so containers start without GPUs")"
+    elif ! n="$(nvidia-smi -L 2>/dev/null | grep -c '^GPU')"; then d_fail "GPUs: GPUS=$GPUS but nvidia-smi finds none: GPUS=none in ~/.config/devbox/default.conf (this machine) or .devbox.conf, or install the driver"
     elif [ $docker = 1 ] && [ $desktop = 0 ] && ! command -v nvidia-ctk >/dev/null && ! command -v nvidia-container-cli >/dev/null \
          && ! docker info -f '{{json .Runtimes}}' 2>/dev/null | grep -q nvidia; then
       d_fail "GPUs: $n, but no nvidia-container-toolkit for docker (README: Requirements)"

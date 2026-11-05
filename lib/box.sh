@@ -126,6 +126,26 @@ claude_login() {
   echo "devbox: saved $CLAUDE_LOGIN_ENV; containers pick it up on the next devbox up/restart" >&2
 }
 
+# After an NVIDIA driver update without a reboot the new libraries meet the old, still loaded kernel
+# module: nvidia-smi on the host and every --gpus container start fail with "version mismatch".
+# Containers then start without GPUs instead of not at all.
+gpu_broken() { [[ $(nvidia-smi -L 2>&1) == *"version mismatch"* ]]; }
+gpu_mismatch() {  # gpu_mismatch WHAT_NOW
+  local out lib="" mod="" v=/proc/driver/nvidia/version
+  out="$(nvidia-smi 2>&1)" || lib="$(sed -n 's/^NVML library version: //p' <<<"$out")"
+  [ ! -r $v ] || mod="$(sed -n 's/.*Kernel Module  *\([0-9][0-9.]*\).*/\1/p' $v)"
+  echo "NVIDIA driver/library version mismatch (libraries ${lib:-newer}, loaded kernel module ${mod:-older}): the driver was updated and this machine not rebooted since, $1. Reboot this machine (nvidia-smi works again after it); GPUS=none in .devbox.conf stops this warning"
+}
+# docker run -d of up, job and serve. A container that failed to start is removed (devbox up would
+# otherwise only try it again).
+run_box() {  # run_box NAME docker-run-args...
+  local err; err="$(docker "${@:2}" 2>&1 >/dev/null)" && return 0
+  echo "$err" >&2
+  ! docker inspect "$1" >/dev/null 2>&1 || docker rm -f "$1" >/dev/null
+  [[ $err != *"not a shared or slave mount"* ]] || die "the live mounts (/mnt/devbox) need a shared mount: $PROPAGATION_FIX"
+  exit 1
+}
+
 # Appends to the caller's a the docker run args every container of this project shares (Claude's,
 # jobs, services): your user, the project and data at the same paths, conda, GPU, limits, firewall,
 # secrets. $1 = claude | job (conda read-only); $2 = the container's name, which is also its identity
@@ -148,7 +168,11 @@ box_args() {
     if [ "$kind" = claude ]; then vol_make "$(conda_vol)" "$PROJECT"; a+=(-v "$(conda_vol):$CONDA_ROOT")
     else a+=(-v "$(conda_vol):$CONDA_ROOT:ro"); fi
   fi
-  [ "$GPUS" != none ] && a+=(--gpus "$GPUS" -e NVIDIA_DRIVER_CAPABILITIES="$NVIDIA_CAPS")
+  if [ "$GPUS" != none ] && gpu_broken; then
+    local again="devbox ${SESSION:+-s $SESSION }restart after the reboot gives them"; [ "$1" = claude ] || again="start it again after the reboot for them"
+    echo "devbox: warning: GPUs: $(gpu_mismatch "so $2 starts without GPUs ($again)")" >&2
+    a+=(--label devbox.gpus-skipped=1)
+  elif [ "$GPUS" != none ]; then a+=(--gpus "$GPUS" -e NVIDIA_DRIVER_CAPABILITIES="$NVIDIA_CAPS"); fi
   [ -n "$MEMORY" ] && a+=(--memory "$MEMORY")
   [ -n "$CPUS" ] && a+=(--cpus "$CPUS")
   [ -n "$ENV_FILE" ] && a+=(--env-file "$ENV_FILE")
@@ -418,7 +442,9 @@ up() {
     elif [ "${fw:-0}" != "$FIREWALL" ]; then why="FIREWALL=${fw:-0} (now $FIREWALL)"
     elif [ "$(agent_of "$NAME")" != "$AGENT" ]; then why="AGENT=$(agent_of "$NAME") (now $AGENT)"
     elif gh_missing; then why="no devbox-gh (now GH_PR=on)"
-    elif conf_stale; then why="older settings"; fi
+    elif conf_stale; then why="older settings"
+    elif [ "$GPUS" != none ] && [ "$(docker inspect -f '{{len .HostConfig.DeviceRequests}}' "$NAME")" != 0 ] && gpu_broken; then
+      why="GPUs, which can't start until the NVIDIA driver's reboot"; fi
     if [ -n "$why" ]; then
       echo "devbox: $NAME was made with $why: making it again (Claude continues)" >&2
       docker rm -f "$NAME" >/dev/null; resume="${RESUME:---continue}"
@@ -428,6 +454,8 @@ up() {
   mkdir -p "$LIVE_DIR"
   if exists; then
     running || docker start "$NAME" >/dev/null
+    [ "$(docker inspect -f '{{index .Config.Labels "devbox.gpus-skipped"}}' "$NAME")" != 1 ] || [ "$GPUS" = none ] || gpu_broken \
+      || echo "devbox: $NAME was started without GPUs (the NVIDIA driver needed a reboot), now they work: devbox ${SESSION:+-s $SESSION }restart gives them (Claude continues)" >&2
     ! gh_missing || echo "devbox: GH_PR=on, but $NAME was made without devbox-gh: devbox ${SESSION:+-s $SESSION }restart gives it (Claude continues)" >&2
     [ "$(agent_of "$NAME")" = "$AGENT" ] || echo "devbox: $NAME runs AGENT=$(agent_of "$NAME"), the settings say $AGENT: devbox restart applies it" >&2
     ! conf_stale || echo "devbox: the settings changed since $NAME was made: devbox ${SESSION:+-s $SESSION }restart applies them (Claude continues)" >&2
@@ -473,10 +501,7 @@ up() {
        a+=(-e DEVBOX_RULES="$CLAUDE_RULES" -v "$CLAUDE_RULES:$CLAUDE_RULES:ro") ;;
   esac
 
-  local err; err="$(docker "${a[@]}" "$IMAGE" 2>&1 >/dev/null)" || {
-    echo "$err" >&2
-    [[ $err != *"not a shared or slave mount"* ]] || die "the live mounts (/mnt/devbox) need a shared mount: $PROPAGATION_FIX"
-    exit 1; }
+  run_box "$NAME" "${a[@]}" "$IMAGE"
   update_notice
   echo "devbox: started $NAME — devbox ${SESSION:+-s $SESSION }attach"
 }

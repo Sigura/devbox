@@ -32,7 +32,7 @@ job() {
   local a=(run -d --name "$jname" --hostname "$jname" --label devbox.job=1
     --label devbox.job.cmd="$*" --label devbox.job.gpus="$GPUS")
   box_args job "$jname"
-  docker "${a[@]}" "$IMAGE" bash -lc "set -o pipefail; $(printf '%q ' "$@") 2>&1 | tee $(printf '%q' "$log")" >/dev/null
+  run_box "$jname" "${a[@]}" "$IMAGE" bash -lc "set -o pipefail; $(printf '%q ' "$@") 2>&1 | tee $(printf '%q' "$log")"
   echo "devbox: $jname started${gpus:+ (GPUs $GPUS)}, log: $log (devbox jobs; devbox job logs -f ${jname##*-job-})"
   job_watch "$jname"
 }

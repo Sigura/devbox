@@ -11,7 +11,8 @@ printf '%s\n' "docker $*" >> "$STUB_LOG"
 last="${*: -1}"
 case "$1 ${2:-}" in
   "info "*)    case "$*" in *CgroupDriver*) echo "${STUB_CGROUP:-cgroupfs}" ;; *) echo "${STUB_OS:-Ubuntu 24.04}" ;; esac ;;
-  "run "*)     [ -z "$STUB_NOIPSET" ] || exit 1 ;;
+  "run "*)     [ -z "$STUB_NOIPSET" ] || exit 1
+               case "$*" in *"--name proj "*) [ -z "${STUB_RUN_ERR:-}" ] || { touch "$STUB_MADE"; echo "$STUB_RUN_ERR" >&2; exit 125; } ;; esac ;;
   "version "*) [ -z "$STUB_DENIED" ] || { echo "permission denied while trying to connect to the Docker daemon socket" >&2; exit 1; }
                case "$*" in *APIVersion*) echo "${STUB_API:-1.47}" ;; *) echo 27.0 ;; esac ;;
   "image inspect")
@@ -26,6 +27,7 @@ case "$1 ${2:-}" in
       case "$*" in *State.Running*) echo true ;; *StartedAt*) date -u -d "@$(( $(date +%s) - STUB_TG_UP ))" +%Y-%m-%dT%H:%M:%S.000000000Z ;; esac
       exit 0
     fi
+    [ "$last" = proj ] && [ "$*" = "inspect proj" ] && [ -e "${STUB_MADE:-}" ] && exit 0   # created, never started
     [ -n "$STUB_BOX" ] && [ "$last" = proj ] || exit 1
     case "$*" in
       *devbox.project*) echo "$STUB_OWNER" ;;
@@ -204,6 +206,27 @@ has "mount missing" "$out" "FAIL mount $T/gone missing"
 has "env file missing" "$out" "FAIL ENV_FILE $T/secrets.env missing"
 has "no GPU" "$out" "FAIL GPUs: GPUS=all but nvidia-smi finds none"
 has "proxy not running" "$out" "FIREWALL=proxy, devbox-proxy not running: devbox up starts it"
+# A driver update without a reboot: nvidia-smi fails, and so would every --gpus container start;
+# they start without GPUs instead, with a warning.
+mkdir -p "$T/mismatch"
+printf '#!/bin/sh\necho "Failed to initialize NVML: Driver/library version mismatch"\necho "NVML library version: 580.178"\nexit 18\n' > "$T/mismatch/nvidia-smi"
+chmod +x "$T/mismatch/nvidia-smi"
+out="$(PATH="$T/mismatch:$PATH" "$DEVBOX" doctor 2>&1 || true)"
+has "mismatch: doctor warns" "$out" "--   GPUs: NVIDIA driver/library version mismatch (libraries 580.178, loaded kernel module "
+has "mismatch: reboot" "$out" "Reboot this machine"
+eq "mismatch: not a FAIL" "$(grep -c 'FAIL GPUs' <<<"$out" || true)" 0
+printf 'RO_MOUNTS=()\nENV_FILE=\nFIREWALL=0\n' >> .devbox.conf
+: > "$STUB_LOG"
+out="$(PATH="$T/mismatch:$PATH" "$DEVBOX" up 2>&1)" && ok "mismatch: up starts" || fail "mismatch: up starts: $out"
+has "mismatch: up warns" "$out" "devbox: warning: GPUs: NVIDIA driver/library version mismatch (libraries 580.178"
+has "mismatch: without GPUs, restart after" "$out" "so proj starts without GPUs (devbox restart after the reboot gives them)"
+run="$(grep -- '^docker run -d --name proj ' "$STUB_LOG")"
+eq "mismatch: no --gpus" "$(grep -c -- '--gpus' <<<"$run" || true)" 0
+has "mismatch: labelled" "$run" "--label devbox.gpus-skipped=1"
+: > "$STUB_LOG"
+out="$(STUB_RUN_ERR="docker: Error response from daemon: boom" STUB_MADE="$T/made" "$DEVBOX" up 2>&1)" && fail "run fails: up fails" || ok "run fails: up fails"
+has "run fails: docker's error shown" "$out" "boom"
+has "run fails: created container removed" "$(cat "$STUB_LOG")" "docker rm -f proj"
 printf 'RO_MOUNTS=()\nENV_FILE=\nGPUS=none\nROLE=none\n' >> .devbox.conf
 has "conda: ROLE=none, none" "$("$DEVBOX" doctor 2>&1)" "ok   conda: none (ROLE=none: the image's python3 and uv)"
 

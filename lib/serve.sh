@@ -40,7 +40,7 @@ serve() {
   box_args job "$sname"
   local p; for p in "${ports[@]}"; do a+=(-p "$p"); done
   # Each (re)start appends to the log under a marker line, so Docker's restarts show in it.
-  docker "${a[@]}" "$IMAGE" bash -lc "set -o pipefail; echo \"--- \$(date -Is) started\" >> $(printf '%q' "$log"); $(printf '%q ' "$@") 2>&1 | tee -a $(printf '%q' "$log")" >/dev/null
+  run_box "$sname" "${a[@]}" "$IMAGE" bash -lc "set -o pipefail; echo \"--- \$(date -Is) started\" >> $(printf '%q' "$log"); $(printf '%q ' "$@") 2>&1 | tee -a $(printf '%q' "$log")"
   echo "devbox: $svc started as $sname${ports[*]:+ on ${ports[*]}}${gpus:+ (GPUs $GPUS)}, log: $log (devbox serve logs -f $svc)"
 }
 
