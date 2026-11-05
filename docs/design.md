@@ -115,8 +115,8 @@ Docker can't add mounts to a running container. Two options:
 | `devbox upgrade` | `build` + `restart` of everything running. |
 | `devbox doctor` | What a first run needs, with the fix for each failure. The image carries a `devbox.inputs` label (hash of the Dockerfile and what it COPYs), so doctor knows whether it matches this checkout without comparing clocks; older images without the label are compared with the last commit to those files. |
 | `devbox images` | Tags, size, age, and which containers use each. |
-| `devbox prune [--cache]` | Removes stopped devbox containers and dated tags beyond the newest `KEEP_IMAGES=2` (tags still in use are kept), plus stale live-mount dirs. `--cache` also drops the pip/torch/VS Code cache volumes. |
-| `devbox clean` | Stops and removes every devbox container (labels `devbox`, `devbox.job`, `devbox.setup`, `devbox.tg`, `devbox.proxy`) and every `devbox-claude` tag, plus the proxy network. Volumes and `~/.claude` stay, so a `devbox build` + `up` starts over with the same envs and history. |
+| `devbox prune [--all [--cache]]` | Removes the project's stopped containers and finished jobs (label `devbox.project`), plus stale live-mount dirs of containers that are gone. `--all`: every project's, and dated tags beyond the newest `KEEP_IMAGES=2` (tags still in use are kept); `--cache` also drops the pip/torch/VS Code cache volumes, which every project shares. |
+| `devbox clean [--all]` | Stops and removes the project's containers (sessions, jobs, services, env builds) and keeps everything shared. `--all`: every devbox container (labels `devbox`, `devbox.job`, `devbox.setup`, `devbox.tg`, `devbox.proxy`) and every `devbox-claude` tag, plus the proxy network. Volumes and `~/.claude` stay, so a `devbox build` + `up` starts over with the same envs and history. |
 
 `stop` vs `down`: `stop` keeps the container, so `up` restarts it in a second with the same mounts. `down` removes it. Nothing is lost either way, because history lives in `~/.claude` and code in the project.
 

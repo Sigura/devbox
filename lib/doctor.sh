@@ -186,7 +186,7 @@ image_by_date() {
 # Every devbox container, running or stopped; this project's in bold on a terminal.
 d_containers() {
   local c st proj b="$D_BOLD" r="$D_OFF" up=0 down=0 lines=""
-  for c in $(clean_containers); do
+  for c in $(every_container); do
     st="$(docker inspect -f '{{.State.Status}}{{if eq .State.Status "exited"}}({{.State.ExitCode}}){{end}}' "$c" 2>/dev/null || true)"
     proj="$(label "$c" devbox.project 2>/dev/null || true)"
     if [ "$st" = running ]; then up=$((up + 1)); else down=$((down + 1)); fi

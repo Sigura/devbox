@@ -95,32 +95,31 @@ images() {
       done
 }
 
+# prune and clean act on this project's containers by default; with --all (ALL=1) on every
+# project's, and then also on what the projects share (image tags, caches, Telegram daemon, proxy).
+scope() { [ "$ALL" = 1 ] || printf '%s\n' --filter "label=devbox.project=$PROJECT"; }
+stopped_boxes() {
+  local f; mapfile -t f < <(scope)
+  docker ps -a --filter label=devbox=1 ${f[@]+"${f[@]}"} --filter status=exited --filter status=created --format '{{.Names}}'
+}
+finished_jobs() {
+  local f; mapfile -t f < <(scope)
+  docker ps -a --filter label=devbox.job=1 ${f[@]+"${f[@]}"} --filter status=exited --format '{{.Names}}'
+}
+
 # What prune removes that someone may still want: stopped containers (`devbox stop` keeps them),
 # finished jobs, and with --cache ($1 = 1) the cache volumes.
 prune_plan() {
   local c
-  for c in $(docker ps -a --filter label=devbox=1 --filter status=exited --filter status=created --format '{{.Names}}'); do
-    echo "  stopped container $c ($(label "$c" devbox.project))"
-  done
-  for c in $(docker ps -a --filter label=devbox.job=1 --filter status=exited --format '{{.Names}}'); do
-    echo "  finished job $c (its log stays)"
-  done
+  for c in $(stopped_boxes); do echo "  stopped container $c ($(label "$c" devbox.project))"; done
+  for c in $(finished_jobs); do echo "  finished job $c (its log stays)"; done
   [ "$1" = 0 ] || echo "  cache volumes devbox-cache-$(id -un) devbox-vscode-$(id -un) devbox-cursor-$(id -un)"
   return 0
 }
 
-prune() {
-  local c stopped
-  stopped="$(docker ps -a --filter label=devbox=1 --filter status=exited --filter status=created --format '{{.Names}}')"
-  for c in $stopped; do docker rm "$c" >/dev/null && echo "devbox: removed stopped $c"; done
-  stopped="$(docker ps -a --filter label=devbox.job=1 --filter status=exited --format '{{.Names}}')"
-  for c in $stopped; do docker rm "$c" >/dev/null && echo "devbox: removed finished job $c"; done
-  # dated tags beyond the newest $KEEP_IMAGES; docker refuses to remove ones a container still uses
-  { docker images "$IMAGE_REPO" --format '{{.Tag}}' | grep -E '^[0-9]{8}-[0-9]{4}$' || true; } | sort -r \
-    | tail -n +"$((KEEP_IMAGES + 1))" | while read -r t; do
-        if docker rmi "$IMAGE_REPO:$t" >/dev/null 2>&1; then echo "devbox: removed image $IMAGE_REPO:$t"; fi
-      done
-  docker image prune -f --filter label=devbox.image=1 >/dev/null
+# The host-side dirs of containers that are gone, whichever project they were.
+prune_stale() {
+  local d c
   for d in "$HOME"/.devbox/plugins/*/; do
     [ -d "$d" ] || continue
     docker inspect "$(basename "$d")" >/dev/null 2>&1 || { rm -rf "$d" && echo "devbox: removed stale $d"; }
@@ -133,18 +132,35 @@ prune() {
     [ -d "$d" ] || continue; c="$(basename "$d")"
     if ! docker inspect "$c" >/dev/null 2>&1 && rmdir "$d" 2>/dev/null; then echo "devbox: removed stale $d"; fi
   done
+}
+
+prune() {
+  local c
+  for c in $(stopped_boxes); do docker rm "$c" >/dev/null && echo "devbox: removed stopped $c"; done
+  for c in $(finished_jobs); do docker rm "$c" >/dev/null && echo "devbox: removed finished job $c"; done
+  prune_stale
+  [ "$ALL" = 1 ] || return 0
+  # dated tags beyond the newest $KEEP_IMAGES; docker refuses to remove ones a container still uses
+  { docker images "$IMAGE_REPO" --format '{{.Tag}}' | grep -E '^[0-9]{8}-[0-9]{4}$' || true; } | sort -r \
+    | tail -n +"$((KEEP_IMAGES + 1))" | while read -r t; do
+        if docker rmi "$IMAGE_REPO:$t" >/dev/null 2>&1; then echo "devbox: removed image $IMAGE_REPO:$t"; fi
+      done
+  docker image prune -f --filter label=devbox.image=1 >/dev/null
   if [ "${1:-}" = --cache ]; then
     docker volume rm "devbox-cache-$(id -un)" "devbox-vscode-$(id -un)" "devbox-cursor-$(id -un)" >/dev/null && echo "devbox: removed cache volumes"
   fi
 }
 
-# clean: every devbox container (projects, jobs, services, env builds, Telegram daemon, proxy), running or not,
-# every devbox image, and the proxy network. Volumes (conda, envs, caches) and ~/.claude stay.
+# clean: this project's containers (sessions, jobs, services, env builds), running or not. With --all
+# every devbox container (also the Telegram daemon and proxy), every devbox image, and the proxy
+# network. Volumes (conda, envs, caches) and ~/.claude stay.
 DEVBOX_KINDS="devbox devbox.job devbox.serve devbox.setup devbox.tg devbox.proxy"
-clean_containers() {
+every_container() {
   local k; for k in $DEVBOX_KINDS; do docker ps -a --filter "label=$k=1" --format '{{.Names}}'; done | sort -u
 }
+clean_containers() { if [ "$ALL" = 1 ]; then every_container; else reset_containers; fi; }
 clean_images() {
+  [ "$ALL" = 1 ] || return 0
   { docker images "$IMAGE_REPO" --format '{{.Tag}}' | grep -vx '<none>' | sed "s|^|$IMAGE_REPO:|" || true
     docker images -q --filter label=devbox.image=1 --filter dangling=true; } | sort -u
 }
@@ -152,7 +168,13 @@ clean() {
   local c i rc=0
   for c in $(clean_containers); do
     if docker rm -f "$c" >/dev/null; then echo "devbox: removed $c"; else rc=1; fi
+    [ "$ALL" = 1 ] || gh_stop "$c"
   done
+  if [ "$ALL" != 1 ]; then
+    prune_stale
+    echo "devbox: kept this project's volumes, the image, Telegram and the proxy; devbox reset also removes its volumes and settings"
+    return $rc
+  fi
   for i in $(clean_images); do
     if docker rmi "$i" >/dev/null; then echo "devbox: removed image $i"; else rc=1; fi
   done

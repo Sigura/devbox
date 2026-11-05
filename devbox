@@ -110,10 +110,12 @@
 #         devbox upgrade [-y]          after a git pull, everything: Telegram scripts and patch, new image,
 #                                      then restart the daemon, proxy, devbox-gh and running containers (--continue)
 #         devbox images                image tags, size, used by
-#         devbox prune [--cache] [--dry-run] [-y]   remove stopped containers, unused old tags, stale
-#                                      mount dirs; lists them and asks first on a terminal
-#         devbox clean [--dry-run] [-y]   stop and remove ALL devbox containers (projects, jobs, Telegram
-#                                      daemon, proxy) and images; volumes and ~/.claude stay. Lists
+#         devbox prune [--all [--cache]] [--dry-run] [-y]   this project's stopped containers and finished
+#                                      jobs, stale mount dirs; --all: every project's, unused old tags,
+#                                      --cache the cache volumes. Lists them and asks first on a terminal
+#         devbox clean [--all] [--dry-run] [-y]   stop and remove this project's containers (sessions,
+#                                      jobs, services); --all: ALL devbox containers (also Telegram
+#                                      daemon, proxy) and images. Volumes and ~/.claude stay. Lists
 #                                      them and asks first on a terminal
 # Telegram (topic mode, telegram/): one bot, one daemon container, a topic per project
 #         devbox tg setup              first run: plugin, patch, token, topics, pairing, hooks (interactive);
@@ -218,7 +220,7 @@ docker_remote() {
 need_docker() { docker_check || die "$DOCKER_ERR"; }
 
 # Asks before something that touches other projects or deletes; -y/--yes or no terminal: go ahead.
-YES=0
+YES=0 ALL=0
 confirm() {
   [ "$YES" = 0 ] && [ -t 0 ] && [ -t 1 ] || return 0
   local a; read -r -p "$1 [y/N] " a || a=""
@@ -296,8 +298,8 @@ if [ "${1:-}" = --all ]; then
       for c in $boxes; do
         "$SELF" -n "$c" "$cmd" "$@" || rc=1
       done; exit $rc ;;
-    clean) shift ;;   # clean is always every container
-    *) die "--all works with stop, down, restart" ;;
+    prune|clean) ;;   # they take --all among their own options
+    *) die "--all works with stop, down, restart, prune, clean" ;;
   esac
 fi
 
@@ -533,20 +535,21 @@ case "$cmd" in
   stats)   stats ;;
   images)  images ;;
   clean)   dry=0
-           for x in "$@"; do case "$x" in --dry-run) dry=1 ;; *) die "clean [--dry-run] [-y]" ;; esac; done
+           for x in "$@"; do case "$x" in --dry-run) dry=1 ;; --all) ALL=1 ;; *) die "clean [--all] [--dry-run] [-y]" ;; esac; done
            boxes="$(clean_containers)" imgs="$(clean_images)"
-           [ -n "$boxes$imgs" ] || { echo "devbox: no devbox containers or images"; exit 0; }
+           [ -n "$boxes$imgs" ] || { echo "devbox: no devbox containers$([ "$ALL" = 1 ] && echo " or images" || echo " of $PROJECT (--all: every project's)")"; exit 0; }
            for c in $boxes; do echo "  container $c ($(docker inspect -f '{{.State.Status}}' "$c"))"; done
            for i in $imgs; do echo "  image $i"; done
            [ "$dry" = 0 ] || exit 0
            confirm "devbox: stop and remove $(wc -w <<<"$boxes") containers and $(wc -w <<<"$imgs") images?" || exit 1
            clean ;;
   prune)   dry=0 cache=0
-           for x in "$@"; do case "$x" in --dry-run) dry=1 ;; --cache) cache=1 ;; *) die "prune [--cache] [--dry-run] [-y]" ;; esac; done
+           for x in "$@"; do case "$x" in --dry-run) dry=1 ;; --cache) cache=1 ;; --all) ALL=1 ;; *) die "prune [--all [--cache]] [--dry-run] [-y]" ;; esac; done
+           [ "$cache" = 0 ] || [ "$ALL" = 1 ] || die "prune --cache: the cache volumes are every project's: devbox prune --all --cache"
            plan="$(prune_plan "$cache")"
            [ -n "$plan" ] && echo "$plan"
            [ "$dry" = 0 ] || { [ -n "$plan" ] || echo "devbox: nothing to remove but untagged/old images and stale dirs"; exit 0; }
-           [ -z "$plan" ] || confirm "devbox: remove these (and unused old image tags, stale dirs)?" || exit 1
+           [ -z "$plan" ] || confirm "devbox: remove these (and stale dirs$([ "$ALL" = 0 ] || echo ", unused old image tags"))?" || exit 1
            if [ "$cache" = 1 ]; then prune --cache; else prune; fi ;;
   stop)    docker stop "$NAME" >/dev/null && echo "devbox: stopped $NAME (devbox up to start)" ;;
   up)      up ;;

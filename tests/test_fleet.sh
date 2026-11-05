@@ -29,7 +29,7 @@ case "$1" in
       *'{{.Image}}'*) echo "${IMG[$last]}" ;;
     esac ;;
   ps)
-    if [[ $* == *status=exited* ]]; then echo beta-exp
+    if [[ $* == *status=exited* ]]; then [[ $* == *devbox.project=* && $* != *"devbox.project=$STUB_BETA "* ]] || echo beta-exp
     elif [[ $* == *ancestor* ]]; then :
     elif [[ $* == *devbox.project=* ]]; then
       p="$*"; p="${p##*devbox.project=}"; for n in "${!PROJ[@]}"; do [ "${PROJ[$n]}" != "${p%% *}" ] || echo "$n"; done
@@ -66,27 +66,38 @@ mkdir -p "$T/other/alpha"; (cd "$T/other/alpha" && git init -q)
 has "guard: other clone" "$out" "belongs to $T/alpha"
 eq "guard: nothing removed" "$(grep -c '^docker rm' "$STUB_LOG" || true)" 0
 
+# prune and clean: this project's containers; --all every project's and what they share (images, network).
+: > "$STUB_LOG"; out="$(cd "$T/alpha" && "$DEVBOX" prune -y)"
+eq "prune: other project's stopped kept" "$(grep -c '^docker rm' "$STUB_LOG" || true)" 0
+: > "$STUB_LOG"; out="$(cd "$T/beta" && "$DEVBOX" prune -y)"
+has "prune: project's stopped" "$out" "removed stopped beta-exp"
+eq "prune: images only with --all" "$(grep -c '^docker rmi' "$STUB_LOG" || true)" 0
+has "prune --cache needs --all" "$("$DEVBOX" prune --cache 2>&1 || true)" "devbox prune --all --cache"
+: > "$STUB_LOG"; out="$(cd "$T/alpha" && "$DEVBOX" clean -y)"
+eq "clean: project's containers" "$(grep '^docker rm -f' "$STUB_LOG")" "docker rm -f alpha"
+eq "clean: images only with --all" "$(grep -cE '^docker (rmi|network rm)' "$STUB_LOG" || true)" 0
+
 mkdir -p "$HOME/.devbox/mounts/ghost" "$HOME/.devbox/mounts/alpha"
-: > "$STUB_LOG"; out="$("$DEVBOX" prune)"
+: > "$STUB_LOG"; out="$("$DEVBOX" prune --all)"
 has "prune stopped" "$out" "removed stopped beta-exp"
 has "prune old tag" "$out" "devbox-claude:20261001-0800"
 eq "prune keeps 2 newest" "$(grep -c '^docker rmi' "$STUB_LOG")" 1
 [ ! -d "$HOME/.devbox/mounts/ghost" ] && ok "prune stale mount dir" || fail "prune stale mount dir"
 [ -d "$HOME/.devbox/mounts/alpha" ] && ok "prune keeps live mount dir" || fail "prune keeps live mount dir"
 
-# clean: lists everything, removes nothing on --dry-run; then every container (running too) and every tag.
-: > "$STUB_LOG"; out="$("$DEVBOX" clean --dry-run)"
+# clean --all: lists everything, removes nothing on --dry-run; then every container (running too) and every tag.
+: > "$STUB_LOG"; out="$("$DEVBOX" clean --all --dry-run)"
 has "clean plan: running" "$out" "container alpha (running)"
 has "clean plan: image" "$out" "image devbox-claude:latest"
 eq "clean --dry-run removes nothing" "$(grep -cE '^docker (rm|rmi|network rm)' "$STUB_LOG" || true)" 0
-: > "$STUB_LOG"; out="$("$DEVBOX" clean -y)"
+: > "$STUB_LOG"; out="$("$DEVBOX" clean --all -y)"
 eq "clean removes each container once" "$(grep -c '^docker rm -f' "$STUB_LOG")" 2
 has "clean removes running" "$(cat "$STUB_LOG")" "docker rm -f alpha"
 eq "clean removes every tag" "$(grep -c '^docker rmi devbox-claude:' "$STUB_LOG")" 4
 has "clean removes network" "$(cat "$STUB_LOG")" "docker network rm devbox-net"
 eq "clean keeps volumes" "$(grep -c '^docker volume rm' "$STUB_LOG" || true)" 0
-has "clean --all is clean" "$("$DEVBOX" clean --all --dry-run)" "container alpha"
-has "clean: bad option" "$("$DEVBOX" clean --force 2>&1 || true)" "clean [--dry-run] [-y]"
+has "clean --dry-run --all" "$("$DEVBOX" clean --dry-run --all)" "container beta-exp"
+has "clean: bad option" "$("$DEVBOX" clean --force 2>&1 || true)" "clean [--all] [--dry-run] [-y]"
 
 # up fixes what it can itself: an image older than the checkout is built again; a stopped container on
 # an older image is made again (Claude continues); attach starts a stopped container first.

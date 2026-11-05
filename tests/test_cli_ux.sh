@@ -96,14 +96,14 @@ export STUB_CTX_HOST=""
 has "--version: checkout" "$("$DEVBOX" --version)" "devbox $(git -C "$ROOT" log -1 --format=%h)"
 
 # prune: --dry-run lists what would go and removes nothing; without a terminal it goes ahead.
-: > "$STUB_LOG"; out="$("$DEVBOX" prune --dry-run --cache)"
+: > "$STUB_LOG"; out="$("$DEVBOX" prune --dry-run --all --cache)"
 has "prune plan: stopped" "$out" "stopped container sleepy"
 has "prune plan: job" "$out" "finished job old-job-20261030-101500"
 has "prune plan: cache" "$out" "cache volumes devbox-cache-"
 eq "prune --dry-run removes nothing" "$(grep -cE '^docker (rm|rmi|volume|image prune)' "$STUB_LOG" || true)" 0
 : > "$STUB_LOG"; "$DEVBOX" prune -y >/dev/null
 has "prune -y removes" "$(cat "$STUB_LOG")" "docker rm sleepy"
-has "prune: bad option" "$("$DEVBOX" prune --cash 2>&1 || true)" "prune [--cache] [--dry-run] [-y]"
+has "prune: bad option" "$("$DEVBOX" prune --cash 2>&1 || true)" "prune [--all [--cache]] [--dry-run] [-y]"
 
 # build: plain docker build (no BuildKit, no build secret); with GITHUB_TOKEN the release lookups run
 # on the host and only "URL SHA256" goes in; without, the build looks them up itself.
