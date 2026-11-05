@@ -26,11 +26,13 @@ case "$1" in
     esac ;;
   run) n="$(sed -n 's/.*--name \([^ ]*\) .*--label devbox.job=1.*/\1/p' <<<"$*")"
        [ -z "$n" ] || { echo "running 0 false $(date -u +%Y-%m-%dT%H:%M:%SZ) 0001-01-01T00:00:00Z" > "$STUB_ST/$n"; touch "$STUB_ST/$n.new"; } ;;
-  wait) [ -f "$f" ] || exit 1   # a job started here: until the test ends it, at most 3 s
+  wait) [ -z "${STUB_HANG:-}" ] || { trap '' INT; exec sleep 30; }   # a CLI that doesn't exit on Ctrl+C
+        [ -f "$f" ] || exit 1   # a job started here: until the test ends it, at most 3 s
         for _ in $(seq 30); do [ -f "$f.new" ] && [ "$(cut -d' ' -f1 "$f")" = running ] || break; sleep 0.1; done
         cut -d' ' -f2 "$f" ;;
   stop) sed -i "s/^running 0/exited ${STUB_STOP_CODE:-1}/" "$f" ;;   # what a command exits with varies
-  logs) echo "from docker logs" ;;
+  logs) [ -z "${STUB_HANG:-}" ] || [ "${2:-}" != -f ] || { trap '' INT; exec sleep 30; }
+        echo "from docker logs" ;;
 esac
 exit 0
 STUB
@@ -105,6 +107,8 @@ has "no log file: docker logs" "$("$DEVBOX" job logs 090000)" "from docker logs"
 out="$("$DEVBOX" job logs -f 110000 2>&1)"
 has "logs -f prints the log" "$out" "line 30 of proj-job-20261029-110000"
 has "logs -f says how it ended" "$out" "devbox: proj-job-20261029-110000 ended:"
+STUB_HANG=1 ctrl_c "logs -f on a running job: Ctrl+C ends it" "$DEVBOX" job logs -f 110000
+STUB_HANG=1 ctrl_c "logs -f without a log file: Ctrl+C ends it" "$DEVBOX" job logs -f 090000
 has "logs -f on a finished job" "$("$DEVBOX" job logs -f 100000)" "line 30 of proj-job-20261029-100000"
 
 # job stop: running ones only.

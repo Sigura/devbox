@@ -14,4 +14,15 @@ ok()   { echo "  ok   $*"; }
 fail() { echo "  FAIL $*"; FAILS=$((FAILS + 1)); }
 eq()   { if [ "$2" = "$3" ]; then ok "$1"; else fail "$1: expected [$3], got [$2]"; fi; }
 has()  { if grep -qF -- "$3" <<<"$2"; then ok "$1"; else fail "$1: no [$3] in: $2"; fi; }
+# ctrl_c NAME CMD...: SIGINT to CMD's process group, as a terminal sends it, must end it within 5 s.
+# python resets SIGINT, which a background job of this shell would start with ignored.
+ctrl_c() {
+  local n="$1" p; shift
+  python3 -c 'import os,signal,sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' \
+    "$@" >/dev/null 2>&1 & p=$!
+  sleep 1; kill -INT -- "-$p"
+  for _ in $(seq 25); do kill -0 "$p" 2>/dev/null || break; sleep 0.2; done
+  if kill -0 "$p" 2>/dev/null; then fail "$n"; kill -9 -- "-$p"; else ok "$n"; fi
+  if pkill -9 -g "$p" 2>/dev/null; then fail "$n: nothing left running"; else ok "$n: nothing left running"; fi
+}
 done_() { [ "$FAILS" -eq 0 ] || { echo "$FAILS failed"; exit 1; }; }

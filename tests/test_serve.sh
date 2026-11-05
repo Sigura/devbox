@@ -28,6 +28,7 @@ case "$1" in
        [ -z "$n" ] || { echo running > "$STUB_ST/$n"; echo "127.0.0.1:8000:8000" > "$STUB_ST/$n.ports"; echo "srv" > "$STUB_ST/$n.cmd"; } ;;
   stop) echo exited > "$f" ;;
   rm) rm -f "$STUB_ST/$last"* ;;
+  logs) [ "${2:-}" != -f ] || { trap '' INT; exec sleep 30; } ;;   # a CLI that doesn't exit on Ctrl+C
 esac
 exit 0
 STUB
@@ -57,6 +58,7 @@ has "ls: the service" "$out" "legacy"
 has "ls: its ports" "$out" "127.0.0.1:8000:8000"
 has "ls: its restarts" "$out" "running     2"
 
+ctrl_c "logs -f without a log file: Ctrl+C ends it" "$DEVBOX" serve logs -f legacy
 printf -- '--- start\nline 1\nline 2\n' > .devbox/logs/proj-serve-legacy.log
 has "logs: from the log file" "$("$DEVBOX" serve logs legacy 2>&1)" "line 2"
 has "logs: unknown name" "$("$DEVBOX" serve logs nope 2>&1 || true)" "no service 'nope'"

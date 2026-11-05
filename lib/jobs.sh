@@ -101,13 +101,15 @@ jobs_ls() {
 
 # The job's log (it sits in the project, same path as inside); -f follows it until the job ends.
 job_logs() {
-  local follow="" j log t
+  local follow="" j log t w
   [ "${1:-}" = -f ] && { follow=1; shift; }
   j="$(job_find "${1:-}")"; log="$PROJECT/.devbox/logs/$j.log"
-  [ -f "$log" ] || exec docker logs ${follow:+-f} "$j"
+  [ -f "$log" ] || { if [ -n "$follow" ]; then follow_logs "$j"; else docker logs "$j"; fi; return; }
   if [ -n "$follow" ] && [ "$(docker inspect -f '{{.State.Running}}' "$j" 2>/dev/null)" = true ]; then
     tail -n 50 -F "$log" & t=$!
-    docker wait "$j" >/dev/null 2>&1 || true
+    docker wait "$j" >/dev/null 2>&1 & w=$!
+    trap 'kill -9 "$t" "$w" 2>/dev/null; exit 130' INT TERM
+    wait "$w" || true
     sleep 1; kill "$t" 2>/dev/null; wait "$t" 2>/dev/null || true
     job_info "$j"; echo "devbox: $j ended: $J_STATE after $J_RAN"
   else

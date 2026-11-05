@@ -66,7 +66,7 @@ serve_logs() {
   local follow="" s log
   [ "${1:-}" = -f ] && { follow=1; shift; }
   s="$(serve_find "${1:-}" logs)"; log="$PROJECT/.devbox/logs/$s.log"
-  [ -f "$log" ] || exec docker logs ${follow:+-f} "$s"
+  [ -f "$log" ] || { if [ -n "$follow" ]; then follow_logs "$s"; else docker logs "$s"; fi; return; }
   if [ -n "$follow" ]; then exec tail -n 50 -F "$log"; else tail -n 200 "$log"; fi
 }
 

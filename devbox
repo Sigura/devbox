@@ -611,7 +611,7 @@ case "$cmd" in
            [ "$dry" = 0 ] || exit 0
            confirm "devbox: remove these?" || exit 1
            reset $machine ;;
-  logs)    exec docker logs -f "$NAME" ;;
+  logs)    follow_logs "$NAME" ;;
   mount)
     val mount "${1:-}" "a folder: devbox mount SRC [rw]"; [ -d "$1" ] || die "mount: $1 is not a folder"
     src="$(readlink -f "$1")"; dst="$LIVE_DIR/$(basename "$src")"
