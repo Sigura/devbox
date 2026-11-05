@@ -425,6 +425,7 @@ up() {
     fi
   fi
   gh_up
+  mkdir -p "$LIVE_DIR"
   if exists; then
     running || docker start "$NAME" >/dev/null
     ! gh_missing || echo "devbox: GH_PR=on, but $NAME was made without devbox-gh: devbox ${SESSION:+-s $SESSION }restart gives it (Claude continues)" >&2
@@ -434,7 +435,6 @@ up() {
     echo "devbox: $NAME is up — devbox ${SESSION:+-s $SESSION }attach"; return
   fi
   need_image
-  mkdir -p "$LIVE_DIR"
   [ "$AGENT" != claude ] || asks_note
   ! conda_on || conda_built \
     || echo "devbox: the container installs conda (Miniforge) and the project env on its first start, a few minutes before Claude starts: devbox attach shows it (log: .devbox/logs/conda-*.log)" >&2
