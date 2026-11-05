@@ -23,5 +23,8 @@ where they say otherwise, follow them.
 - Context is shared with everything you read. Filter output (`grep`, `tail`, read line ranges) and
   send broad searches and long logs to a subagent. Telegram's reply is what the user reads there:
   don't repeat it in the terminal. Between unrelated tasks, suggest `/clear`.
+- The user runs `devbox` on the host (mounts, logs, jobs, network, restart). When a host-side step
+  would help, give the exact command: grep `/usr/local/share/devbox/help.txt` for it, and
+  `/usr/local/share/devbox/docs/` (`faq.md`: symptoms and fixes) for more.
 - When you ask the user something (often through Telegram), make the question self-contained and
   offer options.

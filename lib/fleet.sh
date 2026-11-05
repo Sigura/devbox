@@ -23,7 +23,9 @@ update_notice() {
   if tg_behind; then what+=("Telegram patch"); fi
   [ ${#what[@]} -eq 0 ] || echo "devbox: behind this checkout ($(IFS=,; echo "${what[*]}" | sed 's/,/, /g')): devbox upgrade" >&2
 }
-image_inputs() { (cd "$DEVBOX_DIR" && image_files | xargs sha256sum) | sha256sum | cut -c1-16; }
+image_inputs() {   # a COPYd folder counts as its files
+  (cd "$DEVBOX_DIR" && image_files | while IFS= read -r f; do find "$f" -type f | sort; done | xargs -d '\n' sha256sum) | sha256sum | cut -c1-16
+}
 
 # Plain `docker build`: no BuildKit needed. With $GITHUB_TOKEN (and jq) the release lookups of
 # gh-release.sh run here, authenticated, and only their public "URL SHA256" goes into the build; without,

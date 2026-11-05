@@ -67,6 +67,8 @@ has "opencode config" "$(ux devbox-opencode-config)" '"autoupdate": false'
 has "python3 installed (hooks)" "$(ux python3 --version)" "Python 3"
 has "claude takes --append-system-prompt" "$(ux bash -lc 'claude --help')" "--append-system-prompt"
 has "rules in the image" "$(ux cat /etc/devbox/CLAUDE.md)" "devbox container"
+has "help text in the image" "$(ux cat /usr/local/share/devbox/help.txt)" "mount SRC [rw]"
+has "docs in the image" "$(ux ls /usr/local/share/devbox/docs)" "faq.md"
 has "telegram setup in the image" "$(ux sh -c 'command -v tg-setup.sh; ls /usr/local/share/devbox/')" "settings.telegram.json"
 has "jq in the image" "$(ux jq --version)" "jq-"
 has "uv in the image" "$(ux bash -lc 'uv --version')" "uv 0."
