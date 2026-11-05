@@ -34,5 +34,12 @@ vol_make() {
 # docker exec as you: the image has no USER, so a bare exec is root (in the bounding set: NET_ADMIN,
 # CHOWN) and can't write your ~/.claude (no DAC_OVERRIDE) or see your tmux socket.
 ux() { docker exec -u "$(id -u):$(id -g)" "$@"; }
+# docker logs -f that Ctrl+C always ends. As a background job of this non-interactive shell, docker
+# ignores SIGINT, so the trap gets it and kills docker even when the CLI wouldn't exit on its own.
+follow_logs() {
+  docker logs -f "$@" & local pid=$!
+  trap 'kill -9 "$pid" 2>/dev/null' INT TERM
+  wait "$pid"
+}
 # jq on the host, or the image's.
 json_query() { if command -v jq >/dev/null; then jq -r "$@"; else docker run --rm -i --entrypoint jq "$IMAGE" -r "$@"; fi; }

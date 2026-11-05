@@ -11,6 +11,7 @@ cat > "$T/bin/docker" <<'STUB'
 printf '%s\n' "docker $*" >> "$STUB_LOG"
 case "$1 ${2:-}" in
   "image inspect") exit 0 ;;   # image exists
+  "logs -f") trap '' INT; exec sleep 30 ;;   # a CLI that doesn't exit on Ctrl+C
   "inspect "*) exit 1 ;;       # no containers yet
 esac
 exit 0
@@ -192,4 +193,11 @@ out="$(cd / && "$DEVBOX" help)" && ok "help exits 0" || fail "help exits 0"
 has "help lists commands" "$out" "devbox tg setup"
 out="$("$DEVBOX" atach 2>&1)" && fail "typo exits non-zero" || ok "typo exits non-zero"
 has "typo named" "$out" "unknown command 'atach'"
+# Ctrl+C ends tg logs even when docker doesn't: SIGINT to the process group, as a terminal sends it.
+# python resets SIGINT, which a background job of this shell would start with ignored.
+python3 -c 'import os,signal,sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' \
+  "$DEVBOX" tg logs >/dev/null 2>&1 & p=$!
+sleep 1; kill -INT -- "-$p"
+for _ in $(seq 25); do kill -0 "$p" 2>/dev/null || break; sleep 0.2; done
+if kill -0 "$p" 2>/dev/null; then fail "tg logs: Ctrl+C ends it"; kill -9 -- "-$p"; else ok "tg logs: Ctrl+C ends it"; fi
 done_

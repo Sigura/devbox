@@ -499,7 +499,7 @@ case "$cmd" in
       down)    docker rm -f "$TG_NAME" >/dev/null && echo "devbox: removed $TG_NAME" ;;
       restart) docker rm -f "$TG_NAME" >/dev/null 2>&1 || true; tg_up ;;
       status)  docker ps -a --filter label=devbox.tg=1 --format 'table {{.Names}}\t{{.Status}}\t{{.Label "devbox.tg.state"}}' ;;
-      logs)    exec docker logs -f "$TG_NAME" ;;
+      logs)    follow_logs "$TG_NAME" ;;
       *)       die "tg setup|check|up|down|restart|status|logs|install" ;;
     esac ;;
   net)
