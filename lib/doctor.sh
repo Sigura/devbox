@@ -105,7 +105,7 @@ d_gpus() {
     if grep -qE '^[[:space:]]*no-cgroups[[:space:]]*=[[:space:]]*true' "$nvcfg" 2>/dev/null \
        && [[ $(docker info -f '{{.SecurityOptions}}' 2>/dev/null) != *rootless* ]]; then
       nocg=1
-      d_fail "GPUs: no-cgroups = true in $nvcfg (a rootless-Docker setting): no container can open its GPU (\"Failed to initialize NVML: Unknown Error\"): sudo sed -i 's/^no-cgroups = true/no-cgroups = false/' $nvcfg, then devbox restart"
+      d_fail "GPUs: no-cgroups = true in $nvcfg (a rootless-Docker setting): no container can open its GPU (\"Failed to initialize NVML: Unknown Error\"): sudo sed -i -E 's/^([[:space:]]*no-cgroups[[:space:]]*=[[:space:]]*)true/\1false/' $nvcfg, then devbox restart"
     fi
     [ "$(docker info -f '{{.CgroupDriver}}' 2>/dev/null)" != systemd ] \
       || d_note "GPUs: Docker uses the systemd cgroup driver, so a systemctl daemon-reload (apt upgrades run one) takes running containers' GPUs away: \"exec-opts\": [\"native.cgroupdriver=cgroupfs\"] at the top level of /etc/docker/daemon.json (not inside runtimes), then sudo systemctl restart docker (docs/faq.md)"
@@ -159,7 +159,15 @@ d_project_usage() {
     fi
   done
   if running; then d_info "VS Code: here, or elsewhere through a docker context for this host (see SSH above) or Remote-SSH: Dev Containers: Attach to Running Container → $NAME"
-  else d_info "$NAME is not running: devbox up"; fi
+  else
+    # 130/137/143: stopped by a signal (devbox stop/down, a reboot), not a crash
+    c="$(docker inspect -f '{{if eq .State.Status "exited"}}{{.State.ExitCode}}{{end}}' "$NAME" 2>/dev/null || true)"
+    case "$c" in
+      ""|0|130|137|143) d_info "$NAME is not running: devbox up" ;;
+      *) d_fail "$NAME stopped on its own with exit code $c, so devbox attach/sh find no session; its last lines (devbox logs for more):"
+         docker logs --tail 5 "$NAME" 2>&1 | sed 's/^/         /' ;;
+    esac
+  fi
 }
 
 # Telegram for this project: its bot, its topic, job notices.

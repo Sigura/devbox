@@ -186,7 +186,7 @@ there.* The container can't open its GPU. First check whether any container gets
   leaves every container's GPU devices closed. Turn it off (no Docker restart needed), then
   `devbox restart`; `devbox doctor` fails on it:
   ```bash
-  sudo sed -i 's/^no-cgroups = true/no-cgroups = false/' /etc/nvidia-container-runtime/config.toml
+  sudo sed -i -E 's/^([[:space:]]*no-cgroups[[:space:]]*=[[:space:]]*)true/\1false/' /etc/nvidia-container-runtime/config.toml
   ```
 - It works, and the project's container worked before: it lost its GPU. GPUs given with `--gpus`
   are set up by NVIDIA's hook behind Docker's back, and with Docker's systemd cgroup driver a
@@ -260,6 +260,14 @@ processes, which were then killed outright. A current devbox keeps it for the st
 built (after a `git pull` of devbox, say). It rebuilds; mostly cached, so it takes seconds.
 
 ## Shell
+
+*`devbox attach` waits 30 s, then `no tmux session`; `devbox sh` fails too.* The container stops
+on its own a few seconds after it starts. `devbox doctor` shows `stopped on its own with exit code N`
+and its last lines (`devbox logs` for all). `ln: failed to create symbolic link '~/.local/share/fish':
+Permission denied` came from a mount nested in your home (`RO_MOUNTS=(~/.local/share/x)`): Docker made
+`~/.local/share` as root. A current image owns those folders before your shell starts: `devbox upgrade`.
+With your shell's Docker context on another machine, a plain `docker logs <project>` says `No such
+container`: devbox uses this machine's daemon, so use `docker --context default …`.
 
 *`no such file or directory: ~/powerlevel10k/…` in the container's shell.* Only `DOTFILES` and what
 their rc files `source` from `~` are mounted. A current devbox mounts the sourced folders and files

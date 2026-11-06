@@ -34,10 +34,11 @@ case "$1 ${2:-}" in
       *'{{.Image}}'*)   echo sha:old ;;
       *Config.Env*)     printf '%s\n' HOME=/x $STUB_ENV ;;
       *State.Running*)  echo "${STUB_RUN:-false}" ;;
+      *'{{if eq .State.Status "exited"}}{{.State.ExitCode}}{{end}}'*) [ "${STUB_RUN:-}" = true ] || echo "${STUB_EXIT:-0}" ;;
       *State.Status*)   [ "${STUB_RUN:-}" = true ] && echo running || echo "exited(0)" ;;
       *DeviceRequests*) echo "0:1 " ;;
     esac ;;
-  "logs "*)  [ "$last" = devbox-tg ] && printf '%b' "${STUB_TG_LOGS:-}" ;;
+  "logs "*)  case "$last" in devbox-tg) printf '%b' "${STUB_TG_LOGS:-}" ;; proj) printf '%b' "${STUB_BOX_LOGS:-}" ;; esac ;;
   "ps "*)    [ -z "${STUB_RUN:-}" ] || case "$*" in *devbox=1*) echo proj ;; esac ;;
   "stats "*) echo "proj: CPU 12.5%, memory 1GiB / 16GiB (6.25%), 40 processes" ;;
   "exec -u")  case "$*" in *" proj tmux capture-pane"*) printf '%b' "${STUB_PANE:-}" ;; *) exit 1 ;; esac ;;
@@ -292,10 +293,13 @@ has "systemd cgroups: the fix, top level" "$out" '"exec-opts": ["native.cgroupdr
 eq "toolkit config fine: no no-cgroups line" "$(grep -c 'no-cgroups' <<<"$out" || true)" 0
 # no-cgroups = true (a rootless-Docker setting) in the NVIDIA runtime's config: with Docker as root
 # no container can open its GPU (seen on a workstation: plain docker run --gpus failed the same way).
-printf '[nvidia-container-cli]\nldconfig = "@/sbin/ldconfig.real"\nno-cgroups = true\n' > "$T/nvidia-config.toml"
+printf '[nvidia-container-cli]\nldconfig = "@/sbin/ldconfig.real"\n  no-cgroups=true\n' > "$T/nvidia-config.toml"
 out="$(PATH="$T/d2:$PATH" DEVBOX_NVIDIA_CONFIG="$T/nvidia-config.toml" STUB_NVML=1 STUB_BOX=1 STUB_OWNER="$T/proj" STUB_RUN=true "$DEVBOX" doctor 2>&1 || true)"
 has "no-cgroups: fail" "$out" "FAIL GPUs: no-cgroups = true in $T/nvidia-config.toml"
-has "no-cgroups: fix" "$out" "sudo sed -i 's/^no-cgroups = true/no-cgroups = false/' $T/nvidia-config.toml"
+fix="$(grep -o "sudo sed -i -E '[^']*' $T/nvidia-config.toml" <<<"$out")"
+has "no-cgroups: fix" "$fix" "sudo sed -i -E"
+eval "${fix#sudo }"
+eq "no-cgroups: the fix works on an indented line" "$(grep 'no-cgroups' "$T/nvidia-config.toml")" "  no-cgroups=false"
 eq "no-cgroups: restart not offered as the fix" "$(grep -c 'restart gives it back' <<<"$out" || true)" 0
 has "container usage" "$out" "info proj: CPU 12.5%, memory 1GiB / 16GiB"
 has "port forwarded" "$out" "info port: localhost:6006 → proj:6006"
@@ -304,6 +308,13 @@ has "host resources" "$out" "CPUs, load"
 has "tg: project topic" "$out" "ok   Telegram: this project has its topic (named proj)"
 has "tg: job notices" "$out" "a finished devbox job posts its exit code"
 has "tg: settings" "$out" "info Telegram settings: TG_BOT=(empty: the shared bot), TG_DAEMON=auto, JOB_NOTIFY=auto (state: ~/.claude/channels/telegram)"
+# The container crashed at start (session.sh under set -e): doctor shows the exit code and its last lines.
+out="$(STUB_BOX=1 STUB_OWNER="$T/proj" STUB_EXIT=1 STUB_BOX_LOGS="ln: failed to create symbolic link '/x/.local/share/fish': Permission denied\n" "$DEVBOX" doctor 2>&1 || true)"
+has "crashed: fail" "$out" "FAIL proj stopped on its own with exit code 1"
+has "crashed: last log lines" "$out" "ln: failed to create symbolic link '/x/.local/share/fish': Permission denied"
+out="$(STUB_BOX=1 STUB_OWNER="$T/proj" STUB_EXIT=143 "$DEVBOX" doctor 2>&1 || true)"
+has "stopped by devbox stop: not a crash" "$out" "info proj is not running: devbox up"
+eq "stopped by devbox stop: no fail" "$(grep -c 'stopped on its own' <<<"$out" || true)" 0
 out="$(PATH="$T/d2:$PATH" DEVBOX_SSHD_CONFIG="$T/sshd/sshd_config" STUB_LISTEN=6006 "$DEVBOX" doctor 2>&1 || true)"
 has "ssh: nothing listens" "$out" "SSH: nothing listens on port 2222"
 has "port taken while stopped" "$out" "FAIL port 6006 is taken on the host"

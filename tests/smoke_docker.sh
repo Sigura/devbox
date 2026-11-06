@@ -22,7 +22,9 @@ LOGIN_SHELL=zsh
 APPROVALS=allow
 ROLE=none
 DOTFILES=( $T/smoke.rc .devbox-smoke-missing )
+RO_MOUNTS=( $HOME/.local/share/devbox-smoke-$$ )
 EOF
+mkdir -p "$HOME/.local/share/devbox-smoke-$$"   # nested under ~: Docker makes ~/.local/share as root
 echo 'alias smoke=true' > "$T/smoke.rc"
 NAME=smokeproj
 
@@ -35,7 +37,7 @@ cleanup() {
   "$DEVBOX" down >/dev/null 2>&1; docker rm -f devbox-tg-smoketest >/dev/null 2>&1
   docker ps -aq --filter label=devbox.project="$proj" | xargs -r docker rm -f >/dev/null 2>&1
   [ -z "$made_proxy" ] || docker rm -f devbox-proxy >/dev/null 2>&1
-  rm -rf "$TG_STATE"; [ -z "$made_script" ] || rm -f "$TG_SCRIPT"
+  rm -rf "$TG_STATE" "$HOME/.local/share/devbox-smoke-$$"; [ -z "$made_script" ] || rm -f "$TG_SCRIPT"
   for v in $(docker volume ls -q --filter label=devbox.project="$proj"); do
     docker volume rm "$v" >/dev/null || true
   done
@@ -58,6 +60,7 @@ eq "doctor: container as configured" "$(grep -c 'runs with FIREWALL\|is taken by
 eq "container runs as host user" "$(ux id -un)" "$(id -un)"
 eq "tmux server runs as host user" "$(docker exec "$NAME" ps -eo uid=,comm= | awk '$2 ~ /^tmux/ {print $1}' | sort -u)" "$(id -u)"
 eq "HOME owned by user" "$(docker exec "$NAME" stat -c %u "$HOME")" "$(id -u)"
+eq "~/.local/share owned by user (a mount nested in it)" "$(docker exec "$NAME" stat -c %u "$HOME/.local/share")" "$(id -u)"
 eq "login shell starts in project" "$(ux bash -lc pwd)" "$proj"
 has "claude installed" "$(ux bash -lc 'claude --version')" "Claude Code"
 has "bun installed" "$(ux bash -lc 'bun --version')" "."
