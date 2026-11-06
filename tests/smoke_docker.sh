@@ -60,7 +60,7 @@ eq "doctor: container as configured" "$(grep -c 'runs with FIREWALL\|is taken by
 eq "container runs as host user" "$(ux id -un)" "$(id -un)"
 eq "tmux server runs as host user" "$(docker exec "$NAME" ps -eo uid=,comm= | awk '$2 ~ /^tmux/ {print $1}' | sort -u)" "$(id -u)"
 eq "HOME owned by user" "$(docker exec "$NAME" stat -c %u "$HOME")" "$(id -u)"
-eq "~/.local/share owned by user (a mount nested in it)" "$(docker exec "$NAME" stat -c %u "$HOME/.local/share")" "$(id -u)"
+eq "home .local/share owned by user (a mount nested in it)" "$(docker exec "$NAME" stat -c %u "$HOME/.local/share")" "$(id -u)"
 eq "login shell starts in project" "$(ux bash -lc pwd)" "$proj"
 has "claude installed" "$(ux bash -lc 'claude --version')" "Claude Code"
 has "bun installed" "$(ux bash -lc 'bun --version')" "."
