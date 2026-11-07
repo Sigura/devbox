@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Console behaviour against a stub docker: per-command help, typos, missing option values, Docker
-# down, prune's plan and dry run, --version, the no-terminal first run.
+# down, prune's plan and dry run, --version, the no-terminal first run, devbox inside a container.
 . "$(dirname "$0")/lib.sh"
 echo "test_cli_ux"
 
@@ -126,6 +126,15 @@ for c in up attach sh; do
   has "home refused: $c" "$(cd "$HOME" && "$DEVBOX" $c 2>&1 </dev/null || true)" "$HOME is not a project folder: cd to the project first"
 done
 eq "home refused: nothing started" "$(grep -c '^docker run' "$STUB_LOG" || true)" 0
+
+# Inside a devbox container (DEVBOX_PROJECT set): every command but help and version refuses.
+: > "$STUB_LOG"
+for c in up attach doctor "-n x attach"; do
+  has "in a container: $c refused" "$(DEVBOX_PROJECT=/p "$DEVBOX" $c 2>&1 </dev/null || true)" "inside the devbox container of /p; devbox runs on the host"
+done
+eq "in a container: docker never called" "$(wc -l < "$STUB_LOG" | tr -d ' ')" 0
+has "in a container: help works" "$(DEVBOX_PROJECT=/p "$DEVBOX" help)" "devbox"
+has "in a container: --version works" "$(DEVBOX_PROJECT=/p "$DEVBOX" --version)" "devbox $(git -C "$ROOT" log -1 --format=%h)"
 
 # First `up` with no terminal and no settings: says it uses the defaults.
 out="$("$DEVBOX" up 2>&1 </dev/null || true)"

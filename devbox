@@ -262,6 +262,14 @@ devbox: this is devbox's own folder. devbox runs Claude for a project from that 
 devbox help lists every command (devbox tg --help: Telegram). To run Claude on devbox itself: devbox up
 STEPS
 }
+# DEVBOX_PROJECT is set in every devbox container (box_args): there is no Docker socket there, and
+# the host's settings, containers and Telegram daemon are the host devbox's to manage.
+if [ -n "${DEVBOX_PROJECT:-}" ]; then
+  case "${1:-}" in
+    help|-h|--help|version|-V|--version) ;;
+    *) die "this shell is inside the devbox container of $DEVBOX_PROJECT; devbox runs on the host (Docker isn't reachable from here). Run it in a host terminal: detach (C-b d) or open another one" ;;
+  esac
+fi
 if [ $# -eq 0 ] && [ "$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)" = "$DEVBOX_DIR" ]; then first_steps; exit 0; fi
 
 SESSION=""

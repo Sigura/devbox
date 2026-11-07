@@ -22,6 +22,7 @@ has "log: approved" "$log" "allow Read: bin/model.pt"
 has "log: removal" "$log" 'allow Bash: rm -rf $OUT/*'
 has "log: refused" "$log" 'deny  Bash: ./scripts/build.sh'
 eq "log: one line per answer" "$(wc -l <<<"$log" | tr -d ' ')" 3
+unset DEVBOX_PROJECT   # devbox itself refuses to run inside a container
 
 # Audit: ask rules, a guard hook that answers "ask", settings that break bypass.
 cat > "$T/proj/.claude/hooks/guard.py" <<'PY'
