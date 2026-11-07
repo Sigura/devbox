@@ -15,6 +15,8 @@ where they say otherwise, follow them.
   `.devbox/logs/`.
 - Dependencies: put lasting ones in the project's files (`requirements.txt`, `environment.yaml`, `pyproject.toml`).
   With conda (`$DEVBOX_CONDA_ENV` set) you may install into the env; `devbox-conda update` syncs it with the files.
+  System (apt) packages can't be installed here: ask the user for `devbox install --keep PKG`, which
+  keeps them in the project's image.
 - Git: commit on a feature branch when asked. Don't push with git: the container has no push
   credentials. With the devbox-gh tools, push and open or update PRs through them when asked;
   without them, the user pushes from the host. Never rewrite published history.

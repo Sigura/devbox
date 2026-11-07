@@ -17,7 +17,7 @@ update_notice() {
   have="$(docker image inspect -f '{{index .Config.Labels "devbox.inputs"}}' "$IMAGE" 2>/dev/null || true)"
   if [ -n "$have" ] && [ "$have" != "<no value>" ] && [ "$have" != "$(image_inputs)" ]; then what+=("image")
   else
-    have="$(docker inspect -f '{{.Image}}' "$NAME" 2>/dev/null || true)"; now="$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null || true)"
+    have="$(docker inspect -f '{{.Image}}' "$NAME" 2>/dev/null || true)"; now="$(docker image inspect -f '{{.Id}}' "$(box_image)" 2>/dev/null || true)"
     if [ -n "$have" ] && [ -n "$now" ] && [ "$have" != "$now" ]; then what+=("container's image"); fi
   fi
   if tg_behind; then what+=("Telegram patch"); fi
@@ -61,13 +61,49 @@ need_image() {
   build >&2
 }
 
+# A project's system packages (APT_PACKAGES, .devbox/Dockerfile.extra) go into a thin image FROM the
+# base, named per project and tagged from a hash of the base's ID and that spec: a new base or a
+# changed spec is a tag that doesn't exist yet, so it gets built. An IMAGE of your own is left alone.
+EXTRA_DOCKERFILE=.devbox/Dockerfile.extra
+derived_on() { [ "$IMAGE" = "$IMAGE_REPO:latest" ] && { [ ${#APT_PACKAGES[@]} -gt 0 ] || [ -s "$PROJECT/$EXTRA_DOCKERFILE" ]; }; }
+derived_repo() {
+  local n="${NAME%"${SESSION:+-$SESSION}"}"
+  printf '%s-%s' "$IMAGE_REPO" "$(printf '%s' "$n" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_.-' '-' | sed 's/[^a-z0-9]*$//')"
+}
+# Dockerfile.extra first: a repo it adds is there for APT_PACKAGES. $1 = the base's image ID.
+derived_dockerfile() {
+  echo "FROM $1"
+  [ ! -s "$PROJECT/$EXTRA_DOCKERFILE" ] || cat "$PROJECT/$EXTRA_DOCKERFILE"
+  [ ${#APT_PACKAGES[@]} -eq 0 ] \
+    || echo "RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ${APT_PACKAGES[*]} && rm -rf /var/lib/apt/lists/*"
+}
+# The image this project's containers run: $IMAGE or its derived one; empty while the base is missing.
+box_image() {
+  derived_on || { echo "$IMAGE"; return 0; }
+  local id; id="$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null)" || return 0
+  echo "$(derived_repo):$(derived_dockerfile "$id" | sha256sum | cut -c1-12)"
+}
+# After need_image: BOX_IMAGE, built first when its tag is missing.
+need_box_image() {
+  BOX_IMAGE="$(box_image)"
+  [ "$BOX_IMAGE" != "$IMAGE" ] && ! docker image inspect "$BOX_IMAGE" >/dev/null 2>&1 || return 0
+  local id; id="$(docker image inspect -f '{{.Id}}' "$IMAGE")"
+  echo "devbox: building $BOX_IMAGE: $IMAGE + ${APT_PACKAGES[*]:-}$([ ! -s "$PROJECT/$EXTRA_DOCKERFILE" ] || echo " + $EXTRA_DOCKERFILE")" >&2
+  derived_dockerfile "$id" | docker build --label devbox.derived=1 --label devbox.base="$id" --label devbox.project="$PROJECT" -t "$BOX_IMAGE" - >&2 \
+    || die "$BOX_IMAGE didn't build (output above): fix APT_PACKAGES or $EXTRA_DOCKERFILE, then devbox up again"
+}
+# Whether a container's image is current: the base itself or a derived image FROM it ($1, $2: image IDs).
+image_current() {
+  [ "$1" = "$2" ] || [ "$(docker image inspect -f '{{index .Config.Labels "devbox.base"}}' "$1" 2>/dev/null)" = "$2" ]
+}
+
 ls_boxes() {
   local cur c img state; cur="$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null || true)"
   printf '%-36s %-11s %-9s %s\n' CONTAINER STATE IMAGE PROJECT
   for c in $(all_boxes) $(all_jobs) $(all_serves); do
     img="$(docker inspect -f '{{.Image}}' "$c")"
     state="$(docker inspect -f '{{.State.Status}}{{if eq .State.Status "exited"}}({{.State.ExitCode}}){{end}}' "$c")"
-    printf '%-36s %-11s %-9s %s\n' "$c" "$state" "$([ "$img" = "$cur" ] && echo current || echo OUTDATED)" \
+    printf '%-36s %-11s %-9s %s\n' "$c" "$state" "$(image_current "$img" "$cur" && echo current || echo OUTDATED)" \
       "$(label "$c" devbox.project)"
   done
 }
@@ -94,6 +130,14 @@ images() {
     | while read -r tag id size created; do
         used="$(docker ps -a --filter label=devbox=1 --filter "ancestor=$id" --format '{{.Names}}' | paste -sd, -)"
         printf '%-28s %s %8s  %-16s %s\n' "$IMAGE_REPO:$tag" "$id" "$size" "$created" "${used:+used by $used}"
+      done
+  local cur base ref; cur="$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null || true)"
+  docker images --filter label=devbox.derived=1 --format '{{.Repository}}:{{.Tag}} {{.ID}} {{.Size}} {{.CreatedSince}}' \
+    | while read -r ref id size created; do
+        base="$(docker image inspect -f '{{index .Config.Labels "devbox.base"}}' "$id")"
+        used="$(docker ps -a --filter label=devbox.project --filter "ancestor=$id" --format '{{.Names}}' | paste -sd, -)"
+        printf '%-28s %s %8s  %-16s %s\n' "$ref" "$id" "$size" "$created" \
+          "$([ "$base" = "$cur" ] && echo "on the current base" || echo "OUTDATED base")${used:+, used by $used}"
       done
 }
 
@@ -143,6 +187,13 @@ prune_images() {
     | tail -n +"$((KEEP_IMAGES + 1))" | while read -r t; do
         if docker rmi "$IMAGE_REPO:$t" >/dev/null 2>&1; then echo "devbox: removed image $IMAGE_REPO:$t"; fi
       done
+  local r
+  for r in $(docker images --filter label=devbox.derived=1 --format '{{.Repository}}' | sort -u); do
+    docker images "$r" --format '{{.Tag}} {{.CreatedAt}}' | sort -k2 -r | tail -n +"$((KEEP_IMAGES + 1))" \
+      | while read -r t _; do
+          if docker rmi "$r:$t" >/dev/null 2>&1; then echo "devbox: removed image $r:$t"; fi
+        done
+  done
   docker image prune -f --filter label=devbox.image=1 >/dev/null
 }
 
@@ -168,7 +219,8 @@ every_container() {
 clean_containers() { if [ "$ALL" = 1 ]; then every_container; else reset_containers; fi; }
 clean_images() {
   [ "$ALL" = 1 ] || return 0
-  { docker images "$IMAGE_REPO" --format '{{.Tag}}' | grep -vx '<none>' | sed "s|^|$IMAGE_REPO:|" || true
+  { docker images --filter label=devbox.derived=1 --format '{{.Repository}}:{{.Tag}}' | grep -v '<none>' || true
+    docker images "$IMAGE_REPO" --format '{{.Tag}}' | grep -vx '<none>' | sed "s|^|$IMAGE_REPO:|" || true
     docker images -q --filter label=devbox.image=1 --filter dangling=true; } | sort -u
 }
 clean() {

@@ -29,6 +29,15 @@ FIREWALL=1                      # 1: IP allowlist; proxy: hostname allowlist via
 # A leading dot also allows subdomains: .hf.co
 ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com generativelanguage.googleapis.com"
 
+# System packages: up/restart/upgrade build them into the project's own thin image FROM devbox-claude:latest
+# (again when they or the base change); devbox install --keep PKG adds to the list. Lines in
+# .devbox/Dockerfile.extra run before the install, e.g. a repo (no COPY: the build has no context):
+#   RUN curl -fsSLo /tmp/k.deb https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb \
+#    && dpkg -i /tmp/k.deb && rm /tmp/k.deb
+# CUDA's nvcc comes from that repo: Ubuntu's nvidia-cuda-toolkit pulls libnvidia-compute-*, which hides the
+# host's driver libraries ("Driver/library version mismatch").
+# APT_PACKAGES=( default-jre-headless cuda-nvcc-12-8 cuda-cudart-dev-12-8 libcublas-dev-12-8 )
+
 # Your shell and its config (usually in ~/.config/devbox/default.conf; devbox init offers what it finds).
 # Read-only at the same path; relative to ~; missing ones are skipped. Your rc file runs for Claude's Bash tool too.
 # LOGIN_SHELL=zsh                # bash (default) | zsh | fish (Claude's Bash tool then runs bash)

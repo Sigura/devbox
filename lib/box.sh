@@ -441,10 +441,10 @@ up() {
   # A stopped container is started anyway: when its image or firewall is behind, it is made
   # again instead (Claude continues). A running one isn't interrupted, only told about it.
   if exists && ! running; then
-    need_image
+    need_image; need_box_image
     local why="" fw
     fw="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$NAME" | sed -n 's/^DEVBOX_FIREWALL=//p')"
-    if [ "$(docker inspect -f '{{.Image}}' "$NAME")" != "$(docker image inspect -f '{{.Id}}' "$IMAGE")" ]; then why="an older image"
+    if [ "$(docker inspect -f '{{.Image}}' "$NAME")" != "$(docker image inspect -f '{{.Id}}' "$BOX_IMAGE")" ]; then why="an older image"
     elif [ "${fw:-0}" != "$FIREWALL" ]; then why="FIREWALL=${fw:-0} (now $FIREWALL)"
     elif [ "$(agent_of "$NAME")" != "$AGENT" ]; then why="AGENT=$(agent_of "$NAME") (now $AGENT)"
     elif gh_missing; then why="no devbox-gh (now GH_PR=on)"
@@ -465,10 +465,13 @@ up() {
     ! gh_missing || echo "devbox: GH_PR=on, but $NAME was made without devbox-gh: devbox ${SESSION:+-s $SESSION }restart gives it (Claude continues)" >&2
     [ "$(agent_of "$NAME")" = "$AGENT" ] || echo "devbox: $NAME runs AGENT=$(agent_of "$NAME"), the settings say $AGENT: devbox restart applies it" >&2
     ! conf_stale || echo "devbox: the settings changed since $NAME was made: devbox ${SESSION:+-s $SESSION }restart applies them (Claude continues)" >&2
+    local bi; bi="$(box_image)"
+    [ "$bi" = "$IMAGE" ] || [ -z "$bi" ] || docker image inspect "$bi" >/dev/null 2>&1 \
+      || echo "devbox: APT_PACKAGES or $EXTRA_DOCKERFILE changed since $NAME was made: devbox ${SESSION:+-s $SESSION }restart builds its image again (Claude continues)" >&2
     update_notice
     echo "devbox: $NAME is up — devbox ${SESSION:+-s $SESSION }attach"; return
   fi
-  need_image
+  need_image; need_box_image
   [ "$AGENT" != claude ] || asks_note
   ! conda_on || conda_built \
     || echo "devbox: the container installs conda (Miniforge) and the project env on its first start, a few minutes before Claude starts: devbox attach shows it (log: .devbox/logs/conda-*.log)" >&2
@@ -507,7 +510,7 @@ up() {
        a+=(-e DEVBOX_RULES="$CLAUDE_RULES" -v "$CLAUDE_RULES:$CLAUDE_RULES:ro") ;;
   esac
 
-  run_box "$NAME" "${a[@]}" "$IMAGE"
+  run_box "$NAME" "${a[@]}" "$BOX_IMAGE"
   update_notice
   echo "devbox: started $NAME — devbox ${SESSION:+-s $SESSION }attach"
 }

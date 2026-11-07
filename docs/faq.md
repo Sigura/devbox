@@ -178,6 +178,18 @@ too). Reboot the machine; then `devbox restart` gives Claude's container its GPU
 `devbox up` reminds you), and jobs or services get them when started again. GPUS=none in
 `.devbox.conf` turns GPUs off for the project and silences the warning.
 
+*Driver/library version mismatch only in one project's container, after adding CUDA packages; the
+host's `nvidia-smi` is fine.* Ubuntu's `nvidia-cuda-toolkit` (or anything else pulling
+`libnvidia-compute-*`) put driver libraries into the image, and they shadow the host's, which NVIDIA's
+runtime mounts. Take it out of `APT_PACKAGES` and use NVIDIA's repo for the compiler instead:
+`cuda-keyring` in `.devbox/Dockerfile.extra` and `cuda-nvcc-12-8 cuda-cudart-dev-12-8
+libcublas-dev-12-8` in `APT_PACKAGES` (devbox.conf.example has the lines), then `devbox restart`.
+
+*A package I installed is gone after `devbox restart` or `upgrade`.* `devbox install` installs into
+the running container only. `devbox install --keep PKG` (or `APT_PACKAGES` in `.devbox.conf`) builds
+it into the project's own image, FROM the current base, on the next `up`/`restart`/`upgrade`
+([design 3.5](design.md#35-one-image-many-containers-the-management-commands)).
+
 *`nvidia-smi` in the container: "Failed to initialize NVML: Unknown Error", though `/dev/nvidia*` is
 there.* The container can't open its GPU. First check whether any container gets one:
 `docker run --rm --gpus device=0 ubuntu:24.04 nvidia-smi -L`.

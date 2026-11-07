@@ -72,8 +72,9 @@
 #   devbox [-s NAME] attach                         attach to tmux (detach: C-b d); starts a stopped container
 #   devbox [-s NAME] sh                             login shell (LOGIN_SHELL) with conda env
 #   devbox [-s NAME] run -- CMD...                  long job in a new tmux window, log in .devbox/logs
-#   devbox [-s NAME] install PKG...                 apt-get install as root into the running container; gone
-#                                                   when it is made again (lasting: an IMAGE FROM devbox-claude)
+#   devbox [-s NAME] install [--keep] PKG...        apt-get install as root into the running container; gone
+#                                                   when it is made again. --keep: also added to APT_PACKAGES,
+#                                                   built into the project's image on the next up/restart
 #   devbox [-s NAME] job [--gpus G] -- CMD...       full run in its own container: same env/mounts/GPU, no Claude;
 #                                                   --gpus overrides GPUS for this job (device=1, device=0,1, none)
 #   devbox jobs                                     this project's jobs: state/exit code, started, run time, GPUs, log
@@ -111,8 +112,9 @@
 #         devbox build [--no-cache]    new image, tagged :latest and :<date>
 #         devbox upgrade [-y]          after a git pull, everything: Telegram scripts and patch, new image,
 #                                      then restart the daemon, proxy, devbox-gh and running containers (--continue),
-#                                      then remove devbox image tags beyond the newest KEEP_IMAGES (as prune --all)
-#         devbox images                image tags, size, used by
+#                                      then remove devbox image tags beyond the newest KEEP_IMAGES (as prune --all);
+#                                      the restarts rebuild projects' APT_PACKAGES images on the new base
+#         devbox images                image tags (projects' APT_PACKAGES images too), size, used by
 #         devbox prune [--all [--cache]] [--dry-run] [-y]   this project's stopped containers and finished
 #                                      jobs, stale mount dirs; --all: every project's, unused old tags,
 #                                      --cache the cache volumes. Lists them and asks first on a terminal
@@ -155,7 +157,7 @@ shopt -s extglob
 DEVBOX_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 SELF="$(readlink -f "$0")"
 IMAGE_REPO=devbox-claude
-KEEP_IMAGES=2            # prune --all and upgrade keep this many newest dated tags (plus any in use)
+KEEP_IMAGES=2            # prune --all and upgrade keep this many newest dated tags, and project images per project (plus any in use)
 die() { echo "devbox: $*" >&2; exit 1; }
 usage() { awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$SELF"; }   # the header above
 label() { docker inspect -f "{{index .Config.Labels \"$2\"}}" "$1"; }
@@ -324,6 +326,8 @@ GPUS=all                 # all | '"device=0,1"' | none
 NVIDIA_CAPS=all          # compute,utility,graphics(EGL rendering),video(nvenc)
 SHM_SIZE=16g MEMORY="" CPUS=""
 RO_MOUNTS=() RW_MOUNTS=() PORTS=()
+APT_PACKAGES=()          # system packages built into a thin image of the project's, FROM devbox-claude:latest;
+                         # with .devbox/Dockerfile.extra (more lines, e.g. a repo): docs/design.md 3.5
 ENV_FILE=""              # secrets: GEMINI_API_KEY=..., never in the image or CLI args
 FIREWALL=1               # 1: IP allowlist (allowlist.txt + ALLOW_DOMAINS, resolved at start);
                          # proxy: hostnames checked per request by the devbox proxy, logged; 0: open
@@ -390,6 +394,8 @@ case "$AGENT" in claude|opencode) ;; *) die "AGENT must be claude or opencode" ;
 case "$LOGIN_SHELL" in bash|zsh|fish) ;; *) die "LOGIN_SHELL must be bash, zsh or fish" ;; esac
 case "$APPROVALS" in auto|allow|deny|ask) ;; *) die "APPROVALS must be auto, allow, deny or ask" ;; esac
 case "$GIT_SIGNING" in host|off) ;; *) die "GIT_SIGNING must be host or off" ;; esac
+apt_names() { local x; for x in "$@"; do [[ $x =~ ^[a-z0-9][a-z0-9+.:=~-]*$ ]] || die "$x isn't an apt package name (APT_PACKAGES, devbox install)"; done; }
+apt_names ${APT_PACKAGES[@]+"${APT_PACKAGES[@]}"}
 [ -n "$BASE" ] || BASE="$(. /etc/os-release; echo "${ID}:${VERSION_ID}")"
 IMAGE="${IMAGE:-$IMAGE_REPO:latest}"
 
@@ -580,11 +586,16 @@ case "$cmd" in
   doctor)  doctor ;;
   sh)      need; ux -it -w "$PROJECT" "$NAME" sh -c 's="${DEVBOX_SHELL:-bash}"; command -v "$s" >/dev/null || s=bash; exec "$s" -l "$@"' sh "$@" ;;
   install)
-    need; [ $# -gt 0 ] || die "install PKG..."
+    keep=0; [ "${1:-}" != --keep ] || { keep=1; shift; }
+    [ $# -gt 0 ] || die "install [--keep] PKG..."
+    apt_names "$@"; need
     # The container's root has no DAC_OVERRIDE/FOWNER (--cap-drop ALL), which apt's _apt sandbox needs
     docker exec --privileged -u root -e DEBIAN_FRONTEND=noninteractive "$NAME" \
       sh -c 'apt-get update && apt-get install -y --no-install-recommends -- "$@"' sh "$@"
-    echo "devbox: installed in $NAME until it is made again (restart, upgrade); lasting: IMAGE in .devbox.conf (docs/design.md)" ;;
+    if [ $keep = 1 ]; then
+      . "$DEVBOX_DIR/wizard.sh"; CHANGED=0; conf_add APT_PACKAGES "$@"
+      echo "devbox: installed in $NAME; the next up/restart builds them into the project's image"
+    else echo "devbox: installed in $NAME until it is made again (restart, upgrade); lasting: devbox install --keep, or APT_PACKAGES in .devbox.conf"; fi ;;
   run)
     need; [ "${1:-}" = -- ] && shift; [ $# -gt 0 ] || die "run -- CMD..."
     ts="$(date +%Y%m%d-%H%M%S)"; log="$PROJECT/.devbox/logs/job-$ts.log"; mkdir -p "$(dirname "$log")"
@@ -631,5 +642,5 @@ case "$cmd" in
   config)
     # shellcheck disable=SC2090  # names, not expansions
     declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT GPUS FIREWALL TG_BOT TG_DAEMON TG_NAME CLAUDE_RULES CLAUDE_HOME \
-             CLAUDE_ARGS BASH_MAX_OUTPUT ALLOW_DOMAINS IDE_EXTENSIONS JOB_NOTIFY APPROVALS LOGIN_SHELL DOTFILES ROLE ROLE_TEMPLATES RO_MOUNTS RW_MOUNTS PORTS SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
+             CLAUDE_ARGS BASH_MAX_OUTPUT ALLOW_DOMAINS IDE_EXTENSIONS JOB_NOTIFY APPROVALS LOGIN_SHELL DOTFILES ROLE ROLE_TEMPLATES RO_MOUNTS RW_MOUNTS PORTS APT_PACKAGES SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
 esac

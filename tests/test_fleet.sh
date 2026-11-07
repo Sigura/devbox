@@ -15,7 +15,7 @@ declare -A RUN=([alpha]=true [beta-exp]=false [postgres]=true)
 declare -A IMG=([alpha]=sha:new [beta-exp]=sha:old [postgres]=sha:pg)
 last="${*: -1}"
 case "$1" in
-  image) echo sha:new ;;
+  image) [[ $* == *devbox.base* ]] || echo sha:new ;;
   inspect)
     [ -n "${PROJ[$last]+x}" ] || exit 1
     [ "$2" = -f ] || exit 0
@@ -115,7 +115,17 @@ has "attach: tmux as your uid" "$(cat "$STUB_LOG")" "docker exec -u $(id -u):$(i
 has "install: apt as privileged root" "$(cat "$STUB_LOG")" "docker exec --privileged -u root -e DEBIAN_FRONTEND=noninteractive beta-exp sh -c"
 has "install: packages passed" "$(grep 'apt-get install' "$STUB_LOG")" "sh espeak-ng sox"
 has "install: says it doesn't last" "$out" "until it is made again"
-has "install: needs a package" "$(cd "$T/beta" && "$DEVBOX" -s exp install 2>&1 </dev/null || true)" "install PKG..."
+has "install: needs a package" "$(cd "$T/beta" && "$DEVBOX" -s exp install 2>&1 </dev/null || true)" "install [--keep] PKG..."
+has "install: points to --keep" "$out" "lasting: devbox install --keep, or APT_PACKAGES in .devbox.conf"
+eq "install: not kept by default" "$(grep -c APT_PACKAGES "$T/beta/.devbox.conf" || true)" 0
+: > "$STUB_LOG"; out="$(cd "$T/beta" && "$DEVBOX" -s exp install --keep espeak-ng sox 2>&1 </dev/null || true)"
+has "install --keep: installs now" "$(grep 'apt-get install' "$STUB_LOG")" "sh espeak-ng sox"
+eq "install --keep: kept in .devbox.conf" "$(grep '^APT_PACKAGES=' "$T/beta/.devbox.conf")" "APT_PACKAGES=( espeak-ng sox )"
+has "install --keep: says when it lands" "$out" "the next up/restart builds them into the project's image"
+(cd "$T/beta" && "$DEVBOX" -s exp install --keep sox >/dev/null 2>&1 </dev/null || true)
+eq "install --keep: no duplicates" "$(grep '^APT_PACKAGES=' "$T/beta/.devbox.conf")" "APT_PACKAGES=( espeak-ng sox )"
+has "install: bad name refused" "$(cd "$T/beta" && "$DEVBOX" -s exp install 'x;rm' 2>&1 </dev/null || true)" "isn't an apt package name"
+sed -i '/^APT_PACKAGES=/d' "$T/beta/.devbox.conf"
 : > "$STUB_LOG"; out="$("$DEVBOX" -n alpha up 2>&1 </dev/null || true)"
 eq "up: a running box is not remade" "$(grep -c '^docker rm' "$STUB_LOG" || true)" 0
 has "up: settings changed since a running box was made" "$out" "the settings changed since alpha was made: devbox restart applies them"

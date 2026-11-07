@@ -21,7 +21,7 @@ job() {
     gpus="$(gpus_value "job: --gpus" "$gpus")" || exit 1
     GPUS="$gpus"
   fi
-  need_image
+  need_image; need_box_image
   conda_need
   local ts jname log n=1; ts="$(date +%Y%m%d-%H%M%S)"; jname="$NAME-job-$ts"
   # Two jobs in the same second: -2, -3, …
@@ -32,7 +32,7 @@ job() {
   local a=(run -d --name "$jname" --hostname "$jname" --label devbox.job=1
     --label devbox.job.cmd="$*" --label devbox.job.gpus="$GPUS")
   box_args job "$jname"
-  run_box "$jname" "${a[@]}" "$IMAGE" bash -lc "set -o pipefail; $(printf '%q ' "$@") 2>&1 | tee $(printf '%q' "$log")"
+  run_box "$jname" "${a[@]}" "$BOX_IMAGE" bash -lc "set -o pipefail; $(printf '%q ' "$@") 2>&1 | tee $(printf '%q' "$log")"
   echo "devbox: $jname started${gpus:+ (GPUs $GPUS)}, log: $log (devbox jobs; devbox job logs -f ${jname##*-job-})"
   job_watch "$jname"
 }

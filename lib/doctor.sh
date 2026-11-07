@@ -210,7 +210,7 @@ d_containers() {
 }
 
 doctor() {
-  local docker=1 have want owner m d n
+  local docker=1 have want owner m d n bi
   echo "${D_BOLD}devbox doctor${NAME:+ for $NAME} ($PROJECT):${D_OFF}"
   if [ -f "$HOME/.config/devbox/default.conf" ]; then d_ok "machine settings: ~/.config/devbox/default.conf"
   else d_note "no ~/.config/devbox/default.conf yet: the first devbox up asks (or devbox init)"; fi
@@ -233,13 +233,20 @@ doctor() {
       elif [ -z "$have" ] || [ "$have" = "<no value>" ]; then image_by_date
       else d_note "image $IMAGE was built from other Dockerfile/scripts than $DEVBOX_DIR has now: devbox up builds it again (devbox upgrade also restarts the running containers on it)"; fi
     fi
+    bi="$(box_image)"
+    if [ "$IMAGE" != "$IMAGE_REPO:latest" ] && { [ ${#APT_PACKAGES[@]} -gt 0 ] || [ -s "$PROJECT/$EXTRA_DOCKERFILE" ]; }; then
+      d_note "APT_PACKAGES/$EXTRA_DOCKERFILE are ignored: IMAGE=$IMAGE is your own (devbox leaves it alone); drop IMAGE to have devbox build them into an image FROM $IMAGE_REPO:latest"
+    elif [ "$bi" != "$IMAGE" ] && [ -n "$bi" ]; then
+      if docker image inspect "$bi" >/dev/null 2>&1; then d_ok "project image $bi (APT_PACKAGES/$EXTRA_DOCKERFILE on $IMAGE)"
+      else d_note "project image $bi not built yet (new base, or APT_PACKAGES/$EXTRA_DOCKERFILE changed): devbox up builds it"; fi
+    fi
     if [ -n "$NAME" ] && exists; then
       owner="$(label "$NAME" devbox.project)"
       if [ "$owner" != "$PROJECT" ]; then
         d_fail "container name $NAME is taken by ${owner:-a container that is not a devbox}: CONTAINER_NAME in .devbox.conf, or -s NAME"
       else
-        [ "$(docker inspect -f '{{.Image}}' "$NAME")" = "$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null)" ] \
-          || d_note "$NAME runs an older image: devbox restart moves it to $IMAGE"
+        [ "$(docker inspect -f '{{.Image}}' "$NAME")" = "$(docker image inspect -f '{{.Id}}' "$bi" 2>/dev/null)" ] \
+          || d_note "$NAME runs an older image: devbox restart moves it to ${bi:-$IMAGE}"
         if behind="$(commits_behind "$NAME")" && [ "$behind" != 0 ]; then d_note "$NAME was made $behind commits ago: devbox upgrade brings everything up to date"; fi
         have="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$NAME" | sed -n 's/^DEVBOX_FIREWALL=//p')"
         [ "${have:-0}" = "$FIREWALL" ] || d_note "$NAME runs with FIREWALL=${have:-0}: devbox restart applies FIREWALL=$FIREWALL"

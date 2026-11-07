@@ -32,7 +32,7 @@ serve() {
       || die "$svc is already running (devbox serve stop $svc, then serve it again)"
     docker rm -f "$sname" >/dev/null
   fi
-  need_image
+  need_image; need_box_image
   conda_need
   mkdir -p "$(dirname "$log")"
   local a=(run -d --name "$sname" --hostname "$sname" --restart unless-stopped --label devbox.serve=1
@@ -40,7 +40,7 @@ serve() {
   box_args job "$sname"
   local p; for p in "${ports[@]}"; do a+=(-p "$p"); done
   # Each (re)start appends to the log under a marker line, so Docker's restarts show in it.
-  run_box "$sname" "${a[@]}" "$IMAGE" bash -lc "set -o pipefail; echo \"--- \$(date -Is) started\" >> $(printf '%q' "$log"); $(printf '%q ' "$@") 2>&1 | tee -a $(printf '%q' "$log")"
+  run_box "$sname" "${a[@]}" "$BOX_IMAGE" bash -lc "set -o pipefail; echo \"--- \$(date -Is) started\" >> $(printf '%q' "$log"); $(printf '%q ' "$@") 2>&1 | tee -a $(printf '%q' "$log")"
   echo "devbox: $svc started as $sname${ports[*]:+ on ${ports[*]}}${gpus:+ (GPUs $GPUS)}, log: $log (devbox serve logs -f $svc)"
 }
 
