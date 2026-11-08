@@ -70,9 +70,10 @@ derived_repo() {
   local n="${NAME%"${SESSION:+-$SESSION}"}"
   printf '%s-%s' "$IMAGE_REPO" "$(printf '%s' "$n" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_.-' '-' | sed 's/[^a-z0-9]*$//')"
 }
-# Dockerfile.extra first: a repo it adds is there for APT_PACKAGES. $1 = the base's image ID.
+# Dockerfile.extra first: a repo it adds is there for APT_PACKAGES. FROM the tag, not the ID: BuildKit
+# reads an image ID as a name to pull. The tag's hash covers the ID.
 derived_dockerfile() {
-  echo "FROM $1"
+  echo "FROM $IMAGE"
   [ ! -s "$PROJECT/$EXTRA_DOCKERFILE" ] || cat "$PROJECT/$EXTRA_DOCKERFILE"
   [ ${#APT_PACKAGES[@]} -eq 0 ] \
     || echo "RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ${APT_PACKAGES[*]} && rm -rf /var/lib/apt/lists/*"
@@ -81,7 +82,7 @@ derived_dockerfile() {
 box_image() {
   derived_on || { echo "$IMAGE"; return 0; }
   local id; id="$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null)" || return 0
-  echo "$(derived_repo):$(derived_dockerfile "$id" | sha256sum | cut -c1-12)"
+  echo "$(derived_repo):$({ echo "$id"; derived_dockerfile; } | sha256sum | cut -c1-12)"
 }
 # After need_image: BOX_IMAGE, built first when its tag is missing.
 need_box_image() {
@@ -89,7 +90,7 @@ need_box_image() {
   [ "$BOX_IMAGE" != "$IMAGE" ] && ! docker image inspect "$BOX_IMAGE" >/dev/null 2>&1 || return 0
   local id; id="$(docker image inspect -f '{{.Id}}' "$IMAGE")"
   echo "devbox: building $BOX_IMAGE: $IMAGE + ${APT_PACKAGES[*]:-}$([ ! -s "$PROJECT/$EXTRA_DOCKERFILE" ] || echo " + $EXTRA_DOCKERFILE")" >&2
-  derived_dockerfile "$id" | docker build --label devbox.derived=1 --label devbox.base="$id" --label devbox.project="$PROJECT" -t "$BOX_IMAGE" - >&2 \
+  derived_dockerfile | docker build --label devbox.derived=1 --label devbox.base="$id" --label devbox.project="$PROJECT" -t "$BOX_IMAGE" - >&2 \
     || die "$BOX_IMAGE didn't build (output above): fix APT_PACKAGES or $EXTRA_DOCKERFILE, then devbox up again"
 }
 # Whether a container's image is current: the base itself or a derived image FROM it ($1, $2: image IDs).

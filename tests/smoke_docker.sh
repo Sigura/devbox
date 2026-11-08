@@ -161,7 +161,7 @@ has "jobs: marked stopped" "$("$DEVBOX" jobs | grep "$jid")" "(stopped)"
 
 # APT_PACKAGES: restart builds the project's image FROM the base; the container and jobs run on it.
 echo 'APT_PACKAGES=( figlet )' >> .devbox.conf
-out="$("$DEVBOX" restart </dev/null 2>&1)"
+out="$("$DEVBOX" restart </dev/null 2>&1)" || { fail "apt: restart"; tail -30 <<<"$out"; }
 has "apt: restart builds the project image" "$out" "building devbox-claude-smokeproj:"
 for _ in $(seq 30); do ux tmux has-session -t claude 2>/dev/null && break; sleep 2; done
 has "apt: package in the container" "$(ux sh -c 'command -v figlet')" "figlet"
@@ -169,7 +169,7 @@ has "apt: user still made at start" "$(ux id -un)" "$(id -un)"
 has "apt: ls says current" "$("$DEVBOX" ls | grep "^$NAME ")" "current"
 has "apt: images lists it" "$("$DEVBOX" images)" "devbox-claude-smokeproj:"
 has "apt: doctor" "$("$DEVBOX" doctor 2>&1 || true)" "ok   project image devbox-claude-smokeproj:"
-out="$("$DEVBOX" restart </dev/null 2>&1)"
+out="$("$DEVBOX" restart </dev/null 2>&1)" || { fail "apt: restart again"; tail -30 <<<"$out"; }
 eq "apt: same spec, not built again" "$(grep -c 'building devbox-claude-smokeproj' <<<"$out" || true)" 0
 "$DEVBOX" job -- sh -c 'command -v figlet' >/dev/null
 jc="$(docker ps -aq --filter label=devbox.job=1 --filter label=devbox.project="$proj" | head -1)"; timeout 120 docker wait "$jc" >/dev/null
