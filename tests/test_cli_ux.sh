@@ -73,6 +73,20 @@ eq "missing value: no bash internals" "$(grep -c 'line [0-9]' <<<"$out" || true)
 has "-s after the command" "$("$DEVBOX" up -s x 2>&1 || true)" "-s goes before the command: devbox -s NAME up"
 has "job: unknown option" "$("$DEVBOX" job -x 2>&1 || true)" "the command goes after --"
 has "mount: no folder" "$("$DEVBOX" mount 2>&1 || true)" "mount needs a folder"
+# mount: says why root is needed before sudo asks, and asks once (bind + read-only in one call).
+printf '#!/bin/sh\necho "sudo $*" >> "$STUB_LOG"\n' > "$T/bin/sudo"; chmod +x "$T/bin/sudo"
+mkdir -p "$T/data"; : > "$STUB_LOG"
+out="$("$DEVBOX" mount "$T/data" 2>&1 || true)"
+has "mount: says why sudo" "$out" "needs root on this machine: sudo mount --bind (ro)"
+eq "mount: one sudo" "$(grep -c '^sudo' "$STUB_LOG")" 1
+has "mount: read-only by default" "$(grep '^sudo' "$STUB_LOG")" "$T/data $HOME/.devbox/mounts/proj/data ro"
+has "mount: bad mode" "$("$DEVBOX" mount "$T/data" rx 2>&1 || true)" "mount SRC [rw|ro]: not 'rx'"
+printf '#!/bin/sh\necho "sudo: a password is required" >&2; exit 1\n' > "$T/bin/sudo"
+out="$("$DEVBOX" mount "$T/data" 2>&1)" && fail "mount: sudo refused exits non-zero" || ok "mount: sudo refused exits non-zero"
+has "mount: sudo refused" "$out" "sudo mount --bind $T/data failed"
+[ ! -d "$HOME/.devbox/mounts/proj/data" ] && ok "mount: refused leaves no dir" || fail "mount: refused leaves no dir"
+has "umount: nothing there" "$("$DEVBOX" umount data 2>&1 || true)" "nothing mounted at /mnt/devbox/data"
+rm "$T/bin/sudo"
 
 # Docker down: one line naming the problem, not its raw error and a wrong "not running".
 export STUB_DOWN=1

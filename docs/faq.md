@@ -240,6 +240,13 @@ container with that GPU, apart from Claude's. Pick one `doctor` shows with free 
 
 ## Docker on the workstation
 
+*`devbox mount` sits there, then asks for a password.* It needs root on the host: a bind mount into
+`~/.devbox/mounts/<container>/` is a root operation, and the container has no capabilities to do it
+itself. devbox says so before the one `sudo` call. sudo shows nothing while you type the password
+(`Defaults pwfeedback` in `sudo visudo` shows asterisks); "sudo: a password is required" means it
+read none. Check with `sudo true` alone: if that fails too, it's the machine's sudo, not devbox.
+Without sudo, add the folder to `RO_MOUNTS`/`RW_MOUNTS` in `.devbox.conf` and `devbox restart` instead.
+
 *`client version 1.52 is too new. Maximum supported API version is 1.41`.* The laptop's Docker is
 newer than the workstation's can handle; upgrade the workstation's
 ([Docker versions](docker-versions.md)). A common cause: after an
