@@ -196,4 +196,21 @@ has "typo named" "$out" "unknown command 'atach'"
 # Ctrl+C ends logs that follow even when docker doesn't exit on it
 ctrl_c "tg logs: Ctrl+C ends it" "$DEVBOX" tg logs
 ctrl_c "logs: Ctrl+C ends it" "$DEVBOX" logs
+
+# tg-claude.sh: devbox restart's --continue applies to the first launch only; /new relaunches fresh
+mkdir -p "$T/wbin" "$T/wstate"
+cat > "$T/wbin/claude" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "$T/claude.log"
+n=$(wc -l < "$T/claude.log")
+[ "$n" -eq 1 ] && echo "fresh 1" > "$TELEGRAM_STATE_DIR/restart-$TG_CLAUDE_WRAPPER"
+[ "$n" -eq 2 ] && echo "resume 1 abc" > "$TELEGRAM_STATE_DIR/restart-$TG_CLAUDE_WRAPPER"
+exit 0
+STUB
+chmod +x "$T/wbin/claude"
+T="$T" TELEGRAM_STATE_DIR="$T/wstate" PATH="$T/wbin:$PATH" \
+  bash "$ROOT/telegram/scripts/tg-claude.sh" --x 1 --continue --resume old >/dev/null
+eq "wrapper: first launch keeps --continue" "$(sed -n 1p "$T/claude.log")" "--channels plugin:telegram@claude-plugins-official --x 1 --continue --resume old"
+eq "wrapper: /new relaunches fresh" "$(sed -n 2p "$T/claude.log")" "--channels plugin:telegram@claude-plugins-official --x 1"
+eq "wrapper: /resume gets only its session" "$(sed -n 3p "$T/claude.log")" "--channels plugin:telegram@claude-plugins-official --resume abc --x 1"
 done_

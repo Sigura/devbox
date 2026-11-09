@@ -24,10 +24,24 @@ export TG_CLAUDE_WRAPPER="$WRAPPER_ID"
 rm -f "$RESTART_FILE"
 extra=()
 
+# A --continue or --resume <id> from the caller (devbox restart passes --continue) picks the first
+# session only: on a relaunch the restart mode picks it, or /new would come back to the same one.
+args=("$@")
+relaunch=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -c|--continue) ;;
+    -r|--resume) shift ;;
+    *) relaunch+=("$1") ;;
+  esac
+  [ $# -eq 0 ] || shift
+done
+
 while true; do
   echo "tg-claude: starting claude ${extra[*]:-}"
   status=0
-  claude --channels plugin:telegram@claude-plugins-official "${extra[@]}" "$@" || status=$?
+  claude --channels plugin:telegram@claude-plugins-official "${extra[@]}" "${args[@]}" || status=$?
+  args=("${relaunch[@]}")
 
   if [ ! -f "$RESTART_FILE" ]; then
     echo "tg-claude: claude exited ($status), not restarting"
