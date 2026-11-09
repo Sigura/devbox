@@ -201,14 +201,14 @@ ctrl_c "logs: Ctrl+C ends it" "$DEVBOX" logs
 mkdir -p "$T/wbin" "$T/wstate"
 cat > "$T/wbin/claude" <<'STUB'
 #!/usr/bin/env bash
-echo "$*" >> "$T/claude.log"
-n=$(wc -l < "$T/claude.log")
+echo "$*" >> "$CLAUDE_LOG"
+n=$(wc -l < "$CLAUDE_LOG")
 [ "$n" -eq 1 ] && echo "fresh 1" > "$TELEGRAM_STATE_DIR/restart-$TG_CLAUDE_WRAPPER"
 [ "$n" -eq 2 ] && echo "resume 1 abc" > "$TELEGRAM_STATE_DIR/restart-$TG_CLAUDE_WRAPPER"
 exit 0
 STUB
 chmod +x "$T/wbin/claude"
-T="$T" TELEGRAM_STATE_DIR="$T/wstate" PATH="$T/wbin:$PATH" \
+CLAUDE_LOG="$T/claude.log" TELEGRAM_STATE_DIR="$T/wstate" PATH="$T/wbin:$PATH" \
   bash "$ROOT/telegram/scripts/tg-claude.sh" --x 1 --continue --resume old >/dev/null
 eq "wrapper: first launch keeps --continue" "$(sed -n 1p "$T/claude.log")" "--channels plugin:telegram@claude-plugins-official --x 1 --continue --resume old"
 eq "wrapper: /new relaunches fresh" "$(sed -n 2p "$T/claude.log")" "--channels plugin:telegram@claude-plugins-official --x 1"
