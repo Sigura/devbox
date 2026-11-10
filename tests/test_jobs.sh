@@ -23,6 +23,7 @@ case "$1" in
       *State.Running*)     [ "$(cut -d' ' -f1 "$f")" = running ] && echo true || echo false ;;
       *devbox.job.gpus*)   cat "$f.gpus" 2>/dev/null || echo '<no value>' ;;
       *devbox.job.cmd*)    cat "$f.cmd" 2>/dev/null || echo '<no value>' ;;
+      *devbox.job.argv*)   cat "$f.argv" 2>/dev/null || echo '<no value>' ;;
     esac ;;
   run) n="$(sed -n 's/.*--name \([^ ]*\) .*--label devbox.job=1.*/\1/p' <<<"$*")"
        [ -z "$n" ] || { echo "running 0 false $(date -u +%Y-%m-%dT%H:%M:%SZ) 0001-01-01T00:00:00Z" > "$STUB_ST/$n"; touch "$STUB_ST/$n.new"; } ;;
@@ -30,6 +31,7 @@ case "$1" in
         [ -f "$f" ] || exit 1   # a job started here: until the test ends it, at most 3 s
         for _ in $(seq 30); do [ -f "$f.new" ] && [ "$(cut -d' ' -f1 "$f")" = running ] || break; sleep 0.1; done
         cut -d' ' -f2 "$f" ;;
+  rm) rm -f "$f" ;;
   stop) sed -i "s/^running 0/exited ${STUB_STOP_CODE:-1}/" "$f" ;;   # what a command exits with varies
   logs) [ -z "${STUB_HANG:-}" ] || [ "${2:-}" != -f ] || { trap '' INT; exec sleep 30; }
         echo "from docker logs" ;;
@@ -47,6 +49,7 @@ has "--gpus overrides GPUS" "$(run_line)" "--gpus device=1 "
 eq "--gpus: only one" "$(run_line | grep -o -- '--gpus' | wc -l)" 1
 has "gpus label" "$(run_line)" "--label devbox.job.gpus=device=1 "
 has "command label" "$(run_line)" "--label devbox.job.cmd=python train.py --lr 1e-3 "
+has "exact command label" "$(run_line)" "--label devbox.job.argv=python train.py --lr 1e-3  "
 has "says which GPUs" "$out" "(GPUs device=1)"
 has "points at job logs -f" "$out" "devbox job logs -f 20"
 : > "$STUB_LOG"; "$DEVBOX" job --gpus device=0,1 -- true >/dev/null 2>&1
@@ -94,6 +97,9 @@ has "jobs: running" "$(grep 110000 <<<"$out")" "running"
 has "jobs: running for" "$(grep 110000 <<<"$out")" "2m0"
 has "jobs: out of memory" "$(grep 090000 <<<"$out")" "exit 137 (out of memory)"
 has "jobs: pruned one from its log" "$(grep 080000 <<<"$out")" "removed"
+has "jobs: command" "$(grep 100000 <<<"$out")" "python train.py"
+eq "jobs --running: only running" "$("$DEVBOX" jobs --running | awk 'NR > 1 {print $1}')" "proj-job-20261029-110000"
+has "jobs: bad option" "$("$DEVBOX" jobs --nope 2>&1 || true)" "unknown option --nope"
 eq "jobs: devbox run logs are not jobs" "$(grep -c stray <<<"$out" || true)" 0
 
 # job logs: by suffix, by name, newest by default; ambiguous and unknown IDs refused.
@@ -110,6 +116,25 @@ has "logs -f says how it ended" "$out" "devbox: proj-job-20261029-110000 ended:"
 STUB_HANG=1 ctrl_c "logs -f on a running job: Ctrl+C ends it" "$DEVBOX" job logs -f 110000
 STUB_HANG=1 ctrl_c "logs -f without a log file: Ctrl+C ends it" "$DEVBOX" job logs -f 090000
 has "logs -f on a finished job" "$("$DEVBOX" job logs -f 100000)" "line 30 of proj-job-20261029-100000"
+out="$("$DEVBOX" job logs -n 3 080000)"
+eq "logs -n: last N lines" "$(head -1 <<<"$out")" "line 28 of proj-job-20261027-080000"
+eq "logs -n: N lines" "$(wc -l <<<"$out")" 3
+has "logs -n needs a number" "$("$DEVBOX" job logs -n x 2>&1 || true)" "-n takes a number"
+: > "$STUB_LOG"; "$DEVBOX" job logs -n 5 090000 >/dev/null
+has "logs -n without a log file: docker logs --tail" "$(cat "$STUB_LOG")" "docker logs --tail 5 proj-job-20261028-090000"
+out="$("$DEVBOX" job attach 110000 2>&1)"
+has "attach follows the log" "$out" "line 30 of proj-job-20261029-110000"
+has "attach says how it ended" "$out" "ended:"
+STUB_HANG=1 ctrl_c "attach: Ctrl+C detaches" "$DEVBOX" job attach 110000
+
+# job sh: into a running job only; a command after --.
+: > "$STUB_LOG"; "$DEVBOX" job sh 110000 >/dev/null 2>&1 || fail "job sh"
+has "sh: login shell in the job" "$(cat "$STUB_LOG")" "proj-job-20261029-110000 bash -l"
+: > "$STUB_LOG"; "$DEVBOX" job sh 110000 -- nvidia-smi -l 1 >/dev/null 2>&1 || fail "job sh -- CMD"
+has "sh -- CMD" "$(cat "$STUB_LOG")" "proj-job-20261029-110000 bash -lc nvidia-smi -l 1"
+: > "$STUB_LOG"; "$DEVBOX" job sh -- nvidia-smi >/dev/null 2>&1 || fail "job sh -- CMD, newest"
+has "sh -- CMD: newest job" "$(cat "$STUB_LOG")" "proj-job-20261029-110000 bash -lc nvidia-smi"
+has "sh: finished job refused" "$("$DEVBOX" job sh 100000 2>&1 || true)" "is not running (exit 3)"
 
 # job stop: running ones only.
 : > "$STUB_LOG"; out="$("$DEVBOX" job stop 110000)"
@@ -118,6 +143,37 @@ has "stop: reports, whatever the exit code" "$out" "stopped proj-job-20261029-11
 has "jobs: stopped stays stopped" "$("$DEVBOX" jobs | grep 110000)" "exit 1 (stopped)"
 has "stop: finished job left alone" "$("$DEVBOX" job stop 100000)" "is not running (exit 3)"
 has "stop needs an ID" "$("$DEVBOX" job stop 2>&1 || true)" "job stop ID"
+
+# job restart: the exact words and GPUs again, as a new job; a running one stopped first.
+printf '%s' "python train.py --name 'a b' \\\$HOME " > "$T/st/proj-job-20261029-100000.argv"
+: > "$STUB_LOG"; out="$("$DEVBOX" job restart 100000 2>&1)" || fail "restart: $out"
+has "restart: same words" "$(run_line)" '--label devbox.job.argv=python train.py --name a\ b \$HOME  '
+has "restart: runs them" "$(run_line)" 'bash -lc set -o pipefail; python train.py --name a\ b \$HOME  2>&1'
+has "restart: same GPUs" "$(run_line)" "--gpus device=1 "
+has "restart: a new job" "$out" "started"
+echo "running 0 false $ago 0001-01-01T00:00:00Z" > "$T/st/proj-job-20261029-110000"
+printf '%s' "python b.py " > "$T/st/proj-job-20261029-110000.argv"
+: > "$STUB_LOG"; out="$("$DEVBOX" job restart 110000 2>&1)" || fail "restart running: $out"
+has "restart: stops a running one first" "$(cat "$STUB_LOG")" "docker stop -t 30 proj-job-20261029-110000"
+has "restart: then starts it again" "$(run_line)" "--label devbox.job.argv=python b.py  "
+has "restart: removed job refused" "$("$DEVBOX" job restart 080000 2>&1 || true)" "container is gone"
+has "restart: no exact command refused" "$("$DEVBOX" job restart 090000 2>&1 || true)" "older devbox"
+has "restart needs an ID" "$("$DEVBOX" job restart 2>&1 || true)" "job restart ID"
+
+# job rm: finished ones only, container and log.
+"$DEVBOX" job stop 110000 >/dev/null
+echo "running 0 false $ago 0001-01-01T00:00:00Z" > "$T/st/proj-job-20261029-110000"
+has "rm: running job refused" "$("$DEVBOX" job rm 110000 2>&1 || true)" "is running"
+touch .devbox/logs/proj-job-20261028-090000.log .devbox/logs/proj-job-20261028-090000.stopped
+: > "$STUB_LOG"; "$DEVBOX" job rm 090000 >/dev/null || fail "rm"
+has "rm: removes the container" "$(cat "$STUB_LOG")" "docker rm proj-job-20261028-090000"
+[ ! -e .devbox/logs/proj-job-20261028-090000.log ] && [ ! -e .devbox/logs/proj-job-20261028-090000.stopped ] \
+  && ok "rm: removes the log and stop mark" || fail "rm: removes the log and stop mark"
+eq "rm: gone from jobs" "$("$DEVBOX" jobs | grep -c 20261028-090000 || true)" 0
+touch .devbox/logs/proj-job-20261026-070000.log
+"$DEVBOX" job rm 070000 >/dev/null && [ ! -e .devbox/logs/proj-job-20261026-070000.log ] \
+  && ok "rm: pruned job, only its log" || fail "rm: pruned job, only its log"
+has "rm needs an ID" "$("$DEVBOX" job rm 2>&1 || true)" "job rm ID"
 
 # Telegram notice: a local stub of the Bot API records each sendMessage; thread 99 is "deleted".
 cat > "$T/tgapi.py" <<'PY'

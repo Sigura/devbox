@@ -6,10 +6,18 @@ its first start ([Project env](env.md)).
 The output goes to `.devbox/logs/<job>.log` (same path inside and out).
 ```bash
 devbox job --gpus device=1 -- python train.py --epochs 50   # GPU 1 only; GPUS stays for Claude
-devbox jobs                                                 # name, running / exit N, started, ran, GPUs, log
+devbox jobs                                                 # name, running / exit N, started, ran, GPUs, log, command
+devbox jobs --running                                       # only the running ones
 devbox job logs -f 101500                                   # follow until it ends (ID: timestamp suffix or name)
+devbox job attach                                           # = logs -f on the newest; Ctrl+C detaches, the job goes on
+devbox job logs -n 100 101500                               # the last 100 lines
+devbox job sh 101500 -- nvidia-smi                          # a command (or, without --, a shell) inside a running job
 devbox job stop 101500                                      # SIGTERM, SIGKILL after 30 s
+devbox job restart 101500                                   # the same command and GPUs as a new job (stops it first)
+devbox job rm 101500                                        # a finished job's container and log
 ```
+`restart` needs the job's container (not one `devbox prune` removed) started by this devbox
+version or later, which keeps the exact command.
 `--gpus` takes what docker takes (`all`, `none`, a count, `device=1`, `device=0,1`) and overrides
 `GPUS` for that job only. `devbox prune` removes finished job containers; their logs stay, and
 `devbox jobs` still lists them as `removed`.

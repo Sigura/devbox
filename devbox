@@ -77,9 +77,15 @@
 #                                                   built into the project's image on the next up/restart
 #   devbox [-s NAME] job [--gpus G] -- CMD...       full run in its own container: same env/mounts/GPU, no Claude;
 #                                                   --gpus overrides GPUS for this job (device=1, device=0,1, none)
-#   devbox jobs                                     this project's jobs: state/exit code, started, run time, GPUs, log
-#   devbox job logs [-f] [ID] | stop ID             a job's log (-f: until it ends) / stop it; ID = name or its
-#                                                   timestamp suffix, none = newest. A finished job posts to Telegram
+#   devbox jobs [--running]                         this project's jobs: state/exit code, started, run time, GPUs,
+#                                                   log, command; --running: only those still running
+#   devbox job logs [-f] [-n N] [ID] | attach [ID]  a job's log (-f: until it ends; -n: last N lines) / attach =
+#                                                   logs -f (Ctrl+C detaches, the job goes on)
+#   devbox job sh [ID] [-- CMD...]                  a shell (or CMD) inside a running job, e.g. -- nvidia-smi
+#   devbox job stop ID | restart ID | rm ID         stop it / run its command again on its GPUs (stops it first
+#                                                   if running) / remove a finished one's container and log.
+#                                                   ID = name or its timestamp suffix, none = newest.
+#                                                   A finished job posts to Telegram
 #   devbox serve NAME [--port N]... [--gpus G] -- CMD...   a long-running service in its own container
 #                                                   (like a job), ports on localhost, restarted by Docker until
 #                                                   stopped (also after a reboot); no Telegram notice
@@ -605,11 +611,15 @@ case "$cmd" in
     echo "devbox: job-$ts started, log: $log" ;;
   restart) docker rm -f "$NAME" >/dev/null 2>&1 || true; gh_stop "$NAME"; RESUME="${RESUME:---continue}"; up ;;
   job)     case "${1:-}" in
-             logs) shift; job_logs "$@" ;;
-             stop) shift; job_stop "$@" ;;
+             logs)    shift; job_logs "$@" ;;
+             attach)  shift; job_logs -f "$@" ;;
+             sh)      shift; job_sh "$@" ;;
+             stop)    shift; job_stop "$@" ;;
+             restart) shift; job_restart "$@" ;;
+             rm)      shift; job_rm "$@" ;;
              *)    job "$@" ;;
            esac ;;
-  jobs)    jobs_ls ;;
+  jobs)    jobs_ls "$@" ;;
   serve)   case "${1:-ls}" in
              ls)   serve_ls ;;
              logs) shift; serve_logs "$@" ;;
