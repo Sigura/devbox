@@ -78,7 +78,7 @@ JOB_INSPECT='{{.State.Status}}|{{.State.ExitCode}}|{{.State.OOMKilled}}|{{.State
 job_info() {
   local st="" code oom start end
   J_RAN="" J_GPUS=""
-  IFS='|' read -r st code oom start end J_GPUS _ < <(docker inspect -f "$JOB_INSPECT" "$1" 2>/dev/null) || true
+  IFS='|' read -r st code oom start end J_GPUS _ < <(docker inspect -f "$JOB_INSPECT" "$1" 2>/dev/null) || st=""
   # Gone, or being removed by job_end (empty or "removing"): the .state it leaves tells the rest.
   if [ "$st" = running ] || [ "$st" = exited ]; then
     [ "$J_GPUS" != "<no value>" ] || J_GPUS=""
