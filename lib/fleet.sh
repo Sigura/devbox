@@ -102,8 +102,9 @@ ls_boxes() {
   local cur c img state; cur="$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null || true)"
   printf '%-36s %-11s %-9s %s\n' CONTAINER STATE IMAGE PROJECT
   for c in $(all_boxes) $(all_jobs) $(all_serves); do
-    img="$(docker inspect -f '{{.Image}}' "$c")"
-    state="$(docker inspect -f '{{.State.Status}}{{if eq .State.Status "exited"}}({{.State.ExitCode}}){{end}}' "$c")"
+    # A job's watcher may remove it while this runs.
+    img="$(docker inspect -f '{{.Image}}' "$c" 2>/dev/null)" || continue
+    state="$(docker inspect -f '{{.State.Status}}{{if eq .State.Status "exited"}}({{.State.ExitCode}}){{end}}' "$c" 2>/dev/null)" || continue
     printf '%-36s %-11s %-9s %s\n' "$c" "$state" "$(image_current "$img" "$cur" && echo current || echo OUTDATED)" \
       "$(label "$c" devbox.project)"
   done

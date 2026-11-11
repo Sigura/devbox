@@ -19,7 +19,7 @@ case "$1" in
   inspect)
     [ -f "$f" ] || exit 1
     case "${3:-}" in
-      *State.Status*)      cat "$f" ;;
+      *State.Status*)      read -r a b c d e < "$f"; echo "$a|$b|$c|$d|$e|$(cat "$f.gpus" 2>/dev/null)|$STUB_PROJ" ;;
       *State.Running*)     [ "$(cut -d' ' -f1 "$f")" = running ] && echo true || echo false ;;
       *devbox.job.gpus*)   cat "$f.gpus" 2>/dev/null || echo '<no value>' ;;
       *devbox.project*)    echo "$STUB_PROJ" ;;
@@ -176,7 +176,7 @@ echo "exited 0 false 2026-10-28T09:00:00Z 2026-10-28T09:00:42Z" > "$T/st/proj-jo
 touch .devbox/logs/proj-job-20261028-090000.{log,stopped,cmd,state}
 : > "$STUB_LOG"; "$DEVBOX" job rm 090000 >/dev/null || fail "rm"
 has "rm: removes the container" "$(cat "$STUB_LOG")" "docker rm proj-job-20261028-090000"
-eq "rm: removes the log, stop mark, words and end" "$(ls .devbox/logs | grep -c 20261028-090000 || true)" 0
+eq "rm: removes the log, stop mark, words and end" "$(compgen -G '.devbox/logs/*20261028-090000*' | wc -l)" 0
 eq "rm: gone from jobs" "$("$DEVBOX" jobs | grep -c 20261028-090000 || true)" 0
 touch .devbox/logs/proj-job-20261026-070000.log
 "$DEVBOX" job rm 070000 >/dev/null && [ ! -e .devbox/logs/proj-job-20261026-070000.log ] \

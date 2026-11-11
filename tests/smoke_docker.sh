@@ -149,7 +149,7 @@ ux tmux has-session -t claude 2>/dev/null && ok "stop + up restarts" || fail "st
 # container and keeps how it ended next to the log. job_done waits for that and prints the job's name.
 job_done() {
   local j; j="$(grep -o 'smokeproj-job-[0-9-]*[0-9]' <<<"$1" | head -1)"
-  for _ in $(seq 120); do [ -f "$proj/.devbox/logs/$j.state" ] && break; sleep 1; done
+  for _ in $(seq 120); do [ -f "$proj/.devbox/logs/$j.state" ] && ! docker inspect "$j" >/dev/null 2>&1 && break; sleep 1; done
   echo "$j"
 }
 j="$(job_done "$("$DEVBOX" job -- sh -c 'id -un; touch "$1/job-ran"; exit 3' _ "$proj")")"

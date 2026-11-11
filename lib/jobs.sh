@@ -69,15 +69,17 @@ dur() {
   else printf '%dd%02dh\n' $((s / 86400)) $((s % 86400 / 3600)); fi
 }
 
+# A job container's state and labels in one call: the watcher may remove it between two.
+JOB_INSPECT='{{.State.Status}}|{{.State.ExitCode}}|{{.State.OOMKilled}}|{{.State.StartedAt}}|{{.State.FinishedAt}}|{{index .Config.Labels "devbox.job.gpus"}}|{{index .Config.Labels "devbox.project"}}'
+
 # Sets J_STATE (running, exit N, removed…), J_RAN (how long it ran or has been running) and J_GPUS for job $1:
 # from its container, or once that is gone from the .state job_end left (the container can write it,
 # so only numbers are taken from it).
 job_info() {
   local st code oom start end
   J_RAN="" J_GPUS=""
-  if read -r st code oom start end < <(docker inspect -f \
-    '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}} {{.State.StartedAt}} {{.State.FinishedAt}}' "$1" 2>/dev/null); then
-    J_GPUS="$(label "$1" devbox.job.gpus)"; [ "$J_GPUS" != "<no value>" ] || J_GPUS=""
+  if IFS='|' read -r st code oom start end J_GPUS _ < <(docker inspect -f "$JOB_INSPECT" "$1" 2>/dev/null); then
+    [ "$J_GPUS" != "<no value>" ] || J_GPUS=""
     case "$st" in
       running) start="$(date -d "$start" +%s)"; end="$(date +%s)" ;;
       exited)  start="$(date -d "$start" +%s)"; end="$(date -d "$end" +%s)" ;;
@@ -114,12 +116,10 @@ job_cmd() {
 # its container is removed. Anything not finished (running, starting) is left alone.
 job_end() {
   local st code oom start end gpus dir
-  read -r st code oom start end < <(docker inspect -f \
-    '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}} {{.State.StartedAt}} {{.State.FinishedAt}}' "$1" 2>/dev/null) \
-    || return 0
+  IFS='|' read -r st code oom start end gpus dir < <(docker inspect -f "$JOB_INSPECT" "$1" 2>/dev/null) || return 0
   [ "$st" = exited ] || return 0
-  dir="$(label "$1" devbox.project)/.devbox/logs"
-  gpus="$(label "$1" devbox.job.gpus)"; [ -n "$gpus" ] && [ "$gpus" != "<no value>" ] || gpus=-
+  dir="$dir/.devbox/logs"
+  [ -n "$gpus" ] && [ "$gpus" != "<no value>" ] || gpus=-
   if [ -d "$dir" ]; then
     printf '%s %s %s %s %s\n' "$code" "$oom" "$(date -d "$start" +%s)" "$(date -d "$end" +%s)" "$gpus" > "$dir/$1.state"
   fi
