@@ -76,20 +76,19 @@ JOB_INSPECT='{{.State.Status}}|{{.State.ExitCode}}|{{.State.OOMKilled}}|{{.State
 # from its container, or once that is gone from the .state job_end left (the container can write it,
 # so only numbers are taken from it).
 job_info() {
-  local st code oom start end
+  local st="" code oom start end
   J_RAN="" J_GPUS=""
-  if IFS='|' read -r st code oom start end J_GPUS _ < <(docker inspect -f "$JOB_INSPECT" "$1" 2>/dev/null); then
+  IFS='|' read -r st code oom start end J_GPUS _ < <(docker inspect -f "$JOB_INSPECT" "$1" 2>/dev/null) || true
+  # Gone, or being removed by job_end (empty or "removing"): the .state it leaves tells the rest.
+  if [ "$st" = running ] || [ "$st" = exited ]; then
     [ "$J_GPUS" != "<no value>" ] || J_GPUS=""
-    case "$st" in
-      running) start="$(date -d "$start" +%s)"; end="$(date +%s)" ;;
-      exited)  start="$(date -d "$start" +%s)"; end="$(date -d "$end" +%s)" ;;
-      *)       J_STATE="$st"; return 0 ;;
-    esac
+    start="$(date -d "$start" +%s)"
+    if [ "$st" = running ]; then end="$(date +%s)"; else end="$(date -d "$end" +%s)"; fi
   elif [ -f "$PROJECT/.devbox/logs/$1.state" ] && read -r code oom start end J_GPUS < "$PROJECT/.devbox/logs/$1.state" \
     && [[ $code =~ ^[0-9]+$ && $start =~ ^[0-9]+$ && $end =~ ^[0-9]+$ ]]; then
     st=exited; [ "$J_GPUS" != - ] || J_GPUS=""
   else
-    J_STATE=removed; return 0
+    J_STATE="${st:-removed}"; J_GPUS=""; return 0
   fi
   J_STATE="$st"
   if [ "$st" = exited ]; then
@@ -123,7 +122,9 @@ job_end() {
   if [ -d "$dir" ]; then
     printf '%s %s %s %s %s\n' "$code" "$oom" "$(date -d "$start" +%s)" "$(date -d "$end" +%s)" "$gpus" > "$dir/$1.state"
   fi
-  docker rm "$1" >/dev/null 2>&1 || ! docker inspect "$1" >/dev/null 2>&1   # gone already: another job_end
+  # Fails when the other job_end (watcher or job stop) got there first: then it is gone or going.
+  docker rm "$1" >/dev/null 2>&1 \
+    || [[ $(docker inspect -f '{{.State.Status}}' "$1" 2>/dev/null) =~ ^(removing)?$ ]]
 }
 
 # Finished jobs of this project whose watcher didn't remove them (a reboot, a killed watcher).
