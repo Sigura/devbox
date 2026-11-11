@@ -201,7 +201,7 @@ prune_images() {
 prune() {
   local c
   for c in $(stopped_boxes); do docker rm "$c" >/dev/null && echo "devbox: removed stopped $c"; done
-  for c in $(finished_jobs); do docker rm "$c" >/dev/null && echo "devbox: removed finished job $c"; done
+  for c in $(finished_jobs); do job_end "$c" && echo "devbox: removed finished job $c"; done
   prune_stale
   [ "$ALL" = 1 ] || return 0
   prune_images

@@ -8,7 +8,7 @@ unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy
 mkdir -p "$T/bin" "$T/proj/.devbox/logs" "$T/st" "$T/conda"; (cd "$T/proj" && git init -q)
 P="$(readlink -f "$T/proj")"
 export STUB_LOG="$T/docker.log" STUB_ST="$T/st" STUB_PROJ="$P"
-# Each job is a file in $STUB_ST: "status exitcode oomkilled started finished", plus .cmd and .gpus labels.
+# Each job is a file in $STUB_ST: "status exitcode oomkilled started finished", plus its .gpus label.
 cat > "$T/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "docker $*" >> "$STUB_LOG"
@@ -22,8 +22,7 @@ case "$1" in
       *State.Status*)      cat "$f" ;;
       *State.Running*)     [ "$(cut -d' ' -f1 "$f")" = running ] && echo true || echo false ;;
       *devbox.job.gpus*)   cat "$f.gpus" 2>/dev/null || echo '<no value>' ;;
-      *devbox.job.cmd*)    cat "$f.cmd" 2>/dev/null || echo '<no value>' ;;
-      *devbox.job.argv*)   cat "$f.argv" 2>/dev/null || echo '<no value>' ;;
+      *devbox.project*)    echo "$STUB_PROJ" ;;
     esac ;;
   run) n="$(sed -n 's/.*--name \([^ ]*\) .*--label devbox.job=1.*/\1/p' <<<"$*")"
        [ -z "$n" ] || { echo "running 0 false $(date -u +%Y-%m-%dT%H:%M:%SZ) 0001-01-01T00:00:00Z" > "$STUB_ST/$n"; touch "$STUB_ST/$n.new"; } ;;
@@ -32,7 +31,8 @@ case "$1" in
         for _ in $(seq 30); do [ -f "$f.new" ] && [ "$(cut -d' ' -f1 "$f")" = running ] || break; sleep 0.1; done
         cut -d' ' -f2 "$f" ;;
   rm) rm -f "$f" ;;
-  stop) sed -i "s/^running 0/exited ${STUB_STOP_CODE:-1}/" "$f" ;;   # what a command exits with varies
+  stop) read -r _ _ oom start _ < "$f"   # what a command exits with varies
+        echo "exited ${STUB_STOP_CODE:-1} $oom $start $(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$f" ;;
   logs) [ -z "${STUB_HANG:-}" ] || [ "${2:-}" != -f ] || { trap '' INT; exec sleep 30; }
         echo "from docker logs" ;;
 esac
@@ -48,8 +48,8 @@ run_line() { grep -- '--label devbox.job=1' "$STUB_LOG" | tail -1; }
 has "--gpus overrides GPUS" "$(run_line)" "--gpus device=1 "
 eq "--gpus: only one" "$(run_line | grep -o -- '--gpus' | wc -l)" 1
 has "gpus label" "$(run_line)" "--label devbox.job.gpus=device=1 "
-has "command label" "$(run_line)" "--label devbox.job.cmd=python train.py --lr 1e-3 "
-has "exact command label" "$(run_line)" "--label devbox.job.argv=python train.py --lr 1e-3  "
+j="$(grep -o 'proj-job-[0-9-]*' <<<"$out" | head -1)"
+eq "command kept word by word" "$(tr '\0' '|' < ".devbox/logs/$j.cmd")" "python|train.py|--lr|1e-3|"
 has "says which GPUs" "$out" "(GPUs device=1)"
 has "points at job logs -f" "$out" "devbox job logs -f 20"
 : > "$STUB_LOG"; "$DEVBOX" job --gpus device=0,1 -- true >/dev/null 2>&1
@@ -70,13 +70,12 @@ has "same second: logs -f ID with the suffix" "$out" "devbox job logs -f 20"
 rm -f .devbox/logs/*.log
 has "bad --gpus refused" "$("$DEVBOX" job --gpus 'all;rm' -- true 2>&1 || true)" "--gpus takes"
 has "--gpus needs a command" "$("$DEVBOX" job --gpus 1 2>&1 || true)" "job [--gpus G] -- CMD"
-[ ! -e .devbox/logs/notify.log ] && ok "no Telegram: no watcher" || fail "no Telegram: no watcher"
 
 # Four jobs: one failed, one running, one killed for memory, one whose container prune removed.
 rm -f .devbox/logs/* "$T"/st/*
 ago="$(date -u -d '-125 sec' +%Y-%m-%dT%H:%M:%SZ)"
 echo "exited 3 false 2026-10-29T10:00:00.5Z 2026-10-29T11:23:00Z" > "$T/st/proj-job-20261029-100000"
-echo "python train.py" > "$T/st/proj-job-20261029-100000.cmd"; echo "device=1" > "$T/st/proj-job-20261029-100000.gpus"
+printf '%s\0' python train.py > .devbox/logs/proj-job-20261029-100000.cmd; echo "device=1" > "$T/st/proj-job-20261029-100000.gpus"
 echo "running 0 false $ago 0001-01-01T00:00:00Z" > "$T/st/proj-job-20261029-110000"
 echo "exited 137 true 2026-10-28T09:00:00Z 2026-10-28T09:00:42Z" > "$T/st/proj-job-20261028-090000"
 for j in proj-job-20261029-100000 proj-job-20261029-110000 proj-job-20261027-080000; do
@@ -98,6 +97,11 @@ has "jobs: running for" "$(grep 110000 <<<"$out")" "2m0"
 has "jobs: out of memory" "$(grep 090000 <<<"$out")" "exit 137 (out of memory)"
 has "jobs: pruned one from its log" "$(grep 080000 <<<"$out")" "removed"
 has "jobs: command" "$(grep 100000 <<<"$out")" "python train.py"
+[ ! -e "$T/st/proj-job-20261029-100000" ] && [ ! -e "$T/st/proj-job-20261028-090000" ] \
+  && ok "jobs: finished containers removed" || fail "jobs: finished containers removed"
+[ -e "$T/st/proj-job-20261029-110000" ] && ok "jobs: running one kept" || fail "jobs: running one kept"
+eq "jobs: how it ended kept" "$(cat .devbox/logs/proj-job-20261028-090000.state)" "137 true 1793178000 1793178042 -"
+has "jobs: removed, still listed as it ended" "$("$DEVBOX" jobs | grep 090000)" "exit 137 (out of memory)"
 eq "jobs --running: only running" "$("$DEVBOX" jobs --running | awk 'NR > 1 {print $1}')" "proj-job-20261029-110000"
 has "jobs: bad option" "$("$DEVBOX" jobs --nope 2>&1 || true)" "unknown option --nope"
 eq "jobs: devbox run logs are not jobs" "$(grep -c stray <<<"$out" || true)" 0
@@ -109,6 +113,8 @@ has "logs by name" "$("$DEVBOX" job logs proj-job-20261027-080000)" "line 1 of p
 has "logs: newest by default" "$("$DEVBOX" job logs)" "line 1 of proj-job-20261029-110000"
 has "ambiguous id" "$("$DEVBOX" job logs 0000 2>&1 || true)" "matches"
 has "unknown id" "$("$DEVBOX" job logs 999 2>&1 || true)" "no job '999'"
+# A log-less job whose container is still there (devbox jobs removed the one above).
+echo "exited 137 true 2026-10-28T09:00:00Z 2026-10-28T09:00:42Z" > "$T/st/proj-job-20261028-090000"
 has "no log file: docker logs" "$("$DEVBOX" job logs 090000)" "from docker logs"
 out="$("$DEVBOX" job logs -f 110000 2>&1)"
 has "logs -f prints the log" "$out" "line 30 of proj-job-20261029-110000"
@@ -141,22 +147,23 @@ has "sh: finished job refused" "$("$DEVBOX" job sh 100000 2>&1 || true)" "is not
 has "stop: docker stop with grace" "$(cat "$STUB_LOG")" "docker stop -t 30 proj-job-20261029-110000"
 has "stop: reports, whatever the exit code" "$out" "stopped proj-job-20261029-110000 (exit 1 (stopped)"
 has "jobs: stopped stays stopped" "$("$DEVBOX" jobs | grep 110000)" "exit 1 (stopped)"
+[ ! -e "$T/st/proj-job-20261029-110000" ] && ok "stop: container removed" || fail "stop: container removed"
 has "stop: finished job left alone" "$("$DEVBOX" job stop 100000)" "is not running (exit 3)"
 has "stop needs an ID" "$("$DEVBOX" job stop 2>&1 || true)" "job stop ID"
 
 # job restart: the exact words and GPUs again, as a new job; a running one stopped first.
-printf '%s' "python train.py --name 'a b' \\\$HOME " > "$T/st/proj-job-20261029-100000.argv"
+printf '%s\0' python train.py --name 'a b' '$HOME' > .devbox/logs/proj-job-20261029-100000.cmd
 : > "$STUB_LOG"; out="$("$DEVBOX" job restart 100000 2>&1)" || fail "restart: $out"
-has "restart: same words" "$(run_line)" '--label devbox.job.argv=python train.py --name a\ b \$HOME  '
+j="$(grep -o 'proj-job-[0-9-]*' <<<"$out" | head -1)"
+eq "restart: same words" "$(tr '\0' '|' < ".devbox/logs/$j.cmd")" 'python|train.py|--name|a b|$HOME|'
 has "restart: runs them" "$(run_line)" 'bash -lc set -o pipefail; python train.py --name a\ b \$HOME  2>&1'
 has "restart: same GPUs" "$(run_line)" "--gpus device=1 "
 has "restart: a new job" "$out" "started"
 echo "running 0 false $ago 0001-01-01T00:00:00Z" > "$T/st/proj-job-20261029-110000"
-printf '%s' "python b.py " > "$T/st/proj-job-20261029-110000.argv"
+printf '%s\0' python b.py > .devbox/logs/proj-job-20261029-110000.cmd
 : > "$STUB_LOG"; out="$("$DEVBOX" job restart 110000 2>&1)" || fail "restart running: $out"
 has "restart: stops a running one first" "$(cat "$STUB_LOG")" "docker stop -t 30 proj-job-20261029-110000"
-has "restart: then starts it again" "$(run_line)" "--label devbox.job.argv=python b.py  "
-has "restart: removed job refused" "$("$DEVBOX" job restart 080000 2>&1 || true)" "container is gone"
+has "restart: then starts it again" "$(run_line)" 'bash -lc set -o pipefail; python b.py  2>&1'
 has "restart: no exact command refused" "$("$DEVBOX" job restart 090000 2>&1 || true)" "older devbox"
 has "restart needs an ID" "$("$DEVBOX" job restart 2>&1 || true)" "job restart ID"
 
@@ -164,11 +171,12 @@ has "restart needs an ID" "$("$DEVBOX" job restart 2>&1 || true)" "job restart I
 "$DEVBOX" job stop 110000 >/dev/null
 echo "running 0 false $ago 0001-01-01T00:00:00Z" > "$T/st/proj-job-20261029-110000"
 has "rm: running job refused" "$("$DEVBOX" job rm 110000 2>&1 || true)" "is running"
-touch .devbox/logs/proj-job-20261028-090000.log .devbox/logs/proj-job-20261028-090000.stopped
+# One whose watcher didn't remove it (devbox jobs would).
+echo "exited 0 false 2026-10-28T09:00:00Z 2026-10-28T09:00:42Z" > "$T/st/proj-job-20261028-090000"
+touch .devbox/logs/proj-job-20261028-090000.{log,stopped,cmd,state}
 : > "$STUB_LOG"; "$DEVBOX" job rm 090000 >/dev/null || fail "rm"
 has "rm: removes the container" "$(cat "$STUB_LOG")" "docker rm proj-job-20261028-090000"
-[ ! -e .devbox/logs/proj-job-20261028-090000.log ] && [ ! -e .devbox/logs/proj-job-20261028-090000.stopped ] \
-  && ok "rm: removes the log and stop mark" || fail "rm: removes the log and stop mark"
+eq "rm: removes the log, stop mark, words and end" "$(ls .devbox/logs | grep -c 20261028-090000 || true)" 0
 eq "rm: gone from jobs" "$("$DEVBOX" jobs | grep -c 20261028-090000 || true)" 0
 touch .devbox/logs/proj-job-20261026-070000.log
 "$DEVBOX" job rm 070000 >/dev/null && [ ! -e .devbox/logs/proj-job-20261026-070000.log ] \
@@ -202,7 +210,9 @@ echo '{"dmPolicy": "allowlist", "allowFrom": ["111", "222"]}' > "$tg/access.json
 printf '{"111": {"%s": 7, "/other": 8}, "222": {"/other": 9}}\n' "$P" > "$tg/topics.json"
 sent() { python3 -c 'import json,sys; [print(json.dumps(json.loads(l), ensure_ascii=False)) for l in open(sys.argv[1])]' "$T/sent.jsonl" 2>/dev/null; }
 
-: > "$T/sent.jsonl"; "$DEVBOX" _job-notify proj-job-20261029-100000 >/dev/null || fail "_job-notify"
+finished() { echo "exited 3 false 2026-10-29T10:00:00.5Z 2026-10-29T11:23:00Z" > "$T/st/proj-job-20261029-100000"; }
+finished; : > "$T/sent.jsonl"; "$DEVBOX" _job-notify proj-job-20261029-100000 >/dev/null || fail "_job-notify"
+[ ! -e "$T/st/proj-job-20261029-100000" ] && ok "notify: container removed" || fail "notify: container removed"
 msgs="$(sent)"
 eq "one message per paired chat" "$(wc -l <<<"$msgs")" 2
 has "token in the API path" "$msgs" '"path": "/bot123:abc/sendMessage"'
@@ -218,7 +228,7 @@ has "notice: progress bar split, colours gone" "$text" $'50%\ndone'
 eq "notice: no escape codes" "$(grep -c $'\033' <<<"$text" || true)" 0
 
 printf '{"111": {"%s": 99}}\n' "$P" > "$tg/topics.json"
-: > "$T/sent.jsonl"; "$DEVBOX" _job-notify proj-job-20261029-100000 >/dev/null || fail "_job-notify, deleted topic"
+finished; : > "$T/sent.jsonl"; "$DEVBOX" _job-notify proj-job-20261029-100000 >/dev/null || fail "_job-notify, deleted topic"
 eq "deleted topic: tried, then the chat itself" "$(grep '"chat_id": "111"' "$T/sent.jsonl" | python3 -c 'import json,sys; print(" ".join(str(json.loads(l).get("message_thread_id")) for l in sys.stdin))')" "99 None"
 rm "$tg/topics.json"
 : > "$T/sent.jsonl"; "$DEVBOX" _job-notify proj-job-20261027-080000 >/dev/null 2>&1 \
@@ -232,7 +242,12 @@ echo "exited 0 false 2026-10-29T10:00:00Z 2026-10-29T10:00:42Z" > "$T/st/$j"
 for _ in $(seq 50); do [ "$(wc -l < "$T/sent.jsonl")" -ge 2 ] && break; sleep 0.1; done
 has "watcher posts when the job ends" "$(sent)" "✅ $j: exit 0 after 42s"
 has "watcher logs it" "$(cat .devbox/logs/notify.log 2>/dev/null)" "$j: exit 0, posted to Telegram"
+[ ! -e "$T/st/$j" ] && ok "watcher removes the container" || fail "watcher removes the container"
+eq "watcher keeps how it ended" "$(cut -d' ' -f1,2 ".devbox/logs/$j.state")" "0 false"
 echo 'JOB_NOTIFY=off' >> .devbox.conf
-: > "$T/sent.jsonl"; rm -f .devbox/logs/notify.log; "$DEVBOX" job -- true >/dev/null 2>&1; sleep 0.5
-[ ! -e .devbox/logs/notify.log ] && ok "JOB_NOTIFY=off: no watcher" || fail "JOB_NOTIFY=off: no watcher"
+: > "$T/sent.jsonl"; out="$("$DEVBOX" job -- true 2>&1)"; j="$(grep -o 'proj-job-[0-9-]*' <<<"$out" | head -1)"
+echo "exited 0 false 2026-10-29T10:00:00Z 2026-10-29T10:00:42Z" > "$T/st/$j"
+for _ in $(seq 50); do [ -e "$T/st/$j" ] || break; sleep 0.1; done
+[ ! -e "$T/st/$j" ] && ok "JOB_NOTIFY=off: container still removed" || fail "JOB_NOTIFY=off: container still removed"
+eq "JOB_NOTIFY=off: no message" "$(wc -l < "$T/sent.jsonl")" 0
 done_

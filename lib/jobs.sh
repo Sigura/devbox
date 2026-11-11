@@ -3,6 +3,7 @@
 
 # Full-size run in its own container: same image, env, mounts and GPU as Claude's, but no Claude,
 # conda read-only, output only to the project and RW_MOUNTS. Listed by `devbox jobs` and `devbox ls`.
+# The container goes when the job ends; its log, words (.cmd) and end (.state) stay in .devbox/logs.
 # --gpus G overrides GPUS for this job only: all, none, a count, device=1, device=0,1.
 job() {
   local gpus=""
@@ -23,24 +24,26 @@ job() {
   fi
   need_image; need_box_image
   conda_need
+  jobs_reap
   local ts jname log n=1; ts="$(date +%Y%m%d-%H%M%S)"; jname="$NAME-job-$ts"
   # Two jobs in the same second: -2, -3, …
   while docker inspect "$jname" >/dev/null 2>&1 || [ -e "$PROJECT/.devbox/logs/$jname.log" ]; do
     n=$((n + 1)); jname="$NAME-job-$ts-$n"
   done
   log="$PROJECT/.devbox/logs/$jname.log"; mkdir -p "$(dirname "$log")"
-  local a=(run -d --name "$jname" --hostname "$jname" --label devbox.job=1
-    --label devbox.job.cmd="$*" --label devbox.job.argv="$(printf '%q ' "$@")" --label devbox.job.gpus="$GPUS")
+  local a=(run -d --name "$jname" --hostname "$jname" --label devbox.job=1 --label devbox.job.gpus="$GPUS")
   box_args job "$jname"
   run_box "$jname" "${a[@]}" "$BOX_IMAGE" bash -lc "set -o pipefail; $(printf '%q ' "$@") 2>&1 | tee $(printf '%q' "$log")"
+  printf '%s\0' "$@" > "${log%.log}.cmd"
   echo "devbox: $jname started${gpus:+ (GPUs $GPUS)}, log: $log (devbox jobs; devbox job logs -f ${jname##*-job-})"
   job_watch "$jname"
 }
 
-# This project's jobs, oldest first: their containers, and the logs of those `devbox prune` removed.
+# This project's jobs, oldest first: their containers, and the logs and ends of those already removed.
 job_names() {
   { docker ps -a --filter label=devbox.job=1 --filter "label=devbox.project=$PROJECT" --format '{{.Names}}'
-    find "$PROJECT/.devbox/logs" -maxdepth 1 -name '*-job-*.log' -printf '%f\n' 2>/dev/null | sed 's/\.log$//' || true
+    find "$PROJECT/.devbox/logs" -maxdepth 1 \( -name '*-job-*.log' -o -name '*-job-*.state' \) -printf '%f\n' 2>/dev/null \
+      | sed 's/\.\(log\|state\)$//' || true
   } | awk 'NF && !seen[$0]++ {n = split($0, p, "-job-"); print p[n], $0}' | sort | cut -d' ' -f2
 }
 
@@ -66,26 +69,69 @@ dur() {
   else printf '%dd%02dh\n' $((s / 86400)) $((s % 86400 / 3600)); fi
 }
 
-# Sets J_STATE (running, exit N, removed…), J_RAN (how long it ran or has been running) and J_GPUS for job $1.
+# Sets J_STATE (running, exit N, removed…), J_RAN (how long it ran or has been running) and J_GPUS for job $1:
+# from its container, or once that is gone from the .state job_end left (the container can write it,
+# so only numbers are taken from it).
 job_info() {
-  local code oom start end
+  local st code oom start end
   J_RAN="" J_GPUS=""
-  read -r J_STATE code oom start end < <(docker inspect -f \
+  if read -r st code oom start end < <(docker inspect -f \
+    '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}} {{.State.StartedAt}} {{.State.FinishedAt}}' "$1" 2>/dev/null); then
+    J_GPUS="$(label "$1" devbox.job.gpus)"; [ "$J_GPUS" != "<no value>" ] || J_GPUS=""
+    case "$st" in
+      running) start="$(date -d "$start" +%s)"; end="$(date +%s)" ;;
+      exited)  start="$(date -d "$start" +%s)"; end="$(date -d "$end" +%s)" ;;
+      *)       J_STATE="$st"; return 0 ;;
+    esac
+  elif [ -f "$PROJECT/.devbox/logs/$1.state" ] && read -r code oom start end J_GPUS < "$PROJECT/.devbox/logs/$1.state" \
+    && [[ $code =~ ^[0-9]+$ && $start =~ ^[0-9]+$ && $end =~ ^[0-9]+$ ]]; then
+    st=exited; [ "$J_GPUS" != - ] || J_GPUS=""
+  else
+    J_STATE=removed; return 0
+  fi
+  J_STATE="$st"
+  if [ "$st" = exited ]; then
+    J_STATE="exit $code"
+    # The exit code of a stopped job is the command's (143, 1, …); `job stop` leaves a mark.
+    [ -f "$PROJECT/.devbox/logs/$1.stopped" ] && code=143
+    case "$code" in
+      143) J_STATE+=" (stopped)" ;;
+      137) if [ "$oom" = true ]; then J_STATE+=" (out of memory)"; else J_STATE+=" (killed)"; fi ;;
+    esac
+  fi
+  J_RAN="$(dur $((end - start)))"
+}
+
+# Job $1's command as one line, from the words `devbox job` kept.
+job_cmd() {
+  local w=() f="$PROJECT/.devbox/logs/$1.cmd"
+  [ -f "$f" ] || return 0
+  mapfile -d '' -t w < "$f"
+  echo "${w[*]}"
+}
+
+# A finished job: how it ended goes into .state next to its log (whichever project it is), then
+# its container is removed. Anything not finished (running, starting) is left alone.
+job_end() {
+  local st code oom start end gpus dir
+  read -r st code oom start end < <(docker inspect -f \
     '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}} {{.State.StartedAt}} {{.State.FinishedAt}}' "$1" 2>/dev/null) \
-    || { J_STATE=removed; return 0; }
-  J_GPUS="$(label "$1" devbox.job.gpus)"; [ "$J_GPUS" != "<no value>" ] || J_GPUS=""
-  case "$J_STATE" in
-    running) end="$(date +%s)" ;;
-    exited)  end="$(date -d "$end" +%s)"; J_STATE="exit $code"
-             # The exit code of a stopped job is the command's (143, 1, …); `job stop` leaves a mark.
-             [ -f "$PROJECT/.devbox/logs/$1.stopped" ] && code=143
-             case "$code" in
-               143) J_STATE+=" (stopped)" ;;
-               137) if [ "$oom" = true ]; then J_STATE+=" (out of memory)"; else J_STATE+=" (killed)"; fi ;;
-             esac ;;
-    *)       return 0 ;;
-  esac
-  J_RAN="$(dur $((end - $(date -d "$start" +%s))))"
+    || return 0
+  [ "$st" = exited ] || return 0
+  dir="$(label "$1" devbox.project)/.devbox/logs"
+  gpus="$(label "$1" devbox.job.gpus)"; [ -n "$gpus" ] && [ "$gpus" != "<no value>" ] || gpus=-
+  if [ -d "$dir" ]; then
+    printf '%s %s %s %s %s\n' "$code" "$oom" "$(date -d "$start" +%s)" "$(date -d "$end" +%s)" "$gpus" > "$dir/$1.state"
+  fi
+  docker rm "$1" >/dev/null 2>&1 || ! docker inspect "$1" >/dev/null 2>&1   # gone already: another job_end
+}
+
+# Finished jobs of this project whose watcher didn't remove them (a reboot, a killed watcher).
+jobs_reap() {
+  local c
+  for c in $(docker ps -a --filter label=devbox.job=1 --filter "label=devbox.project=$PROJECT" --filter status=exited --format '{{.Names}}'); do
+    job_end "$c"
+  done
 }
 
 jobs_ls() {
@@ -95,14 +141,15 @@ jobs_ls() {
     -r|--running) running=1 ;;
     *) die "jobs: unknown option $1 (devbox jobs [--running])" ;;
   esac
+  jobs_reap
   all="$(job_names)"
   [ -n "$all" ] || { echo "devbox: no jobs in $PROJECT yet (devbox job -- CMD)"; return 0; }
   printf '%-40s %-18s %-12s %-8s %-12s %-44s %s\n' JOB STATE STARTED RAN GPUS LOG COMMAND
   for j in $all; do
     job_info "$j"; ts="${j##*-job-}"
     [ -z "$running" ] || [ "$J_STATE" = running ] || continue
-    cmd="$(label "$j" devbox.job.cmd 2>/dev/null || true)"; [ "$cmd" != "<no value>" ] || cmd=""
-    printf '%-40s %-18s %-12s %-8s %-12s %-44s %.60s\n' "$j" "$J_STATE" "${ts:4:2}-${ts:6:2} ${ts:9:2}:${ts:11:2}" \
+    cmd="$(job_cmd "$j")"
+    printf '%-40s %-18s %-12s %-8s %-12s %-44s %s\n' "$j" "$J_STATE" "${ts:4:2}-${ts:6:2} ${ts:9:2}:${ts:11:2}" \
       "${J_RAN:--}" "${J_GPUS:--}" "$([ -f "$PROJECT/.devbox/logs/$j.log" ] && echo ".devbox/logs/$j.log" || echo -)" "${cmd:--}"
   done
 }
@@ -164,31 +211,30 @@ job_stop() {
   fi
   touch "$PROJECT/.devbox/logs/$j.stopped"
   docker stop -t 30 "$j" >/dev/null
+  job_end "$j"
   job_info "$j"; echo "devbox: stopped $j ($J_STATE after $J_RAN)"
 }
 
 # The same command on the same GPUs as a new job; a running one is stopped first.
 job_restart() {
   [ -n "${1:-}" ] || die "job restart ID (devbox jobs lists them)"
-  local j s gpus argv=(); j="$(job_find "$1")"
-  docker inspect "$j" >/dev/null 2>&1 || die "$j's container is gone (devbox prune), and its command with it; start it again: devbox job -- CMD"
-  s="$(label "$j" devbox.job.argv)"
-  [ -n "$s" ] && [ "$s" != "<no value>" ] \
-    || die "$j was started by an older devbox, which kept no exact command; start it again: devbox job -- $(label "$j" devbox.job.cmd)"
-  # The label holds the command as printf %q wrote it, so eval gives back the same words.
-  eval "argv=($s)"
-  gpus="$(label "$j" devbox.job.gpus)"; [ "$gpus" != "<no value>" ] || gpus=""
+  local j argv=() gpus; j="$(job_find "$1")"
+  [ -f "$PROJECT/.devbox/logs/$j.cmd" ] \
+    || die "$j was started by an older devbox, which kept no exact command; start it again: devbox job -- CMD"
+  mapfile -d '' -t argv < "$PROJECT/.devbox/logs/$j.cmd"
+  [ ${#argv[@]} -gt 0 ] || die "$j's command (.devbox/logs/$j.cmd) is empty; start it again: devbox job -- CMD"
+  job_info "$j"; gpus="$J_GPUS"
   ! job_running "$j" || job_stop "$j"
   job ${gpus:+--gpus "$gpus"} -- "${argv[@]}"
 }
 
-# A finished job's container, log and stop mark.
+# A finished job's container, log, stop mark, words and end.
 job_rm() {
   [ -n "${1:-}" ] || die "job rm ID (devbox jobs lists them)"
   local j; j="$(job_find "$1")"
   ! job_running "$j" || die "$j is running (devbox job stop ${j##*-job-} first)"
   ! docker inspect "$j" >/dev/null 2>&1 || docker rm "$j" >/dev/null
-  rm -f "$PROJECT/.devbox/logs/$j.log" "$PROJECT/.devbox/logs/$j.stopped"
+  rm -f "$PROJECT/.devbox/logs/$j".{log,stopped,cmd,state}
   echo "devbox: removed $j and its log"
 }
 
@@ -200,20 +246,21 @@ job_rm() {
 # from the host: the token never enters the job container.
 tg_notify_wanted() { [ "$JOB_NOTIFY" != off ] && [ -f "$TG_STATE/.env" ] && [ -f "$TG_STATE/access.json" ]; }
 
-# A detached host process waits for job $1 and posts how it ended. It survives the terminal
-# closing; after a reboot there is nothing to report (the job is gone too).
+# A detached host process waits for job $1, removes its container and posts how it ended. It
+# survives the terminal closing; after a reboot jobs_reap removes what it left.
 job_watch() {
-  tg_notify_wanted || return 0
-  command -v python3 >/dev/null || { echo "devbox: no python3 on the host: no Telegram message when $1 ends" >&2; return 0; }
+  if tg_notify_wanted && ! command -v python3 >/dev/null; then
+    echo "devbox: no python3 on the host: no Telegram message when $1 ends" >&2
+  fi
   (cd "$PROJECT" || exit; setsid "$SELF" _job-notify "$1" </dev/null >>"$PROJECT/.devbox/logs/notify.log" 2>&1 &)
 }
 
 # The notice for finished job $1: how it ended, how long it ran, the command, the log's last lines.
 job_report() {
   local log="$PROJECT/.devbox/logs/$1.log" cmd
-  job_info "$1"; cmd="$(label "$1" devbox.job.cmd 2>/dev/null || true)"
+  job_info "$1"; cmd="$(job_cmd "$1")"
   printf '%s %s: %s after %s\n' "$([ "$J_STATE" = "exit 0" ] && echo ✅ || echo ❌)" "$1" "$J_STATE" "${J_RAN:-?}"
-  [ -z "$cmd" ] || [ "$cmd" = "<no value>" ] || printf '$ %.300s\n' "$cmd"
+  [ -z "$cmd" ] || printf '$ %.300s\n' "$cmd"
   [ -f "$log" ] || return 0
   printf '%s, last lines:\n\n' "${log#"$PROJECT"/}"
   # Progress bars (\r), colours and long lines would drown the message.
@@ -262,5 +309,7 @@ sys.exit(rc)
 
 job_notify() {
   local code; code="$(docker wait "$1")" || return 1
+  job_end "$1"
+  tg_notify_wanted && command -v python3 >/dev/null || return 0
   job_report "$1" | tg_post && echo "$(date -Is) $1: exit $code, posted to Telegram"
 }

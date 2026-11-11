@@ -83,9 +83,9 @@
 #                                                   logs -f (Ctrl+C detaches, the job goes on)
 #   devbox job sh [ID] [-- CMD...]                  a shell (or CMD) inside a running job, e.g. -- nvidia-smi
 #   devbox job stop ID | restart ID | rm ID         stop it / run its command again on its GPUs (stops it first
-#                                                   if running) / remove a finished one's container and log.
+#                                                   if running) / remove a finished one's log and end.
 #                                                   ID = name or its timestamp suffix, none = newest.
-#                                                   A finished job posts to Telegram
+#                                                   A job's container goes when it ends; it posts to Telegram
 #   devbox serve NAME [--port N]... [--gpus G] -- CMD...   a long-running service in its own container
 #                                                   (like a job), ports on localhost, restarted by Docker until
 #                                                   stopped (also after a reboot); no Telegram notice
@@ -626,7 +626,7 @@ case "$cmd" in
              stop) shift; serve_stop "${1:-}" ;;
              *)    serve "$@" ;;
            esac ;;
-  _job-notify) job_notify "${1:?_job-notify JOB}" ;;   # the watcher job_watch starts
+  _job-notify) job_notify "${1:?_job-notify JOB}" ;;   # the watcher job_watch starts: removes the job's container, posts
   samples) for d in "${REST[@]}"; do SAMPLES+=("$d"); done
            [ ${#SAMPLES[@]} -gt 0 ] || die "samples DIR[:N] (or SAMPLES=() in .devbox.conf)"; fill_samples ;;
   down)    docker rm -f "$NAME" >/dev/null && echo "devbox: removed $NAME"; rm -f "$PROXY_DIR/clients/$NAME"; gh_stop "$NAME" ;;

@@ -123,7 +123,7 @@ are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every set
 | `devbox jobs [--running]` | this project's jobs: state or exit code, start, run time, GPUs, log, command; `--running` only those still running |
 | `devbox job logs [-f] [-n N] [ID]` / `job attach [ID]` | a job's log (`-f` follows it until the job ends, `-n` the last N lines) / `attach` = `logs -f`, Ctrl+C detaches and the job goes on; ID = name or timestamp suffix, none = the newest |
 | `devbox job sh [ID] [-- CMD…]` | a shell, or CMD (`-- nvidia-smi`), inside a running job |
-| `devbox job stop ID` / `restart ID` / `rm ID` | stop it / run its exact command again on its GPUs as a new job (stops it first if running) / remove a finished job's container and log |
+| `devbox job stop ID` / `restart ID` / `rm ID` | stop it / run its exact command again on its GPUs as a new job (stops it first if running) / remove a finished job's log and what devbox kept of it (its container goes when it ends) |
 | `devbox serve NAME [--port N]… [--gpus G] -- CMD…` | a long-running service (a server) in its own container like a job, its ports on localhost, restarted by Docker until stopped, also after a reboot; log in `.devbox/logs/`. More: docs/jobs.md |
 | `devbox serve [ls]` / `serve logs [-f] NAME` / `serve stop NAME` | this project's services: state, restarts, ports, command / a service's log / stop and remove it (the log stays) |
 | `devbox samples DIR[:N]` | only (re)fill `inputs/samples/<DIR>`: all entries, or N random ones; `--samples-refresh` re-picks |

@@ -14,19 +14,22 @@ devbox job logs -n 100 101500                               # the last 100 lines
 devbox job sh 101500 -- nvidia-smi                          # a command (or, without --, a shell) inside a running job
 devbox job stop 101500                                      # SIGTERM, SIGKILL after 30 s
 devbox job restart 101500                                   # the same command and GPUs as a new job (stops it first)
-devbox job rm 101500                                        # a finished job's container and log
+devbox job rm 101500                                        # a finished job's log and what devbox kept of it
 ```
-`restart` needs the job's container (not one `devbox prune` removed) started by this devbox
-version or later, which keeps the exact command.
+A job's container is removed when the job ends. Next to its log devbox keeps the exact command
+(`<job>.cmd`) and how it ended (`<job>.state`: exit code, run time, GPUs), so `devbox jobs`,
+`restart` and the Telegram notice work without the container. A small process on the host
+(`setsid`, survives closing the terminal) waits for each job and removes it. If that process is
+gone (a reboot), `devbox jobs`, the next `devbox job` and `devbox prune` remove what it left.
+`restart` needs a job started by a devbox that keeps `<job>.cmd`.
 `--gpus` takes what docker takes (`all`, `none`, a count, `device=1`, `device=0,1`) and overrides
-`GPUS` for that job only. `devbox prune` removes finished job containers; their logs stay, and
-`devbox jobs` still lists them as `removed`.
+`GPUS` for that job only.
 
 **Telegram notice.** If Telegram is set up, a finished job posts its exit code, how long it ran,
 the command and the last 20 log lines to the project's topic. It goes to the chat itself if the
-project has no topic yet. A small process on the host (`setsid`, survives closing the terminal)
-waits for the job, then calls the Bot API with the bot's token. The token never enters the job
-container. `JOB_NOTIFY=off` turns it off. Its own log is `.devbox/logs/notify.log`.
+project has no topic yet. The process that waits for the job calls the Bot API with the bot's
+token from the host. The token never enters the job container. `JOB_NOTIFY=off` turns the notice
+off; the container is still removed. Its own log is `.devbox/logs/notify.log`.
 
 ## Samples and patient data
 Claude builds and tests the scripts on samples; you run them on the full data with

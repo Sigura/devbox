@@ -145,17 +145,23 @@ eq "stop: tini forwards the signal" "$(docker logs "$NAME" 2>&1 | grep -c 'forwa
 for _ in $(seq 30); do ux tmux has-session -t claude 2>/dev/null && break; sleep 2; done
 ux tmux has-session -t claude 2>/dev/null && ok "stop + up restarts" || fail "stop + up restarts"
 
-# devbox job: own container, same project path, logged, exit code kept.
-"$DEVBOX" job -- sh -c 'id -un; touch "$1/job-ran"; exit 3' _ "$proj" >/dev/null
-jc="$(docker ps -aq --filter label=devbox.job=1 --filter label=devbox.project="$proj" | head -1)"
-eq "job exit code" "$(timeout 120 docker wait "$jc")" 3
+# devbox job: own container, same project path, logged; when it ends, its watcher removes the
+# container and keeps how it ended next to the log. job_done waits for that and prints the job's name.
+job_done() {
+  local j; j="$(grep -o 'smokeproj-job-[0-9-]*[0-9]' <<<"$1" | head -1)"
+  for _ in $(seq 120); do [ -f "$proj/.devbox/logs/$j.state" ] && break; sleep 1; done
+  echo "$j"
+}
+j="$(job_done "$("$DEVBOX" job -- sh -c 'id -un; touch "$1/job-ran"; exit 3' _ "$proj")")"
+eq "job exit code" "$(cut -d' ' -f1 "$proj/.devbox/logs/$j.state" 2>/dev/null)" 3
+eq "job container removed when it ends" "$(docker ps -aq --filter "name=^$j\$")" ""
 [ -f "$proj/job-ran" ] && ok "job wrote into the project" || fail "job wrote into the project"
 has "job log" "$(cat "$proj"/.devbox/logs/smokeproj-job-*.log 2>/dev/null)" "$(id -un)"
-has "ls lists the job" "$("$DEVBOX" ls)" "exited(3)"
 has "jobs: exit code" "$("$DEVBOX" jobs)" "exit 3"
 has "job logs: newest" "$("$DEVBOX" job logs)" "$(id -un)"
 "$DEVBOX" job --gpus none -- sleep 300 >/dev/null
 jid="$("$DEVBOX" jobs | awk '/running/ {print $1}' | head -1)"
+has "ls lists a running job" "$("$DEVBOX" ls)" "$jid"
 has "job stop" "$("$DEVBOX" job stop "${jid##*-job-}")" "stopped $jid (exit"
 has "jobs: marked stopped" "$("$DEVBOX" jobs | grep "$jid")" "(stopped)"
 
@@ -171,8 +177,7 @@ has "apt: images lists it" "$("$DEVBOX" images)" "devbox-claude-smokeproj:"
 has "apt: doctor" "$("$DEVBOX" doctor 2>&1 || true)" "ok   project image devbox-claude-smokeproj:"
 out="$("$DEVBOX" restart </dev/null 2>&1)" || { fail "apt: restart again"; tail -30 <<<"$out"; }
 eq "apt: same spec, not built again" "$(grep -c 'building devbox-claude-smokeproj' <<<"$out" || true)" 0
-"$DEVBOX" job -- sh -c 'command -v figlet' >/dev/null
-jc="$(docker ps -aq --filter label=devbox.job=1 --filter label=devbox.project="$proj" | head -1)"; timeout 120 docker wait "$jc" >/dev/null
+job_done "$("$DEVBOX" job -- sh -c 'command -v figlet')" >/dev/null
 has "apt: jobs run on it" "$("$DEVBOX" job logs)" "figlet"
 
 # ROLE=ml's conda, for real: the container installs Miniforge into the project's volume on its first
@@ -192,8 +197,7 @@ if [ "${SMOKE_CONDA:-0}" = 1 ]; then
   eq "conda: the env is active in shells" "$(ux bash -lc 'python -c "import sys; print(sys.prefix)"')" "$cenv"
   has "conda: its Python" "$(ux bash -lc 'python -V')" "Python 3.11"
   eq "conda: writable by Claude" "$(ux sh -c "touch '$dconda/x' 2>/dev/null && echo rw || echo ro")" rw
-  "$DEVBOX" job -- sh -c "touch '$dconda/y' 2>/dev/null && echo job-rw || echo job-ro; python -V" >/dev/null
-  jc="$(docker ps -aq --filter label=devbox.job=1 --filter label=devbox.project="$proj" | head -1)"; timeout 120 docker wait "$jc" >/dev/null
+  job_done "$("$DEVBOX" job -- sh -c "touch '$dconda/y' 2>/dev/null && echo job-rw || echo job-ro; python -V")" >/dev/null
   has "conda: read-only in jobs" "$("$DEVBOX" job logs)" "job-ro"
   has "conda: the env in jobs" "$("$DEVBOX" job logs)" "Python 3.11"
   has "conda: doctor" "$("$DEVBOX" doctor 2>&1 || true)" "ok   conda: the project's own"
