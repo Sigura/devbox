@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # devbox-gh (gh-mcp.py): the host server and the container's bridge, against a stub gh and a local
-# bare repo as origin's push URL.
+# bare repo as origin's push URL (a global insteadOf, which the server's own repo copy follows).
 . "$(dirname "$0")/lib.sh"
 echo "test_gh_mcp"
 command -v python3 >/dev/null || { echo "  skip: no python3"; exit 0; }
@@ -10,7 +10,7 @@ mkdir -p "$T/bin" "$T/s"
 git init -q --bare "$T/origin.git"
 p="$T/proj"; git init -q -b master "$p"; cd "$p" || exit 1
 git -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
-git remote add origin https://github.com/o/r.git; git config url."$T/origin.git".insteadOf https://github.com/o/r.git
+git remote add origin https://github.com/o/r.git; git config --global url."$T/origin.git".insteadOf https://github.com/o/r.git
 git push -q origin master 2>/dev/null
 git checkout -q -b feat/x; git -c user.name=t -c user.email=t@t commit -q --allow-empty -m x
 sha="$(git rev-parse HEAD)"
@@ -33,7 +33,9 @@ EOF
 chmod +x "$T/bin/gh"; export PATH="$T/bin:$PATH"
 
 sock="$T/s/sock"
-python3 -I "$GHMCP" serve --project "$p" --sock "$sock" --branches 'feat/* fix/*' >"$T/serve.log" 2>&1 &
+mirror="$T/mirror/r.git"; mkdir -p "$T/mirror"
+python3 -I "$GHMCP" serve --project "$p" --sock "$sock" --branches 'feat/* fix/*' --mirror "$mirror" \
+  --origin https://github.com/o/r.git >"$T/serve.log" 2>&1 &
 srv=$!; trap 'kill $srv 2>/dev/null; rm -rf "$T"' EXIT
 for _ in $(seq 50); do python3 -I "$GHMCP" ping "$sock" && break; sleep 0.1; done
 python3 -I "$GHMCP" ping "$sock" && ok "server answers ping" || fail "server answers ping"
@@ -62,6 +64,22 @@ eq "tools listed" "$(sed -n 2p <<<"$out" | python3 -c 'import json,sys; print(" 
 has "push: current branch" "$(call push '{}')" "pushed feat/x to o/r"
 eq "push: on origin" "$(git --git-dir="$T/origin.git" rev-parse feat/x)" "$sha"
 [ ! -e "$T/hook-ran" ] && ok "push: hooks don't run on the host" || fail "push: hooks don't run on the host"
+# What the container can write in .git doesn't reach the host's git: a .git/commondir pointing at
+# a config with its own core.sshCommand and remote (the real .git/config is read-only in devbox).
+git -c user.name=t -c user.email=t@t commit -q --allow-empty -m y; sha2="$(git rev-parse HEAD)"
+cp -r .git "$T/evil"; git config -f "$T/evil/config" core.sshCommand "touch $T/host-ran #"
+git config -f "$T/evil/config" remote.origin.url git@github.com:attacker/other.git
+echo "$T/evil" > .git/commondir
+has "push: a .git/commondir doesn't redirect it" "$(call push '{"branch":"feat/x"}')" "pushed feat/x to o/r"
+rm .git/commondir
+[ ! -e "$T/host-ran" ] && ok "push: the container's git config never runs on the host" || fail "push: the container's git config never runs on the host"
+eq "push: new commits arrive" "$(git --git-dir="$T/origin.git" rev-parse feat/x)" "$sha2"
+sha="$sha2"
+has "push: no such branch" "$(call push '{"branch":"feat/none"}')" "ERROR: no local branch feat/none"
+has "push: an old bridge's call refused" "$(python3 -c 'import json,socket,sys
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
+s.sendall(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"push\",\"arguments\":{\"branch\":\"feat/x\"}}}\n")
+print(json.loads(s.makefile().readline())["result"]["content"][0]["text"])' "$sock")" "older than the host's devbox"
 has "push: master refused" "$(call push '{"branch":"master"}')" "ERROR: master is protected"
 has "push: main refused" "$(call push '{"branch":"main"}')" "ERROR: main is protected"
 has "push: other pattern refused" "$(call push '{"branch":"exp/y"}')" "doesn't match the branches devbox may push (feat/* fix/*)"
@@ -74,6 +92,17 @@ eq "push: origin unchanged" "$(git --git-dir="$T/origin.git" rev-parse feat/x)" 
 git update-ref -d refs/remotes/origin/feat/x
 has "fetch" "$(call fetch '{}')" "fetched o/r"
 eq "fetch: origin/* updated" "$(git rev-parse origin/feat/x)" "$sha"
+# Someone else pushes a branch with a new commit and deletes one: fetch brings both into origin/*.
+git clone -q "$T/origin.git" "$T/other"
+git -C "$T/other" checkout -q -b feat/theirs; git -C "$T/other" -c user.name=t -c user.email=t@t commit -q --allow-empty -m theirs
+git -C "$T/other" push -q origin feat/theirs; theirs="$(git -C "$T/other" rev-parse HEAD)"
+git --git-dir="$T/origin.git" branch -q gone master; call fetch '{}' >/dev/null
+git --git-dir="$T/origin.git" branch -q -D gone
+has "fetch: again" "$(call fetch '{}')" "fetched o/r"
+eq "fetch: another's branch and commit" "$(git rev-parse origin/feat/theirs 2>&1)" "$theirs"
+git cat-file -e "$theirs" && ok "fetch: its objects arrive" || fail "fetch: its objects arrive"
+git rev-parse --verify -q origin/gone >/dev/null && fail "fetch: a deleted branch goes" || ok "fetch: a deleted branch goes"
+has "fetch: nothing new" "$(call fetch '{}')" "fetched o/r"
 
 : > "$GH_LOG"
 out="$(call create_pr '{"branch":"feat/z","title":"T","body":"line1\nline2"}')"
@@ -105,9 +134,15 @@ eq "rerun_ci: other commits' runs left alone" "$(grep -c 'run rerun 12' "$GH_LOG
 has "unknown tool" "$(mcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"merge","arguments":{}}}')" "unknown tool merge"
 has "calls logged without bodies" "$(cat "$p/../serve.log")" 'update_pr {"number": 7}: ok'
 
-# Not a GitHub origin: every tool refuses.
-git remote set-url origin "$T/origin.git"
-has "non-GitHub origin refused" "$(call list_prs '{}')" "ERROR: origin is not a GitHub repo"
+# Not a GitHub origin: every tool refuses. Another origin than the mirror's: refused, never repointed.
+other() {   # other ORIGIN MIRROR TOOL: one call to a second server
+  local s2="$T/s/sock2" pid rc; python3 -I "$GHMCP" serve --project "$p" --sock "$s2" --mirror "$2" --origin "$1" >>"$T/serve.log" 2>&1 &
+  pid=$!; for _ in $(seq 50); do python3 -I "$GHMCP" ping "$s2" && break; sleep 0.1; done
+  sock="$s2" call "$3" '{}'; kill "$pid"; wait "$pid" 2>/dev/null || rc=$?; rm -f "$s2"
+}
+has "non-GitHub origin refused" "$(other "$T/origin.git" "$T/mirror/x.git" list_prs)" "ERROR: origin is not a GitHub repo"
+has "a changed origin refused" "$(other https://github.com/o/new.git "$mirror" list_prs)" "ERROR: the project's origin is now https://github.com/o/new.git"
+eq "the mirror keeps its origin" "$(git --git-dir="$mirror" config remote.origin.url)" https://github.com/o/r.git
 
 has "bridge without a server" "$(python3 -I "$GHMCP" bridge "$T/s/none" </dev/null 2>&1 || true)" "no server on $T/s/none"
 
@@ -116,7 +151,7 @@ coproc BR { python3 -I "$GHMCP" bridge "$sock" 2>"$T/bridge.err"; }
 ask() { echo "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":\"tools/list\"}" >&"${BR[1]}"; read -r -t 20 reply <&"${BR[0]}"; echo "$reply"; }
 has "bridge: before the restart" "$(ask 1)" '"id": 1, "result"'
 kill "$srv"; wait "$srv" 2>/dev/null || [ $? = 143 ]   # SIGTERM
-python3 -I "$GHMCP" serve --project "$p" --sock "$sock" --branches 'feat/*' >>"$T/serve.log" 2>&1 &
+python3 -I "$GHMCP" serve --project "$p" --sock "$sock" --branches 'feat/*' --mirror "$mirror" >>"$T/serve.log" 2>&1 &
 srv=$!
 has "bridge: after the restart, same session" "$(ask 2)" '"id": 2, "result"'
 br_pid="$BR_PID" br_in="${BR[1]}"; exec {br_in}>&-; rc=0; wait "$br_pid" || rc=$?
@@ -142,6 +177,8 @@ run="$(grep -- '--name box ' "$STUB_LOG" || true)"
 has "up: socket path for Claude" "$run" "DEVBOX_GH_SOCK=$d/sock"
 has "up: only the socket's folder mounted" "$run" "-v $d:$d "
 python3 -I "$GHMCP" ping "$d/sock" && ok "up: server running" || fail "up: server running"
+has "up: its repo copy outside what's mounted, origin from the project" "$(pgrep -af -- "--sock $d/sock" | grep -v bash)" \
+  "--mirror $HOME/.devbox/gh-mirror/box.git --origin https://github.com/o/r.git"
 eq "up: folder yours only" "$(stat -c %a "$d")" 700
 pid="$(cat "$d/pid")"
 pkill -f -- "--sock $d/sock"

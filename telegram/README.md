@@ -76,6 +76,10 @@ A bot with topics off still works, as one conversation in its plain chat:
   `--restart unless-stopped`.
 - Project containers run with `TG_DAEMON_EXTERNAL=1`. They connect to the daemon's socket and never
   start a second poller. Host sessions use the same daemon.
+- With `PROTECT_HOST=1` (the default) project containers get the bot's `.env` and `access.json`
+  read-only: the daemon routes every project's messages by that allowlist, so no container may
+  change it. Pair accounts with `devbox tg setup`, not from Telegram, and `devbox restart` running
+  projects afterwards.
 - Each project gets its own topic, named after the folder. A second session in the same folder gets
   `name (2)`. `/restart`, `/new` and `/resume` work inside containers through `tg-claude.sh`.
 - `TG_BOT=<name>` in `.devbox.conf` gives a project its own bot (`channels/telegram-<name>`, own

@@ -2,10 +2,14 @@
 # devbox-gh: pull requests from the container, credentials on the host (GH_PR=on). Sourced by devbox.
 
 # --- devbox-gh: PRs from the container, credentials on the host (GH_PR=on) -----------------------
-# A detached host process per container (gh-mcp.py serve) runs git push and gh in the project folder
-# with your login; the container gets only its socket's folder, and Claude an MCP server
-# (devbox-gh-mcp bridge) that relays to it.
+# A detached host process per container (gh-mcp.py serve) runs git push and gh with your login, from
+# its own copy of the repo (gh_mirror), never in the project folder; the container gets only its
+# socket's folder, and Claude an MCP server (devbox-gh-mcp bridge) that relays to it.
 gh_dir() { echo "$HOME/.devbox/gh/$1"; }
+gh_mirror() { echo "$HOME/.devbox/gh-mirror/$1.git"; }
+# origin as the project's .git/config file says, read as a file: git itself would follow a
+# .git/commondir the container can write.
+gh_origin() { git config -f "$PROJECT/.git/config" --get remote.origin.url 2>/dev/null; }
 gh_running() { command -v python3 >/dev/null && python3 -I "$DEVBOX_DIR/gh-mcp.py" ping "$(gh_dir "$1")/sock"; }
 gh_lack() { local t; for t in python3 gh git; do command -v $t >/dev/null || { echo $t; return; }; done; }
 gh_on() { [ "$GH_PR" = on ] && [ -z "$(gh_lack)" ]; }
@@ -17,11 +21,12 @@ gh_up() {
     return 0
   fi
   gh_running "$NAME" && return 0
-  mkdir -p "$d" "$PROJECT/.devbox/logs"; chmod 700 "$d"
+  local origin; origin="$(gh_origin)" || origin=""
+  mkdir -p "$d" "$(dirname "$(gh_mirror "$NAME")")" "$PROJECT/.devbox/logs"; chmod 700 "$d"
   # A watchdog loop starts the server again if it dies; the bridge in the container reconnects.
-  (cd "$PROJECT" || exit; setsid bash -c 'while :; do python3 -I "$0" serve --project "$1" --sock "$2" --branches "$3"
+  (cd "$PROJECT" || exit; setsid bash -c 'while :; do python3 -I "$0" serve --project "$1" --sock "$2" --branches "$3" --mirror "$4" --origin "$5"
     echo "$(date -Is) devbox-gh exited ($?), starting it again"; sleep 2; done' \
-    "$DEVBOX_DIR/gh-mcp.py" "$PROJECT" "$d/sock" "$GH_PUSH_BRANCHES" </dev/null >>"$PROJECT/.devbox/logs/gh.log" 2>&1 & echo $! > "$d/pid")
+    "$DEVBOX_DIR/gh-mcp.py" "$PROJECT" "$d/sock" "$GH_PUSH_BRANCHES" "$(gh_mirror "$NAME")" "$origin" </dev/null >>"$PROJECT/.devbox/logs/gh.log" 2>&1 & echo $! > "$d/pid")
   local _; for _ in $(seq 20); do gh_running "$NAME" && return 0; sleep 0.1; done
   echo "devbox: devbox-gh didn't start: $PROJECT/.devbox/logs/gh.log" >&2
 }

@@ -1,9 +1,9 @@
 #!/usr/bin/python3
 """Pull requests for one project, from inside its devbox container, without credentials in it.
 
-  gh-mcp.py serve --project DIR --sock PATH [--branches 'feat/* fix/* claude/*']
+  gh-mcp.py serve --project DIR --sock PATH --mirror GITDIR --origin URL [--branches 'feat/* fix/* claude/*']
                      on the host: an MCP server on a unix socket that runs git push and gh with
-                     your own login, for DIR's origin repo only
+                     your own login, for URL's repo only
   gh-mcp.py bridge PATH
                      in the container (devbox-gh-mcp): Claude's stdio MCP server, relayed to PATH
   gh-mcp.py ping PATH
@@ -11,9 +11,16 @@
 
 Each tool is a fixed git/gh command with checked arguments: pushes go only to branches matching
 --branches, never to master, main or the repo's default branch, and never forced; there is no
-merge, close or other repo. Git hooks don't run on the host (core.hooksPath=/dev/null).
+merge, close or other repo.
+
+The host never runs git in DIR: the container can write all of DIR/.git, and git takes its config
+(core.sshCommand, the remote, ...) from there, via a .git/commondir or a .git it swapped in, too.
+The server keeps its own bare repo (--mirror, outside anything mounted into the container) with
+origin = --origin. The bridge sends a pushed branch's new commits as a git bundle, which the server
+reads as data and pushes from the mirror; fetch sends origin's branches back the same way.
 """
 import argparse
+import base64
 import fnmatch
 import json
 import os
@@ -22,12 +29,15 @@ import socket
 import socketserver
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
 PROTECTED = {"master", "main"}
 LOG_LINES = 150
 RECONNECT_S = 60
+SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+MAX_HAVES = 2000
 FAILED = ("failure", "timed_out", "startup_failure")
 ERRORS = re.compile(r"\bFAIL|\berror\b|\bfailed\b|Traceback|\bpanic", re.I)
 
@@ -64,20 +74,73 @@ def text(v, what, limit=65000):
     return v
 
 
+def sha(v, what="sha"):
+    if not isinstance(v, str) or not SHA.fullmatch(v):
+        raise ToolError(f"{what}: not a commit id: {v!r}")
+    return v
+
+
 class Project:
-    def __init__(self, path, branches):
+    def __init__(self, path, branches, mirror, origin, log=print):
         self.path = path
         self.patterns = branches.split()
+        self.mirror = mirror
+        self.origin = origin
+        self.log = log
         self._default = {}
 
     def git(self, *args, **kw):
-        return run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *args], self.path, **kw)
+        self.ensure_mirror()
+        return run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *args], self.mirror, **kw)
 
     def gh(self, *args, **kw):
-        return run(["gh", *args], self.path, **kw)
+        self.ensure_mirror()
+        return run(["gh", *args], self.mirror, **kw)
+
+    def ensure_mirror(self):
+        if os.path.isdir(self.mirror):
+            return
+        github_repo(self.origin)
+        tmp = f"{self.mirror}.new-{os.getpid()}"
+        run(["git", "init", "-q", "--bare", tmp], "/")
+        run(["git", "-C", tmp, "remote", "add", "origin", self.origin], "/")
+        os.rename(tmp, self.mirror)
+        self.log(f"mirror {self.mirror} for {self.origin}")
 
     def repo(self):
-        return github_repo(self.git("config", "--get", "remote.origin.url").strip())
+        url = self.git("config", "--get", "remote.origin.url").strip()
+        if self.origin and url != self.origin:
+            raise ToolError(f"the project's origin is now {self.origin}, devbox-gh's copy pushes to {url}: "
+                            f"ask the user to remove {self.mirror} on the host, then devbox restart")
+        return github_repo(url)
+
+    def has(self, rev):
+        return subprocess.run(["git", "cat-file", "-e", rev], cwd=self.mirror, capture_output=True).returncode == 0
+
+    def fetch_origin(self):
+        self.git("fetch", "--prune", "--no-recurse-submodules", "origin", timeout=300)
+
+    def unbundle(self, data):
+        try:
+            raw = base64.b64decode(data, validate=True)
+        except (TypeError, ValueError):
+            raise ToolError("bundle: not base64")
+        fd, path = tempfile.mkstemp(suffix=".bundle", dir=self.mirror)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(raw)
+            try:
+                self.git("bundle", "verify", "-q", path)
+            except ToolError:
+                self.fetch_origin()
+                try:
+                    self.git("bundle", "verify", "-q", path)
+                except ToolError as e:
+                    raise ToolError(f"the branch builds on commits GitHub doesn't have: fetch, rebase on origin, "
+                                    f"push again\n{e}")
+            self.git("bundle", "unbundle", path)
+        finally:
+            os.unlink(path)
 
     def default_branch(self):
         r = self.repo()
@@ -88,7 +151,7 @@ class Project:
 
     def branch(self, name):
         if name is None:
-            name = self.git("rev-parse", "--abbrev-ref", "HEAD").strip()
+            raise ToolError("no branch given")
         if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9._][A-Za-z0-9._/-]*", name) or ".." in name:
             raise ToolError(f"not a branch name: {name!r}")
         if name in PROTECTED or name == self.default_branch():
@@ -100,11 +163,22 @@ class Project:
 
     # --- tools ---------------------------------------------------------------------------------
     def push(self, a):
+        if "sha" not in a:
+            raise ToolError("push needs the branch's commit from the bridge: this container's devbox-gh-mcp "
+                            "is older than the host's devbox; ask the user to run devbox build, then devbox restart")
         b = self.branch(a.get("branch"))
-        self.git("rev-parse", "--verify", "--quiet", f"refs/heads/{b}")
+        if a["sha"] is None:
+            raise ToolError(f"no local branch {b}")
+        c = sha(a["sha"])
+        if a.get("bundle"):
+            self.unbundle(a["bundle"])
+        if not self.has(f"{c}^{{commit}}"):
+            self.fetch_origin()
+            if not self.has(f"{c}^{{commit}}"):
+                raise ToolError(f"{b} ({c[:12]}) isn't on GitHub and came without its commits: fetch, then push again")
         p = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "push",
-                            "--no-verify", "--porcelain", "origin", f"refs/heads/{b}:refs/heads/{b}"],
-                           cwd=self.path, capture_output=True, text=True, timeout=300)
+                            "--no-verify", "--porcelain", "origin", f"{c}:refs/heads/{b}"],
+                           cwd=self.mirror, capture_output=True, text=True, timeout=300)
         out = (p.stdout + p.stderr).strip()
         if p.returncode != 0:
             raise ToolError(f"push of {b} refused or failed (force-push is never done; rebase on the "
@@ -112,8 +186,26 @@ class Project:
         return f"pushed {b} to {self.repo()}\n{out[-1000:]}"
 
     def fetch(self, a):
-        self.git("fetch", "--no-recurse-submodules", "origin", timeout=300)
-        return f"fetched {self.repo()} into origin/*"
+        haves = a.get("have") or []
+        if not isinstance(haves, list) or len(haves) > MAX_HAVES:
+            raise ToolError(f"have: a list of at most {MAX_HAVES} commit ids")
+        repo = self.repo()
+        self.fetch_origin()
+        refs = dict(l.split(" ", 1)[::-1] for l in
+                    self.git("for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes/origin/").splitlines())
+        refs.pop("refs/remotes/origin/HEAD", None)
+        known = [h for h in map(sha, haves) if self.has(h)]
+        data = None
+        if refs and int(self.git("rev-list", "--count", *refs.values(), "--not", *known, "--").strip() or 0):
+            fd, path = tempfile.mkstemp(suffix=".bundle", dir=self.mirror)
+            os.close(fd)
+            try:
+                self.git("bundle", "create", "-q", path, *refs.keys(), "--not", *known, timeout=300)
+                with open(path, "rb") as f:
+                    data = base64.b64encode(f.read()).decode()
+            finally:
+                os.unlink(path)
+        return f"fetched {repo} into origin/*", {"refs": refs, "bundle": data}
 
     def create_pr(self, a):
         b = self.branch(a.get("branch"))
@@ -266,28 +358,35 @@ def handle(project, msg, log):
         name, args = p.get("name"), p.get("arguments") or {}
         if name not in TOOLS:
             return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"unknown tool {name}"}}
+        extra = None
         try:
             out, err = getattr(project, name)(args), False
+            if isinstance(out, tuple):
+                out, extra = out
         except ToolError as e:
             out, err = str(e), True
         except subprocess.TimeoutExpired as e:
             out, err = f"timed out: {' '.join(e.cmd[:3])}", True
         except (ValueError, KeyError, OSError) as e:   # gh's output not as expected, or git/gh missing
             out, err = f"{name}: {type(e).__name__}: {e}", True
-        log(f"{name} {json.dumps({k: v for k, v in args.items() if k != 'body'})[:300]}: {'error' if err else 'ok'}")
+        log(f"{name} {json.dumps({k: v for k, v in args.items() if k not in ('body', 'bundle', 'have')})[:300]}: "
+            f"{'error' if err else 'ok'}")
         result = {"content": [{"type": "text", "text": out}], "isError": err}
+        if extra is not None:
+            result["devbox"] = extra
     else:
         return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"no method {method}"}}
     return {"jsonrpc": "2.0", "id": mid, "result": result}
 
 
 def serve(args):
-    project = Project(os.path.realpath(args.project), args.branches)
     lock = threading.Lock()
 
     def log(line):
         with lock:
             print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {line}", flush=True)
+
+    project = Project(os.path.realpath(args.project), args.branches, os.path.realpath(args.mirror), args.origin, log)
 
     class Handler(socketserver.StreamRequestHandler):
         def handle(self):
@@ -323,6 +422,70 @@ def ping(args):
             return 0 if b'"result"' in s.recv(4096) else 1
     except OSError:
         return 1
+
+
+def local_git(*args, data=False):
+    p = subprocess.run(["git", *args], capture_output=True, text=not data)
+    if p.returncode != 0:
+        raise ToolError(f"git {' '.join(args[:2])} failed: {(p.stderr.decode() if data else p.stderr).strip()[-1000:]}")
+    return p.stdout
+
+
+def checked_out():
+    b = local_git("rev-parse", "--abbrev-ref", "HEAD").strip()
+    if b == "HEAD":
+        raise ToolError("no branch checked out (detached HEAD): give the branch")
+    return b
+
+
+def origin_tips():
+    return local_git("for-each-ref", "--format=%(objectname)", "refs/remotes/origin/").split()
+
+
+def bundle_of(rev):
+    """A bundle of rev's commits that origin/* don't have, base64; None when there are none."""
+    if local_git("rev-list", "--count", rev, "--not", "--remotes=origin", "--").strip() == "0":
+        return None
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "b.bundle")
+        local_git("bundle", "create", "-q", path, rev, "--not", "--remotes=origin")
+        with open(path, "rb") as f:
+            return base64.b64encode(f.read()).decode()
+
+
+def prepare(name, a):
+    """The bridge's part of push, create_pr and fetch: what only the container's own repo knows."""
+    a = dict(a)
+    if name in ("push", "create_pr") and not a.get("branch"):
+        a["branch"] = checked_out()
+    if name == "push":
+        b = a["branch"]
+        p = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{b}^{{commit}}"],
+                           capture_output=True, text=True) if isinstance(b, str) else None
+        a["sha"] = p.stdout.strip() if p and p.returncode == 0 else None
+        if a["sha"]:
+            a["bundle"] = bundle_of(f"refs/heads/{b}")
+    if name == "fetch":
+        a["have"] = origin_tips()
+    return a
+
+
+def apply_fetch(extra):
+    """origin/* in the container's repo := the host's, from the bundle the server sent."""
+    refs = extra.get("refs") or {}
+    if extra.get("bundle"):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "f.bundle")
+            with open(path, "wb") as f:
+                f.write(base64.b64decode(extra["bundle"]))
+            local_git("bundle", "unbundle", path)
+    cmds = [f"update {r} {c}" for r, c in refs.items()
+            if r.startswith("refs/remotes/origin/") and SHA.fullmatch(c) and "\n" not in r]
+    cmds += [f"delete {r}" for r in local_git("for-each-ref", "--format=%(refname)", "refs/remotes/origin/").split()
+             if r not in refs and r != "refs/remotes/origin/HEAD"]
+    p = subprocess.run(["git", "update-ref", "--stdin"], input="\n".join(cmds) + "\n", capture_output=True, text=True)
+    if p.returncode != 0:
+        raise ToolError(f"updating origin/* failed: {p.stderr.strip()[-1000:]}")
 
 
 def bridge(args):
@@ -390,12 +553,43 @@ def bridge(args):
     except OSError as e:
         print(f"devbox-gh: no server on {args.sock} ({e}); on the host: devbox up (GH_PR=on)", file=sys.stderr)
         return 1
+    def tool_result(mid, text):
+        return {"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": text}], "isError": True}}
+
+    def local_call(msg):
+        """push, create_pr and fetch: filled in from the container's repo, sent on a connection of their
+        own, and fetch's reply applied to that repo before Claude gets it."""
+        mid, p = msg.get("id"), msg.get("params") or {}
+        try:
+            p = {**p, "arguments": prepare(p.get("name"), p.get("arguments") or {})}
+        except ToolError as e:
+            return tool_result(mid, str(e))
+        try:
+            with connect(5) as c:
+                c.sendall((json.dumps({**msg, "params": p}) + "\n").encode())
+                reply = json.loads(c.makefile("rb").readline() or b"null")
+        except (OSError, ValueError) as e:
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": f"devbox-gh: {e}"}}
+        if not isinstance(reply, dict):
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": "devbox-gh: no reply"}}
+        extra = (reply.get("result") or {}).pop("devbox", None)
+        if extra is not None and not reply["result"].get("isError"):
+            try:
+                apply_fetch(extra)
+            except (ToolError, ValueError) as e:
+                return tool_result(mid, f"fetched on the host, but: {e}")
+        return reply
+
     reader = threading.Thread(target=down, daemon=True)
     reader.start()
     for line in sys.stdin.buffer:
         try:
-            mid = json.loads(line).get("id")
+            msg = json.loads(line)
+            mid = msg.get("id")
         except ValueError:
+            continue
+        if msg.get("method") == "tools/call" and (msg.get("params") or {}).get("name") in ("push", "create_pr", "fetch"):
+            emit(local_call(msg))
             continue
         with lock:
             if not ready.wait_for(lambda: state["sock"] is not None, RECONNECT_S):
@@ -422,6 +616,8 @@ def main():
     p = sub.add_parser("serve")
     p.add_argument("--project", required=True)
     p.add_argument("--sock", required=True)
+    p.add_argument("--mirror", required=True)
+    p.add_argument("--origin", default="")
     p.add_argument("--branches", default="feat/* fix/* claude/*")
     for c in ("bridge", "ping"):
         sub.add_parser(c).add_argument("sock")

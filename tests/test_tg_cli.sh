@@ -56,6 +56,12 @@ has "devbox home mounted as ~/.claude" "$prj" "-v $HOME/.claude-devbox/shared:$H
 eq "host ~/.claude not mounted whole" "$(grep -c -- "-v $HOME/.claude:$HOME/.claude " <<<"$prj" || true)" 0
 has "your CLAUDE.md shared read-only" "$prj" "$HOME/.claude/CLAUDE.md:$HOME/.claude/CLAUDE.md:ro"
 has "telegram state shared" "$prj" "-v $HOME/.claude/channels:$HOME/.claude/channels "
+st="$HOME/.claude/channels/telegram"
+has "telegram: its folder a mount point (can't be swapped)" "$prj" "-v $st:$st "
+has "telegram: token read-only" "$prj" "-v $st/.env:$st/.env:ro"
+has "telegram: allowlist read-only" "$prj" "-v $st/access.json:$st/access.json:ro"
+has "telegram: a missing allowlist made first" "$(cat "$st/access.json")" '"allowFrom":[]'
+eq "telegram: allowlist yours only" "$(stat -c %a "$st/access.json")" 600
 has "login token passed" "$prj" "--env-file $HOME/.config/devbox/claude.env"
 has "onboarding seeded" "$(cat "$HOME/.claude-devbox/shared/.claude.json")" "hasCompletedOnboarding"
 eq "no duplicate mount targets" "$(grep -o -- '-v [^ ]*' <<<"$prj" | awk -F: '{print $2}' | sort | uniq -d)" ""

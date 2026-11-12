@@ -16,7 +16,7 @@ devbox restart
 | Tool | Does |
 |---|---|
 | `push` | push a branch (default: the checked-out one); only `GH_PUSH_BRANCHES` (`feat/* fix/* claude/*`), never `master`, `main` or the default branch, never forced |
-| `fetch` | `git fetch origin` (the container can't), so Claude can rebase onto the remote branch |
+| `fetch` | `git fetch origin` on the host (the container can't), into the container's `origin/*`, so Claude can rebase onto the remote branch |
 | `create_pr` | open a PR from a pushed branch (draft if asked); returns its number and URL |
 | `update_pr` | change a PR's title or description (ticking checklist items, say) |
 | `comment` | comment on a PR |
@@ -37,6 +37,15 @@ without its text). It listens on a socket in
 fixed `git` or `gh` command with checked arguments, git hooks off (`core.hooksPath=/dev/null`,
 `--no-verify`). `devbox down` and `devbox reset` stop it.
 
+The host never runs git in the project folder: the container can write all of `.git`, and git
+takes its settings (`core.sshCommand`, the remote) from there, through a `.git/commondir` or a
+`.git` swapped in too. The server pushes from its own bare copy of the repo,
+`~/.devbox/gh-mirror/<container>.git`, made on the first call with origin as the project's
+`.git/config` says at `devbox up`, and never repointed. The bridge sends a branch's new commits
+to it as a git bundle (data, nothing in it runs), and `fetch` sends origin's branches back the
+same way. Delete the copy when it gets in the way (the origin changed, say); the next call makes
+it again.
+
 **What remains.** Whoever steers Claude, a prompt injection included, can push branches matching
 `GH_PUSH_BRANCHES`, open, edit and comment on PRs and re-run their failed CI jobs in this one repo. Protect the default branch
 on GitHub too. More in [the design doc](design.md#4-security-model-and-what-you-may-have-missed).
@@ -50,5 +59,11 @@ on GitHub too. More in [the design doc](design.md#4-security-model-and-what-you-
   install `gh` (and `gh auth login`) and `devbox restart`, or set `GH_PR=off` to stop the message.
 - `GH_PR=on, but … was made without devbox-gh`: the container predates the setting: `devbox restart`.
 - A tool says `origin is not a GitHub repo`: devbox-gh works with GitHub remotes only.
+- A tool says `the project's origin is now …`: origin changed since devbox-gh's copy was made.
+  On the host: `rm -rf ~/.devbox/gh-mirror/<container>.git`; the next call makes it again.
+- `push` says `this container's devbox-gh-mcp is older than the host's devbox`: the image
+  predates the host's devbox: `devbox build`, then `devbox restart`.
+- `push` says `the branch builds on commits GitHub doesn't have`: Claude fetches (`fetch`),
+  rebases onto `origin/<branch>` (or the default branch) and pushes again.
 - A push refused as non-fast-forward: the remote branch has commits the local one lacks; devbox-gh
   never force-pushes. Claude fetches (`fetch`), rebases onto `origin/<branch>` and pushes again.

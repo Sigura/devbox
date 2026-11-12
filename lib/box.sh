@@ -34,19 +34,21 @@ claude_home() {
 
 # Appends the ~/.claude mounts to a: the Claude home, plus (outside host mode) what stays shared with
 # the host: settings, your CLAUDE.md, hooks, scripts, plugins, agents, commands, skills (read-only
-# with PROTECT_HOST, since the host runs them) and the Telegram state (writable).
+# with PROTECT_HOST, since the host runs them) and the Telegram state (writable, see tg_state_mounts).
 claude_mounts() {
   local ch item ro
   ch="$(claude_home)"; mkdir -p "$ch" "$HOME/.claude"
   a+=(-v "$ch:$HOME/.claude")
   if [ "$CLAUDE_HOME" = host ]; then
     [ "$PROTECT_HOST" = 1 ] || return 0
+    tg_state_mounts
     for item in settings.json hooks scripts; do
       [ -e "$HOME/.claude/$item" ] && a+=(-v "$HOME/.claude/$item:$HOME/.claude/$item:ro")
     done
   else
     [ -f "$ch/.claude.json" ] || echo '{"hasCompletedOnboarding": true}' > "$ch/.claude.json"
     mkdir -p "$HOME/.claude/channels"; a+=(-v "$HOME/.claude/channels:$HOME/.claude/channels")
+    [ "$PROTECT_HOST" = 1 ] && tg_state_mounts
     for item in settings.json CLAUDE.md hooks scripts agents commands skills output-styles; do
       ro=""; [ "$PROTECT_HOST" = 1 ] && ro=":ro"
       [ -e "$HOME/.claude/$item" ] && a+=(-v "$HOME/.claude/$item:$HOME/.claude/$item$ro")
@@ -68,6 +70,20 @@ claude_mounts() {
   elif [ "$CLAUDE_HOME" != host ]; then
     a+=(-v "$HOME/.claude/plugins:$HOME/.claude/plugins")
   fi
+}
+
+# Each bot's state stays writable (sockets, bridge files, inbox), but its allowlist (access.json,
+# which the daemon checks for every project) and token (.env) are read-only, and the folder itself
+# is a mount point, so the container can't move it aside and leave a forged one in its place. Pairing
+# therefore happens in devbox tg setup, not from Telegram. A missing allowlist is made first, empty.
+tg_state_mounts() {
+  local d f
+  for d in "$HOME"/.claude/channels/telegram*/; do
+    d="${d%/}"; [ -f "$d/.env" ] || continue
+    [ -e "$d/access.json" ] || (umask 077; echo '{"dmPolicy":"pairing","allowFrom":[],"groups":{},"pending":{}}' > "$d/access.json")
+    a+=(-v "$d:$d")
+    for f in .env access.json; do a+=(-v "$d/$f:$d/$f:ro"); done
+  done
 }
 
 # A Claude home without a login starts from a copy of the host's. It only fills a missing file, so a
