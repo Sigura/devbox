@@ -22,6 +22,7 @@ make smoke   # real image build + container checks; needs Docker, CI runs it
 - Container labels `devbox`, `devbox.project`, `devbox.session` identify our containers; never touch one whose
   `devbox.project` differs (`mine()`).
 - telegram/ is a patch of the official plugin: keep `ours.ts` changes minimal, and record each one in telegram/README.md.
+  Code that doesn't depend on the chat goes into `chat-core.ts` beside it, which imports nothing of Telegram's.
 - Settings live in `.devbox.conf` (sourced bash). New settings get a default in `devbox` and a line in
   devbox.conf.example and the README or the docs/ page for its topic.
 

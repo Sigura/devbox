@@ -2,7 +2,8 @@
 # Keeps local server.ts changes across telegram plugin updates.
 #   save   record the installed server.ts as ours and the matching upstream as base
 #   check  exit 0 if the installed plugin has our changes, 1 if not
-#   apply  3-way merge ours into the installed server.ts (git merge-file)
+#   apply  3-way merge ours into the installed server.ts (git merge-file), and copy chat-core.ts,
+#          the module ours imports, beside it (ours alone has no upstream to merge with)
 #   hook   SessionStart: apply when clean, otherwise tell the user
 set -euo pipefail
 shopt -s inherit_errexit
@@ -12,6 +13,7 @@ PLUGINS="$CONFIG_DIR/plugins"
 UPSTREAM="$PLUGINS/marketplaces/claude-plugins-official/external_plugins/telegram"
 KEEP="$CONFIG_DIR/scripts/telegram-patch"
 OURS="$KEEP/ours.ts"
+CORE="$KEEP/chat-core.ts"
 BASE="$KEEP/base.ts"
 BASE_VERSION="$KEEP/base.version"
 
@@ -29,6 +31,7 @@ print(p["version"], p["installPath"])
 INSTALL_VERSION="${record%% *}"
 INSTALL_PATH="${record#* }"
 INSTALLED="$INSTALL_PATH/server.ts"
+INSTALLED_CORE="$INSTALL_PATH/chat-core.ts"
 [ -f "$INSTALLED" ] || fail "$INSTALLED missing"
 
 upstream_version() {
@@ -46,14 +49,30 @@ save() {
   step "saved ours + base for $INSTALL_VERSION"
 }
 
-check() {
+saved() {
   [ -f "$OURS" ] && [ -f "$BASE" ] || fail "nothing saved yet, run: $0 save"
-  cmp -s "$INSTALLED" "$OURS"
+  [ -f "$CORE" ] || fail "$CORE missing (ours.ts imports it): devbox tg setup"
 }
 
-# Prints the conflict count; 0 means the installed file now has our changes.
+check() {
+  saved
+  cmp -s "$INSTALLED" "$OURS" && cmp -s "$INSTALLED_CORE" "$CORE"
+}
+
+# Prints the conflict count; 0 means the installed plugin now has our changes.
 apply() {
-  check && { step "installed $INSTALL_VERSION already has our changes"; echo 0; return; }
+  saved
+  local conflicts
+  conflicts="$(apply_server)"
+  if [ "$conflicts" -eq 0 ] && ! cmp -s "$INSTALLED_CORE" "$CORE"; then
+    step "copying chat-core.ts beside server.ts"
+    cp "$CORE" "$INSTALLED_CORE"
+  fi
+  echo "$conflicts"
+}
+
+apply_server() {
+  cmp -s "$INSTALLED" "$OURS" && { step "installed $INSTALL_VERSION already has our changes"; echo 0; return; }
   if cmp -s "$INSTALLED" "$BASE"; then
     step "installed file is the unchanged base, copying ours"
     cp "$OURS" "$INSTALLED"

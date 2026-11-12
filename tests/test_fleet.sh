@@ -168,6 +168,7 @@ has "notice: what is behind" "$("$DEVBOX" attach 2>&1 </dev/null || true)" "behi
 : > "$STUB_LOG"; out="$("$DEVBOX" upgrade -y 2>&1 </dev/null || true)"
 eq "upgrade: removes old devbox tags only" "$(grep '^docker rmi' "$STUB_LOG")" "docker rmi devbox-claude:20261001-0800"
 cmp -s "$ROOT/telegram/scripts/telegram-patch/ours.ts" "$HOME/.claude/scripts/telegram-patch/ours.ts" \
+  && cmp -s "$ROOT/telegram/scripts/telegram-patch/chat-core.ts" "$HOME/.claude/scripts/telegram-patch/chat-core.ts" \
   && ok "upgrade: new patch copied" || fail "upgrade: new patch copied"
 has "upgrade: says when the patch fails" "$out" "the Telegram patch didn't apply: devbox tg setup"
 rm -rf "$HOME/.claude/scripts"

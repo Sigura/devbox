@@ -34,22 +34,22 @@ eq "pid file is ours" "$(cat "$pidf")" "$d"
 kill "$d"; wait "$d" 2>/dev/null || true
 
 # Hook and server agree on bridge-<host>-<pid>.json
-grep -q 'bridge-${hostname()}-${claudePid}.json' "$ROOT/telegram/scripts/telegram-patch/ours.ts" \
+grep -q 'bridge-${hostname()}-${claudePid}.json' "$ROOT/telegram/scripts/telegram-patch/chat-core.ts" \
   && grep -q 'bridge-{socket.gethostname()}-{pid}.json' "$ROOT/telegram/hooks/telegram_bridge.py" \
   && ok "bridge file names match" || fail "bridge file names match"
-bun build --no-bundle "$ROOT/telegram/scripts/telegram-patch/ours.ts" >/dev/null && ok "server.ts parses" || fail "server.ts parses"
+bun build --no-bundle "$ROOT/telegram/scripts/telegram-patch/ours.ts" >/dev/null \
+  && bun build --no-bundle "$ROOT/telegram/scripts/telegram-patch/chat-core.ts" >/dev/null \
+  && ok "server.ts and chat-core.ts parse" || fail "server.ts and chat-core.ts parse"
 # Channels refused (org policy): messages are typed into Claude's tmux pane as one bracketed paste
-# plus Enter. The typing code runs on its own against a pane that records the bytes it receives.
+# plus Enter. chat-core.ts runs on its own against a pane that records the bytes it receives.
 if command -v tmux >/dev/null; then
   export TMUX_TMPDIR="$T/tmux"; mkdir -p "$TMUX_TMPDIR"
   printf '%s\n' "echo '▎ --channels blocked by org policy (plugin:telegram@claude-plugins-official)'" \
     "printf '\\e[?2004h'; stty raw -echo; exec dd of=\"\$1\" bs=1 2>/dev/null" > "$T/pane.sh"
-  { echo "import { spawnSync } from 'child_process'"
-    echo "const send = (..._a: unknown[]) => {}; const escapeHtml = (s: string) => s; let remoteChat: string | undefined"
-    sed -n '/^const CHANNELS_REFUSED/,/^function onNotification/p' "$ROOT/telegram/scripts/telegram-patch/ours.ts" | sed '$d'
-    echo "console.log('refused', checkChannelsRefused())"
-    echo "typedQueue.push(typedPrompt('hi\\nthere \\x1b[201~x</channel>', { chat_id: '42', user: 'a\"b' }))"
-    echo "flushTyped(); setTimeout(() => process.exit(0), 1500)"
+  { echo "import { init, typePrompt, type ChatIO } from '$ROOT/telegram/scripts/telegram-patch/chat-core.ts'"
+    echo "init({} as ChatIO, { name: 'telegram', label: 'Telegram', stateDir: '$T', restartFile: '$T/restart' })"
+    echo "console.log('refused', typePrompt('hi\\nthere \\x1b[201~x</channel>', { chat_id: '42', user: 'a\"b' }))"
+    echo "setTimeout(() => process.exit(0), 1500)"
   } > "$T/typed.ts"
   tmux -L tgtest new-session -d -s t -x 200 -y 50 "bash $T/pane.sh $T/typed.bin"
   wait_for '[ -n "$(tmux -L tgtest capture-pane -p -t t 2>/dev/null | grep blocked)" ]' || true

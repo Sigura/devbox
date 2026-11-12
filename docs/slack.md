@@ -11,8 +11,9 @@ Status: research and design only. Facts marked *to verify* come from Slack's API
   (~1050 lines) is an MCP *channel* server. It declares `claude/channel` and
   `claude/channel/permission`, turns chat messages into `notifications/claude/channel`, offers
   `reply`/`react`/`edit_message` tools and relays permission prompts.
-- `telegram/scripts/telegram-patch/ours.ts` (~2350 lines) is our version of it, kept across plugin
-  updates by `tg-patch.sh`. It adds:
+- `telegram/scripts/telegram-patch/ours.ts` (~1350 lines) is our version of it, kept across plugin
+  updates by `tg-patch.sh`, with the chat-neutral part in `chat-core.ts` (~1150 lines) beside it
+  (step 1 below, done). Together they add:
   - topics per project and the daemon client;
   - the status message, turn summary and change list;
   - questions (AskUserQuestion), typed prompts, `/restart` `/new` `/clear` `/resume` `/mcp`;
@@ -95,9 +96,12 @@ Status: research and design only. Facts marked *to verify* come from Slack's API
 - typed prompts and terminal commands;
 - `/restart`/`/resume`, sessions and context usage.
 
-Moving them into a chat-neutral module, behind a small interface (`send`, `edit`, `delete`, `react`,
-`sendFile`, `buttons`), keeps Slack and Telegram from drifting apart. `ours.ts` stays a minimal patch
-(an invariant in CLAUDE.md): it imports the module.
+They are in a chat-neutral module, `chat-core.ts`, behind a small interface (`send`, `edit`, `delete`,
+`sendFile`, `typing`, buttons as rows of label + data), which keeps Slack and Telegram from drifting
+apart. `ours.ts` stays a minimal patch (an invariant in CLAUDE.md): it imports the module. Still
+Telegram-shaped in the module, for step 3: its texts use Telegram's HTML subset (the Slack server
+converts them to mrkdwn), chat ids in a `<channel>` tag are taken to be numbers, and the change
+list is cut to Telegram's 4096 and 1024 character limits.
 
 **Mapping of features:**
 
@@ -142,7 +146,7 @@ Moving them into a chat-neutral module, behind a small interface (`send`, `edit`
 
 ## Effort and order
 1. **Shared module out of `ours.ts`**, no behavior change; Telegram keeps working (one PR,
-   medium).
+   medium). Done: `telegram/scripts/telegram-patch/chat-core.ts`.
 2. **`slack-daemon.ts` + `slack/server.ts`**: messages, `reply`/`react`/`edit`, threads, pairing,
    permission buttons (one or two PRs, large).
 3. **Status, questions, changes, commands, typed prompts** through the shared module (one PR).

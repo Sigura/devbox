@@ -55,6 +55,7 @@ tg_update() {
 tg_behind() {
   [ -f "$HOME/.claude/scripts/tg-patch.sh" ] && command -v python3 >/dev/null || return 1
   ! cmp -s "$DEVBOX_DIR/telegram/scripts/telegram-patch/ours.ts" "$HOME/.claude/scripts/telegram-patch/ours.ts" \
+    || ! cmp -s "$DEVBOX_DIR/telegram/scripts/telegram-patch/chat-core.ts" "$HOME/.claude/scripts/telegram-patch/chat-core.ts" \
     || ! bash "$HOME/.claude/scripts/tg-patch.sh" check 2>/dev/null
 }
 

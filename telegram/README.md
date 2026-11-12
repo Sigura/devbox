@@ -7,6 +7,14 @@ that project's Claude session. The official plugin's `server.ts` is patched
 connect to the daemon, and the hooks in `hooks/telegram_bridge.py` forward tool events and
 questions to Telegram.
 
+The patch is two files. `ours.ts` replaces `server.ts` and holds what is Telegram's: access, topics,
+the daemon client, the tools, the permission relay and the bot commands. `chat-core.ts` is installed
+beside it and holds what doesn't depend on the chat: the hook bridge, the status message, the change
+list, questions, typed prompts, terminal commands, `/restart` and `/resume`, sessions and context
+usage. It reaches the chat only through the `send`/`edit`/`delete`/`sendFile`/`typing` functions
+`ours.ts` gives it (`init`), so a second chat ([Slack](../docs/slack.md)) can use the same code.
+`tg-patch.sh` merges `ours.ts` with upstream changes and copies `chat-core.ts` as it is.
+
 ## One-time setup
 **In @BotFather** (the only part devbox can't do for you; setup prints these steps too)
 1. Open https://t.me/BotFather and send `/newbot`. Send a display name (anything, e.g. "Claude
@@ -130,7 +138,7 @@ host's plugin.
 Containers share `~/.claude` but each has its own pid namespace and loopback:
 - **Restart files:** `restart-*` / `restarted-*` are keyed by `<hostname>-<pid>`, because wrapper
   pids repeat in every container (`tg-claude.sh`).
-- **Hook bridge:** `bridge-*.json` is keyed by `<hostname>-<claude pid>` (`ours.ts`,
+- **Hook bridge:** `bridge-*.json` is keyed by `<hostname>-<claude pid>` (`chat-core.ts`,
   `telegram_bridge.py`). Otherwise a hook in one container posts to another container's
   loopback port.
 - **Daemon start:** the daemon also treats a live socket as "another daemon is running"
@@ -146,7 +154,7 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
 - **Stale pid file:** a daemon killed in its container leaves `daemon.pid`, and the next daemon in
   a fresh container usually gets the same pid. It treats its own pid there as stale; before, it took
   itself for a running daemon and exited, again and again under `--restart`.
-- **Status message** (`ours.ts`): it shows progress as well as the current tool: `📋 3/7 · Writing
+- **Status message** (`chat-core.ts`): it shows progress as well as the current tool: `📋 3/7 · Writing
   tests` from Claude's todo list (`TodoWrite`) and `💬` the last sentence Claude wrote this turn,
   read from the last 256 KB of the transcript. Work that a prompt Claude Code makes itself starts
   (a background task ending, a subagent report) gets a status message too, when the conversation
@@ -155,7 +163,7 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
   status.
 - **`/clear`** (`ours.ts`): the same as `/new`, a fresh session, under the name Claude Code uses
   in the terminal.
-- **Claude Code commands** (`ours.ts`): `/compact [instructions]` and `/model NAME` are typed into
+- **Claude Code commands** (`chat-core.ts`): `/compact [instructions]` and `/model NAME` are typed into
   Claude's tmux pane (as typed prompts are), and the lines the screen shows after the command come
   back as an expandable quote ~4 s later. Refused while a dialog is open in the terminal (Enter would
   answer it), and outside tmux. `/model` needs a name: without one it opens a picker. `/cost` and
@@ -168,7 +176,7 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
 - **Permission prompts in devbox** (`ours.ts`): with `APPROVALS` allow or deny (`DEVBOX_APPROVALS` in
   the container), devbox's `PermissionRequest` hook answers every prompt, so the plugin doesn't relay
   them; before, each one left an "Allow / Deny" message in the chat that nobody needed to press.
-- **Context warning** (`ours.ts`): once a session, at 85% of the window or at 300k tokens, since on a
+- **Context warning** (`chat-core.ts`): once a session, at 85% of the window or at 300k tokens, since on a
   1M window 85% comes very late.
 - **📋 Copy button** (`ours.ts`): `reply` takes `copy`, a text of at most 256 characters (Telegram's
   `copy_text` limit) for a Copy button under the message. An html reply with exactly one short
