@@ -130,6 +130,11 @@ eq "copy has the plugin" "$(cat "$HOME/.devbox/plugins/proj/telegram/server.ts")
 echo changed > "$HOME/.devbox/plugins/proj/telegram/server.ts"; : > "$STUB_LOG"; "$DEVBOX" up >/dev/null
 eq "copy refreshed on up" "$(cat "$HOME/.devbox/plugins/proj/telegram/server.ts")" upstream
 eq "host plugin untouched" "$(cat "$plug/server.ts")" upstream
+# tg install with the plugin there: a stale or broken patch in it is replaced by the checkout's
+echo broken > "$plug/server.ts"; out="$("$DEVBOX" tg install 2>&1)"
+eq "install re-applies the patch" "$(cmp -s "$ROOT/telegram/scripts/telegram-patch/ours.ts" "$plug/server.ts" && echo same)" same
+eq "install brings the module" "$(cmp -s "$ROOT/telegram/scripts/telegram-patch/chat-core.ts" "$plug/chat-core.ts" && echo same)" same
+has "install says the patch is applied" "$out" "patch applied to the plugin"
 python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$ROOT/telegram/settings.telegram.json" && ok "settings snippet is JSON" || fail "settings snippet is JSON"
 # TG_BOT=name without its own setup: up says so instead of silently running without Telegram.
 echo 'TG_BOT=work' >> .devbox.conf

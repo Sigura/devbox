@@ -134,6 +134,8 @@
 #                                      username ending in bot), copy the token, and turn on topics
 #                                      (Bot Settings → Threaded Mode). One bot per machine.
 #         devbox tg check              token, topics, paired chats, patch, daemon, lasting 409s
+#         devbox tg install            only copy this checkout's scripts, hooks and patch into ~/.claude and
+#                                      re-apply the patch to the plugin (upgrade does it too)
 #         devbox tg up|down|restart|status|logs   the daemon container (`up` starts it on demand)
 #           in Telegram: a topic per project folder, opened when its Claude starts; /restart, /new,
 #           /resume there; Claude's questions and tool events arrive in it; a finished job posts there.
@@ -516,7 +518,11 @@ case "$cmd" in
   tg)
     case "${1:-check}" in
       setup)   tg_setup ;;
-      install) tg_copy && echo "devbox: tg: scripts and hooks copied into ~/.claude" ;;
+      install) tg_copy; echo "devbox: tg: scripts and hooks copied into ~/.claude"
+               if [ -n "$(plugin_path telegram@claude-plugins-official)" ]; then
+                 bash "$HOME/.claude/scripts/tg-patch.sh" apply || die "tg: the patch didn't apply to the plugin: devbox tg setup"
+                 echo "devbox: tg: patch applied to the plugin (a running container loads it after devbox restart)"
+               fi ;;
       check)   tg_check ;;
       up)      tg_up ;;
       down)    docker rm -f "$TG_NAME" >/dev/null && echo "devbox: removed $TG_NAME" ;;

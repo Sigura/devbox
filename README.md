@@ -150,6 +150,7 @@ are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every set
 | `devbox login --from-host` | copies the host's Claude login over the containers' one (`CLAUDE_HOME` devbox/container). The first `up` does it on its own when they have none; a `/login` in a container is kept after that |
 | `devbox tg setup` | first run (also offered by `devbox init`): plugin, patch, token, topics, pairing, hooks; safe to re-run |
 | `devbox tg check` | token, topics, paired chats, patch, daemon (and lasting `getUpdates 409`s: another program reads the bot); what to do when one fails ([troubleshooting](telegram/README.md#troubleshooting)) |
+| `devbox tg install` | only copy this checkout's scripts, hooks and patch into `~/.claude` and re-apply the patch to the plugin (`devbox upgrade` does it too) |
 | settings | `TG_BOT=NAME` (`.devbox.conf`): a bot of its own for this project, then `devbox tg setup` in it; `TG_DAEMON=off`: no daemon container; `JOB_NOTIFY=off`: no message when a job ends |
 | `devbox tg up\|down\|restart\|status\|logs` | the daemon container (`devbox up` starts it when needed) |
 
