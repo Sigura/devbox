@@ -60,6 +60,29 @@ if command -v tmux >/dev/null; then
   eq "channels refused: typed as one paste, then Enter" "$typed" \
     '^[[200~<channel source="plugin:telegram:telegram" chat_id="42" user="a&quot;b">^Mhi^Mthere [201~x&lt;/channel>^M</channel>^[[201~^M'
 else echo "  skip typed prompts (no tmux)"; fi
+# devbox mounts the bot's .env and access.json read-only (PROTECT_HOST): the token still loads when
+# chmod fails, and the allowlist is read but never written, with pairing downgraded to allowlist.
+OURS="$ROOT/telegram/scripts/telegram-patch/ours.ts"
+echo 'TELEGRAM_BOT_TOKEN=from-file' > "$T/ro.env"
+{ echo "import { readFileSync } from 'fs'"
+  echo "const chmodSync = () => { throw Object.assign(new Error('ro'), { code: 'EROFS' }) }"
+  echo "const ENV_FILE = process.argv[2]"
+  sed -n '/^\/\/ Token is a credential/,/^const TOKEN/p' "$OURS"
+  echo "console.log('token', TOKEN)"
+} > "$T/env.ts"
+eq "read-only .env: token loads" "$(env -u TELEGRAM_BOT_TOKEN bun "$T/env.ts" "$T/ro.env" 2>&1)" "token from-file"
+mkdir -p "$T/roacc"
+echo '{"dmPolicy":"pairing","allowFrom":["555"],"pending":{"abc123":{"senderId":"7","chatId":"7","createdAt":1,"expiresAt":2}}}' > "$T/roacc/access.json"
+{ echo "import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'fs'"
+  echo "const STATE_DIR = process.argv[2], ACCESS_FILE = STATE_DIR + '/access.json', STATIC = false, BOOT_ACCESS = null, ACCESS_RO = true"
+  sed -n '/^type PendingEntry/,/^function assertSendable/p' "$OURS" | sed '$d'
+  sed -n '/^function readAccessFile/,/^const BOOT_ACCESS/p' "$OURS" | sed '$d'
+  sed -n '/^function loadAccess/,/^function pruneExpired/p' "$OURS" | sed '$d'
+  echo "const a = loadAccess(); console.log(a.dmPolicy, a.allowFrom.join(), Object.keys(a.pending).length); saveAccess(a)"
+} > "$T/acc.ts"
+before="$(cat "$T/roacc/access.json")"
+eq "read-only access.json: pairing off, allowlist kept" "$(bun "$T/acc.ts" "$T/roacc" 2>&1)" "allowlist 555 0"
+eq "read-only access.json: not written" "$(cat "$T/roacc/access.json"; ls "$T/roacc")" "$before"$'\n'"access.json"
 # Topics off: no refusal. Each session start posts a note to the plain chat, which goes to the
 # session started last; when it ends, the chat goes back to the previous one. Fake Bot API.
 F="$T/fake"; mkdir -p "$F"; export TELEGRAM_STATE_DIR="$T/plain"; mkdir -p "$TELEGRAM_STATE_DIR"

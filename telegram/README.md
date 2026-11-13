@@ -154,6 +154,9 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
 - **Stale pid file:** a daemon killed in its container leaves `daemon.pid`, and the next daemon in
   a fresh container usually gets the same pid. It treats its own pid there as stale; before, it took
   itself for a running daemon and exited, again and again under `--restart`.
+- **Read-only `.env` and `access.json`** (`ours.ts`): the token loads even when `chmod` of `.env`
+  fails, and an `access.json` on a read-only mount is read but never written, with `pairing`
+  treated as `allowlist` (as in static mode). Both are read-only in project containers.
 - **Status message** (`chat-core.ts`): it shows progress as well as the current tool: `📋 3/7 · Writing
   tests` from Claude's todo list (`TodoWrite`) and `💬` the last sentence Claude wrote this turn,
   read from the last 256 KB of the transcript. Work that a prompt Claude Code makes itself starts

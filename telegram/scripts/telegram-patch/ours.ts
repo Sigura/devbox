@@ -19,7 +19,7 @@ import { z } from 'zod'
 import { Bot, InlineKeyboard, InputFile, type Context } from 'grammy'
 import type { ReactionTypeEmoji } from 'grammy/types'
 import { randomBytes } from 'crypto'
-import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, statSync, renameSync, realpathSync, chmodSync, openSync, closeSync, existsSync } from 'fs'
+import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, statSync, renameSync, realpathSync, chmodSync, openSync, closeSync, existsSync, accessSync, constants } from 'fs'
 import { homedir } from 'os'
 import { spawn } from 'child_process'
 import { connect, type Socket } from 'net'
@@ -38,9 +38,10 @@ const ENV_FILE = join(STATE_DIR, '.env')
 
 // Load ~/.claude/channels/telegram/.env into process.env. Real env wins.
 // Plugin-spawned servers don't get an env block — this is where the token lives.
+// Token is a credential — lock to owner. No-op on Windows (would need ACLs).
+// Fails on a read-only mount (devbox PROTECT_HOST), where the token must still load.
+try { chmodSync(ENV_FILE, 0o600) } catch {}
 try {
-  // Token is a credential — lock to owner. No-op on Windows (would need ACLs).
-  chmodSync(ENV_FILE, 0o600)
   for (const line of readFileSync(ENV_FILE, 'utf8').split('\n')) {
     const m = line.match(/^(\w+)=(.*)$/)
     if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2]
@@ -261,8 +262,21 @@ const BOOT_ACCESS: Access | null = STATIC
     })()
   : null
 
+// devbox mounts access.json read-only in project containers (PROTECT_HOST): it is
+// still re-read, but never written, so pairing is downgraded as in static mode.
+const ACCESS_RO = (() => {
+  try { accessSync(ACCESS_FILE, constants.W_OK); return false }
+  catch (err) { return (err as NodeJS.ErrnoException).code === 'EROFS' }
+})()
+
 function loadAccess(): Access {
-  return BOOT_ACCESS ?? readAccessFile()
+  if (BOOT_ACCESS) return BOOT_ACCESS
+  const a = readAccessFile()
+  if (ACCESS_RO) {
+    if (a.dmPolicy === 'pairing') a.dmPolicy = 'allowlist'
+    a.pending = {}
+  }
+  return a
 }
 
 // Outbound gate — reply/react/edit can only target chats the inbound gate
@@ -275,7 +289,7 @@ function assertAllowedChat(chat_id: string): void {
 }
 
 function saveAccess(a: Access): void {
-  if (STATIC) return
+  if (STATIC || ACCESS_RO) return
   mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 })
   const tmp = ACCESS_FILE + '.tmp'
   writeFileSync(tmp, JSON.stringify(a, null, 2) + '\n', { mode: 0o600 })
