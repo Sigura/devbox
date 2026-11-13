@@ -323,6 +323,9 @@ if [ "${1:-}" = --all ]; then
     *) die "--all works with stop, down, restart, prune, clean" ;;
   esac
 fi
+case "$cmd" in stop|down)
+  [ $# -eq 0 ] || die "$cmd: unexpected '$1': it takes no name and works on this folder's container. Another one: devbox -n $1 $cmd (devbox ls lists them)" ;;
+esac
 
 PROJECT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 

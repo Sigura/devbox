@@ -89,6 +89,14 @@ has "mount: sudo refused" "$out" "sudo mount --bind $T/data failed"
 has "umount: nothing there" "$("$DEVBOX" umount data 2>&1 || true)" "nothing mounted at /mnt/devbox/data"
 rm "$T/bin/sudo"
 
+# stop/down with a name: refused, so this folder's container isn't stopped in the other's place.
+: > "$STUB_LOG"
+for c in stop down; do
+  out="$("$DEVBOX" $c other 2>&1)" && fail "$c NAME: exits non-zero" || ok "$c NAME: exits non-zero"
+  has "$c NAME: says how" "$out" "devbox -n other $c"
+done
+eq "stop/down NAME: docker untouched" "$(grep -c 'docker \(stop\|rm\)' "$STUB_LOG" || true)" 0
+
 # Docker down: one line naming the problem, not its raw error and a wrong "not running".
 export STUB_DOWN=1
 out="$("$DEVBOX" stop 2>&1 || true)"
