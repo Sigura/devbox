@@ -38,10 +38,21 @@ upstream_version() {
   python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$UPSTREAM/.claude-plugin/plugin.json"
 }
 
+# A file left with git's conflict markers doesn't parse, and the plugin then dies at start.
+merged_or_fail() {
+  local f
+  for f in "$@"; do
+    if grep -qE '^(<<<<<<<|>>>>>>>) ' "$f"; then
+      fail "$f has merge conflict markers: resolve them in the devbox checkout, then: devbox tg install"
+    fi
+  done
+}
+
 save() {
   local uv
   uv="$(upstream_version)"
   [ "$uv" = "$INSTALL_VERSION" ] || fail "upstream checkout is $uv but installed is $INSTALL_VERSION; can't pick a base"
+  merged_or_fail "$INSTALLED"
   mkdir -p "$KEEP"
   cp "$INSTALLED" "$OURS"
   cp "$UPSTREAM/server.ts" "$BASE"
@@ -52,6 +63,7 @@ save() {
 saved() {
   [ -f "$OURS" ] && [ -f "$BASE" ] || fail "nothing saved yet, run: $0 save"
   [ -f "$CORE" ] || fail "$CORE missing (ours.ts imports it): devbox tg setup"
+  merged_or_fail "$OURS" "$CORE"
 }
 
 check() {

@@ -33,7 +33,10 @@ tg_up() {
 
 # Copies telegram/scripts and telegram/hooks into ~/.claude (a changed file of yours is kept as .bak).
 tg_copy() {
-  local src="$DEVBOX_DIR/telegram" f dst
+  local src="$DEVBOX_DIR/telegram" f dst unmerged
+  if unmerged="$(grep -rlE '^(<<<<<<<|>>>>>>>) ' "$src/scripts" "$src/hooks")"; then
+    die "tg: merge conflict markers in $(echo "$unmerged" | paste -sd' ' -): nothing was copied. Resolve them, then: devbox tg install"
+  fi
   mkdir -p "$HOME/.claude/scripts/telegram-patch" "$HOME/.claude/hooks"
   while read -r f; do
     dst="$HOME/.claude/${f#"$src"/}"

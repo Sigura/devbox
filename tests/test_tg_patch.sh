@@ -45,4 +45,12 @@ bash "$PATCH" apply 2>"$T/c.log" && fail "conflict: reported" || ok "conflict: r
 has "conflict: says how to resolve" "$(cat "$T/c.log")" "conflict(s); resolve"
 eq "conflict: installed untouched" "$(sed -n 2p "$P/cache/telegram/1.2/server.ts")" BX
 [ ! -f "$P/cache/telegram/1.2/chat-core.ts" ] && ok "conflict: no module without ours" || fail "conflict: no module without ours"
+
+# An ours left unmerged in the checkout (git stash pop) is never installed.
+installed 1.0; printf 'a\nB1\nc\n' > "$P/cache/telegram/1.0/server.ts"
+printf 'a\n<<<<<<< Updated upstream\nB2\n=======\nB3\n>>>>>>> Stashed changes\nc\n' > "$K/ours.ts"
+bash "$PATCH" apply 2>"$T/u.log" && fail "unmerged ours: refused" || ok "unmerged ours: refused"
+has "unmerged ours: says why" "$(cat "$T/u.log")" "ours.ts has merge conflict markers"
+has "unmerged ours: says what to run" "$(cat "$T/u.log")" "then: devbox tg install"
+eq "unmerged ours: installed untouched" "$(sed -n 2p "$P/cache/telegram/1.0/server.ts")" B1
 done_

@@ -99,6 +99,15 @@ eq "changed file kept as .bak" "$(cat "$HOME/.claude/scripts/tg-claude.sh.bak")"
 [ -f "$HOME/.claude/hooks/telegram_bridge.py" ] && ok "hook installed" || fail "hook installed"
 has "install only copies" "$out" "copied into ~/.claude"
 
+# tg install from a checkout with an unmerged patch (git stash pop): refused before anything is copied
+mkdir "$T/co"; cp -r "$ROOT/devbox" "$ROOT"/*.sh "$ROOT/lib" "$ROOT/telegram" "$T/co/"
+printf '<<<<<<< Updated upstream\na\n=======\nb\n>>>>>>> Stashed changes\n' >> "$T/co/telegram/scripts/telegram-patch/ours.ts"
+echo newer >> "$T/co/telegram/scripts/tg-daemon.ts"
+out="$("$T/co/devbox" tg install 2>&1)" && fail "unmerged patch: install refused" || ok "unmerged patch: install refused"
+has "unmerged patch: names the file" "$out" "merge conflict markers in $T/co/telegram/scripts/telegram-patch/ours.ts"
+has "unmerged patch: says what to run" "$out" "then: devbox tg install"
+eq "unmerged patch: nothing copied" "$(cmp -s "$ROOT/telegram/scripts/tg-daemon.ts" "$HOME/.claude/scripts/tg-daemon.ts" && echo same)" same
+
 # tg setup: one-off interactive container with ~/.claude writable, then the daemon
 sed -i '/TG_DAEMON=off/d' .devbox.conf
 : > "$STUB_LOG"; "$DEVBOX" tg setup >/dev/null 2>&1 || true
