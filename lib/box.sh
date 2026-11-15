@@ -268,8 +268,9 @@ history_args() {
 }
 net_gateway() { docker network inspect "$1" -f '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || true; }
 # llm_endpoint URL SETTING: pins the URL's host in the container and adds its address:port to
-# llm_args' allow list. llm-local is this machine at the gateway of the container's own network,
-# where devbox serve --shared publishes.
+# llm_args' allow list. llm-local and host.docker.internal are this machine at the gateway of the
+# container's own network, where devbox serve --shared publishes. Not Docker's host-gateway: that is
+# the bridge's, which the firewall of a container on devbox-net (FIREWALL=proxy) doesn't let through.
 llm_endpoint() {
   local re='^(https?)://([^/:]+)(:([0-9]+))?(/.*)?$'   # in a variable: extglob would read ?( as a pattern
   [[ $1 =~ $re ]] || die "$2 must be http(s)://HOST[:PORT][/PATH], got: $1"
@@ -277,7 +278,7 @@ llm_endpoint() {
   port="${port:-$([ "$scheme" = https ] && echo 443 || echo 80)}"
   if [ "$host" = host.docker.internal ] || [ "$host" = llm-local ]; then
     ip="$(net_gateway "$([ "$FIREWALL" = proxy ] && echo "$PROXY_NET" || echo bridge)")"
-    if [ "$host" = llm-local ]; then pin="$host:$ip"; else pin="$host:host-gateway"; fi
+    pin="$host:$ip"
   elif [[ $host =~ ^[0-9.]+$ ]]; then ip="$host"
   else
     ip="$(getent ahostsv4 "$host" 2>/dev/null | awk 'NR == 1 {print $1}')"

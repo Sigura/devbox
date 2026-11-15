@@ -9,6 +9,7 @@ The short version is the table in the README's
 - [Access and VS Code](#access-and-vs-code)
 - [Claude login](#claude-login)
 - [Telegram](#telegram)
+- [Model servers](#model-servers)
 - [GPUs](#gpus)
 - [Docker on the workstation](#docker-on-the-workstation)
 - [Shell](#shell)
@@ -166,6 +167,26 @@ in Claude lists them (and pending pairings, groups). Strangers' messages are dro
 
 *The bot token was pasted somewhere.* @BotFather: `/mybots` → the bot → *API Token* → *Revoke*, then
 `devbox tg setup` and answer n to "Keep bot …?". Pairing and topics stay.
+
+## Model servers
+
+*`devbox doctor`: `model big (local): no answer from its /health (http://llm-local:8080/v1)`.* doctor
+asks each server of the project's provider (`LLM_PROVIDER`) for `/health` from the host, at
+`127.0.0.1` and the URL's port, and got nothing within 3 s. `devbox llm` shows the same for every
+provider of the machine. Then:
+- Is the server running? `devbox serve ls` in the project that owns it; its log
+  (`devbox serve logs NAME`) shows a model still loading, which answers once it's up.
+- Is the port the one in `~/.config/devbox/llm/NAME.conf`? `devbox serve ls` shows the ports.
+
+doctor's answer is the host's, not the container's. When doctor says `answers` and OpenCode in the
+container still can't connect:
+- The service was started without `--shared`: the port is on `127.0.0.1` only, which containers
+  can't reach. Stop it and serve it again with `--shared`.
+- A host firewall (ufw) blocks containers from the gateway address: allow the ports from Docker's
+  networks. From the container, `devbox sh -c 'curl -sS -m 3 http://llm-local:8080/health'` tells.
+- The container was made before the provider changed: `devbox restart`.
+
+More: [OpenCode](opencode.md).
 
 ## GPUs
 

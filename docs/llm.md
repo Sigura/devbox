@@ -95,7 +95,7 @@ way.
   (`LLM_SMALL_MODEL`, default `LLM_MODEL`) to Claude's container. The key comes from `ENV_FILE`
   as any secret does.
 - **Network:** it resolves the endpoint's host on the host and pins it in the container
-  (`--add-host`). `host.docker.internal` is the host itself; a server on it must be published where
+  (`--add-host`). `host.docker.internal` is the host itself, at the gateway of the container's network; a server on it must be published where
   containers reach it (`devbox serve --shared`), not on `127.0.0.1` only. The firewall then lets exactly that
   address and port through, in both modes:
   - with `FIREWALL=1`, beside the allowlist;

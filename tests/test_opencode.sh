@@ -37,7 +37,7 @@ cat > "$T/bin/docker" <<'STUB'
 printf '%s\n' "docker $*" >> "$STUB_LOG"
 case "$1 ${2:-}" in
   "image inspect") exit 0 ;;
-  "network inspect") [[ $* != *Gateway* ]] || echo 172.17.0.1; exit 0 ;;
+  "network inspect") [[ $* != *Gateway* ]] || { [[ $* == *devbox-net* ]] && echo 172.18.0.1 || echo 172.17.0.1; }; exit 0 ;;
   "inspect "*) exit 1 ;;
 esac
 exit 0
@@ -82,6 +82,14 @@ out="$("$DEVBOX" llm 2>&1)"
 has "llm: the provider and its servers" "$out" "http://llm-local:8085/v1"
 has "llm: this project's" "$out" "local (this project)"
 has "doctor: its models" "$("$DEVBOX" doctor 2>&1 || true)" "model big (local)"
+# The machine's names are pinned to the gateway of the container's own network, which the firewall allows.
+for h in llm-local host.docker.internal; do
+  : > "$STUB_LOG"; printf 'GPUS=none\nFIREWALL=proxy\nAGENT=opencode\nLLM_URL=http://%s:8000/v1\nLLM_MODEL=big\n' "$h" > .devbox.conf
+  out="$("$DEVBOX" up 2>&1)" || fail "proxy: up with $h: $out"; prj="$(grep -- '--name proj ' "$STUB_LOG")"
+  has "proxy: $h is devbox-net's gateway" "$prj" "--add-host $h:172.18.0.1 "
+  has "proxy: $h let through there" "$prj" "-e DEVBOX_LLM_ALLOW=172.18.0.1:8000 "
+done
+printf 'GPUS=none\nFIREWALL=1\nLLM_PROVIDER=local\nLLM_SMALL_MODEL=big\n' > .devbox.conf
 echo LLM_MODEL=nope >> .devbox.conf
 has "unknown model refused" "$("$DEVBOX" restart 2>&1 || true)" "has no server 'nope'"
 printf 'GPUS=none\nLLM_PROVIDER=nope\n' > .devbox.conf
