@@ -14,6 +14,7 @@ printf '%s\n' "docker $*" >> "$STUB_LOG"
 last="${*: -1}"; f="$STUB_ST/$last"
 case "$1" in
   image) exit 0 ;;
+  network) [[ $* != *Gateway* ]] || { [[ $* == *" bridge "* ]] && echo 172.17.0.1 || echo 172.30.0.1; }; exit 0 ;;
   ps) [[ $* == *devbox.serve=1*"devbox.project=$STUB_PROJ"* ]] && ls "$STUB_ST" | grep -v '\.' ; exit 0 ;;
   inspect)
     [ -f "$f" ] || exit 1
@@ -69,6 +70,14 @@ has "stop: docker stop" "$(cat "$STUB_LOG")" "docker stop -t 30 proj-serve-legac
 has "stop: removed" "$(cat "$STUB_LOG")" "docker rm proj-serve-legacy"
 [ -f .devbox/logs/proj-serve-legacy.log ] && ok "stop: log kept" || fail "stop: log kept"
 has "ls: none left" "$("$DEVBOX" serve ls 2>&1)" "no services"
+
+# --shared: also on the gateways of the containers' networks (llm-local), never on every address.
+: > "$STUB_LOG"; out="$("$DEVBOX" serve llm --port 8086 --shared -- srv 2>&1)" || fail "serve --shared: $out"
+has "shared: localhost" "$(run_line)" "-p 127.0.0.1:8086:8086 "
+has "shared: the bridge's gateway" "$(run_line)" "-p 172.17.0.1:8086:8086 "
+has "shared: devbox-net's gateway" "$(run_line)" "-p 172.30.0.1:8086:8086 "
+eq "shared: not on every address" "$(run_line | grep -c -- '-p 8086\|0\.0\.0\.0' || true)" 0
+has "shared: needs a port" "$("$DEVBOX" serve llm2 --shared -- srv 2>&1 || true)" "which port"
 
 # A stopped one is replaced, not refused.
 echo exited > "$T/st/proj-serve-legacy"

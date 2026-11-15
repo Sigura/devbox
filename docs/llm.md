@@ -3,6 +3,9 @@ Claude Code in a devbox container can use a model other than Anthropic's: an ope
 or a server, or another provider's API. devbox passes the endpoint to Claude and opens the firewall
 for it. Everything else stays the same: the sandbox, Telegram, approvals, devbox-gh.
 
+For OpenCode instead of Claude Code, model servers of this machine need no gateway: they are declared
+once and attached to any project with `devbox llm use` ([opencode.md](opencode.md), `LLM_PROVIDER`).
+
 ## How it works
 Claude Code speaks only Anthropic's Messages API (`/v1/messages`), but it reads the endpoint and
 model names from the environment (*to verify* against its current docs, "LLM gateway"):
@@ -92,7 +95,8 @@ way.
   (`LLM_SMALL_MODEL`, default `LLM_MODEL`) to Claude's container. The key comes from `ENV_FILE`
   as any secret does.
 - **Network:** it resolves the endpoint's host on the host and pins it in the container
-  (`--add-host`). `host.docker.internal` is the host itself. The firewall then lets exactly that
+  (`--add-host`). `host.docker.internal` is the host itself; a server on it must be published where
+  containers reach it (`devbox serve --shared`), not on `127.0.0.1` only. The firewall then lets exactly that
   address and port through, in both modes:
   - with `FIREWALL=1`, beside the allowlist;
   - with `FIREWALL=proxy`, directly, since the proxy only does ports 80/443 and the endpoint is

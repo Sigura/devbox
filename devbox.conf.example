@@ -57,6 +57,8 @@ ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com
 # LLM_URL=http://host.docker.internal:4000   # another model behind Claude Code: an Anthropic-compatible
 #                               # endpoint (e.g. LiteLLM in front of vLLM); key: ANTHROPIC_AUTH_TOKEN in ENV_FILE (docs/llm.md)
 # LLM_MODEL=local-coder         # its model name; LLM_SMALL_MODEL for background work (default: LLM_MODEL)
+# LLM_PROVIDER=local            # OpenCode on this machine's model servers, declared in ~/.config/devbox/llm/local.conf
+#                               # (devbox llm use --keep local writes this line; docs/opencode.md)
 # GIT_SIGNING=off               # your git config signs commits: turn signing off in containers only
 #                               # (keys never enter them); default host = your config as is
 # ROLE=none                     # no env built without asking (default ml; --role on up)

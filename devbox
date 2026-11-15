@@ -86,10 +86,18 @@
 #                                                   if running) / remove a finished one's log and end.
 #                                                   ID = name or its timestamp suffix, none = newest.
 #                                                   A job's container goes when it ends; it posts to Telegram
-#   devbox serve NAME [--port N]... [--gpus G] -- CMD...   a long-running service in its own container
+#   devbox serve NAME [--port N]... [--shared] [--gpus G] -- CMD...   a long-running service in its own container
 #                                                   (like a job), ports on localhost, restarted by Docker until
-#                                                   stopped (also after a reboot); no Telegram notice
+#                                                   stopped (also after a reboot); no Telegram notice.
+#                                                   --shared: its ports also answer other containers of this
+#                                                   machine, at llm-local (a model server: docs/opencode.md)
 #   devbox serve [ls] | logs [-f] NAME | stop NAME  this project's services / a service's log / stop and remove it
+#   devbox llm [ls]                                 this machine's model providers for OpenCode
+#                                                   (~/.config/devbox/llm/NAME.conf): their servers, whether
+#                                                   each answers, the containers using them (docs/opencode.md)
+#   devbox llm use [--keep] NAME | off              restart this project's container with OpenCode on that
+#                                                   provider's models (--keep: also LLM_PROVIDER in
+#                                                   .devbox.conf) / back to the settings without it
 #   devbox ide list | import FILE|code|cursor | sync   VS Code / Cursor extensions for the containers
 #   devbox approvals                                what still makes Claude ask in the container, and how
 #                                                   APPROVALS answers it; the last answers
@@ -172,7 +180,7 @@ label() { docker inspect -f "{{index .Config.Labels \"$2\"}}" "$1"; }
 all_boxes() { docker ps -a --filter label=devbox=1 --format '{{.Names}}' | sort; }
 all_jobs() { docker ps -a --filter label=devbox.job=1 --format '{{.Names}}' | sort; }
 all_serves() { docker ps -a --filter label=devbox.serve=1 --format '{{.Names}}' | sort; }
-COMMANDS="up attach sh run install job jobs serve samples restart stop down logs mount umount config approvals inspect template doctor \
+COMMANDS="up attach sh run install job jobs serve llm samples restart stop down logs mount umount config approvals inspect template doctor \
 reset init login ide ls stats build upgrade images prune clean tg net help"
 
 # `devbox CMD --help`: the header lines about CMD (its line and the indented ones under it).
@@ -384,6 +392,10 @@ LLM_URL=""               # another model behind Claude Code: an Anthropic-compat
                          # ENV_FILE as ANTHROPIC_AUTH_TOKEN. Empty: Anthropic (docs/llm.md)
 LLM_MODEL=""             # the model name the endpoint knows, for Claude's main and background work
 LLM_SMALL_MODEL=""       # a smaller one for background work (titles, summaries); default LLM_MODEL
+LLM_PROVIDER=""          # OpenCode with the models of a provider file of this machine, ~/.config/devbox/llm/NAME.conf
+                         # (devbox llm use NAME; docs/opencode.md). The file sets the next two and the default models
+LLM_SERVERS=()           # "ID URL [key=FILE] [ctx=TOKENS] [out=TOKENS]" per OpenAI-compatible server; ID = its model name
+LLM_AGENTS=()            # "AGENT=ID": an OpenCode primary agent running on that model
 GIT_SIGNING=host         # host: your git config as is (signed commits fail in containers: no keys there);
                          # off: commit.gpgsign/tag.gpgSign false in containers only
 DOTFILES=()              # your shell/editor config, read-only at the same path: paths relative to ~ (or absolute),
@@ -394,6 +406,20 @@ ROLE_TEMPLATES=()        # ROLE=template (git URL or folder): an empty folder of
                          # None by default; devbox template adds one to any project
 # shellcheck disable=SC1090
 for f in "$GLOBAL_CONF" "$PROJECT/.devbox.conf"; do [ -f "$f" ] && . "$f"; done
+# LLM_PROVIDER: its file gives the servers and the default models; what the project set itself stays.
+LLM_DIR="$HOME/.config/devbox/llm"
+LLM_PROVIDER="${DEVBOX_LLM_USE-$LLM_PROVIDER}"   # devbox llm use without --keep: this start only
+if [ -n "$LLM_PROVIDER" ]; then
+  [[ $LLM_PROVIDER =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || die "LLM_PROVIDER: '$LLM_PROVIDER' is not a provider name"
+  [ -f "$LLM_DIR/$LLM_PROVIDER.conf" ] || die "LLM_PROVIDER: no $LLM_DIR/$LLM_PROVIDER.conf (docs/opencode.md shows one; devbox llm lists them)"
+  [ -z "$LLM_URL" ] || die "LLM_PROVIDER and LLM_URL are both set: one of them (the provider file names its servers)"
+  own=("$LLM_MODEL" "$LLM_SMALL_MODEL" ${LLM_AGENTS[@]+"${LLM_AGENTS[@]}"})
+  # shellcheck disable=SC1090
+  . "$LLM_DIR/$LLM_PROVIDER.conf"
+  LLM_MODEL="${own[0]:-$LLM_MODEL}" LLM_SMALL_MODEL="${own[1]:-$LLM_SMALL_MODEL}"
+  [ ${#own[@]} -le 2 ] || LLM_AGENTS=("${own[@]:2}")
+  AGENT=opencode
+fi
 CONDA_ROOT="$HOME/.devbox/conda"   # ROLE=ml's conda volume in the containers
 case "$FIREWALL" in 0|1|proxy) ;; *) die "FIREWALL must be 0, 1 or proxy" ;; esac
 # Never ask by default: the container is the safety net. With open egress, Claude would send data
@@ -436,6 +462,8 @@ LIVE_DIR="$HOME/.devbox/mounts/$NAME"
 . "$DEVBOX_DIR/lib/jobs.sh"
 # shellcheck source=lib/serve.sh
 . "$DEVBOX_DIR/lib/serve.sh"
+# shellcheck source=lib/llm.sh
+. "$DEVBOX_DIR/lib/llm.sh"
 # shellcheck source=lib/gh.sh
 . "$DEVBOX_DIR/lib/gh.sh"
 # shellcheck source=lib/doctor.sh
@@ -449,7 +477,7 @@ case "$cmd" in
   net) case "${1:-status}" in up|down|status) need_docker ;; esac ;;
   ide) [ "${1:-list}" != sync ] || need_docker ;;
 esac
-case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net|ide|approvals|inspect|template|doctor|version|_job-notify) ;; *) mine ;; esac
+case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net|ide|llm|approvals|inspect|template|doctor|version|_job-notify) ;; *) mine ;; esac
 
 # Options: up/restart/init take the setup answers too; samples only its own.
 case "$cmd" in
@@ -634,6 +662,12 @@ case "$cmd" in
              logs) shift; serve_logs "$@" ;;
              stop) shift; serve_stop "${1:-}" ;;
              *)    serve "$@" ;;
+           esac ;;
+  llm)     case "${1:-ls}" in
+             ls)  llm_ls ;;
+             use) shift; llm_use "$@" ;;
+             off) llm_off ;;
+             *)   die "llm [ls] | use [--keep] NAME | off" ;;
            esac ;;
   _job-notify) job_notify "${1:?_job-notify JOB}" ;;   # the watcher job_watch starts: removes the job's container, posts
   samples) for d in "${REST[@]}"; do SAMPLES+=("$d"); done

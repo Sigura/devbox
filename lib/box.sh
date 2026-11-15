@@ -266,31 +266,75 @@ history_args() {
   mkdir -p "$d"; chmod 700 "$d"
   a+=(-e DEVBOX_HISTORY="$d" -v "$d:$d")
 }
-llm_args() {
-  [ "$AGENT" != opencode ] || a+=(-e DEVBOX_LLM_MODEL="$LLM_MODEL" -e DEVBOX_LLM_SMALL_MODEL="$LLM_SMALL_MODEL")
-  [ -n "$LLM_URL" ] || return 0
+net_gateway() { docker network inspect "$1" -f '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || true; }
+# llm_endpoint URL SETTING: pins the URL's host in the container and adds its address:port to
+# llm_args' allow list. llm-local is this machine at the gateway of the container's own network,
+# where devbox serve --shared publishes.
+llm_endpoint() {
   local re='^(https?)://([^/:]+)(:([0-9]+))?(/.*)?$'   # in a variable: extglob would read ?( as a pattern
-  [[ $LLM_URL =~ $re ]] || die "LLM_URL must be http(s)://HOST[:PORT][/PATH], got: $LLM_URL"
-  local scheme="${BASH_REMATCH[1]}" host="${BASH_REMATCH[2]}" port="${BASH_REMATCH[4]}" ip
+  [[ $1 =~ $re ]] || die "$2 must be http(s)://HOST[:PORT][/PATH], got: $1"
+  local scheme="${BASH_REMATCH[1]}" host="${BASH_REMATCH[2]}" port="${BASH_REMATCH[4]}" ip pin=""
   port="${port:-$([ "$scheme" = https ] && echo 443 || echo 80)}"
-  if [ "$host" = host.docker.internal ]; then
-    a+=(--add-host host.docker.internal:host-gateway)
-    ip="$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || true)"
-    [ "$FIREWALL" != proxy ] || ip="$(docker network inspect "$PROXY_NET" -f '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || true)"
+  if [ "$host" = host.docker.internal ] || [ "$host" = llm-local ]; then
+    ip="$(net_gateway "$([ "$FIREWALL" = proxy ] && echo "$PROXY_NET" || echo bridge)")"
+    if [ "$host" = llm-local ]; then pin="$host:$ip"; else pin="$host:host-gateway"; fi
   elif [[ $host =~ ^[0-9.]+$ ]]; then ip="$host"
   else
     ip="$(getent ahostsv4 "$host" 2>/dev/null | awk 'NR == 1 {print $1}')"
-    [ -n "$ip" ] && a+=(--add-host "$host:$ip")
+    pin="$host:$ip"
   fi
-  [ -n "$ip" ] || die "LLM_URL: can't resolve $host on this machine"
-  a+=(-e DEVBOX_LLM_ALLOW="$ip:$port")
-  if [ "$AGENT" = claude ]; then
-    a+=(-e ANTHROPIC_BASE_URL="$LLM_URL")
-    [ -z "$LLM_MODEL" ] || a+=(-e ANTHROPIC_MODEL="$LLM_MODEL" -e ANTHROPIC_SMALL_FAST_MODEL="${LLM_SMALL_MODEL:-$LLM_MODEL}")
-  else
-    a+=(-e DEVBOX_LLM_URL="$LLM_URL")
+  [ -n "$ip" ] || die "$2: can't resolve $host on this machine"
+  [ -z "$pin" ] || [[ ",$hosts," == *",$host,"* ]] || a+=(--add-host "$pin")
+  [[ ",$hosts," == *",$host,"* ]] || hosts+=",$host"
+  allow+="${allow:+ }$ip:$port"
+}
+# LLM_PROVIDER: each server of LLM_SERVERS let through the firewall, its key file mounted read-only
+# at its own path (OpenCode reads it there: never in the environment), and the list for
+# opencode-config.sh as words "ID|URL|KEYFILE|CTX|OUT" (- for none).
+llm_servers() {
+  local s id url rest kv key ctx out lines="" ids=" " m
+  [ ${#LLM_SERVERS[@]} -gt 0 ] || die "LLM_PROVIDER=$LLM_PROVIDER: no LLM_SERVERS in $LLM_DIR/$LLM_PROVIDER.conf"
+  for s in "${LLM_SERVERS[@]}"; do
+    read -r id url rest <<<"$s"
+    [[ $id =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] && [ -n "$url" ] || die "LLM_SERVERS: 'ID URL [key=FILE] [ctx=N] [out=N]', got: $s"
+    key=- ctx=- out=-
+    for kv in $rest; do
+      case "$kv" in
+        key=?*) key="${kv#key=}"; key="${key/#\~/$HOME}" ;;
+        ctx=+([0-9])) ctx="${kv#ctx=}" ;;
+        out=+([0-9])) out="${kv#out=}" ;;
+        *) die "LLM_SERVERS ($id): unknown '$kv' (key=FILE ctx=TOKENS out=TOKENS)" ;;
+      esac
+    done
+    if [ "$key" != - ]; then
+      [ -f "$key" ] || die "LLM_SERVERS ($id): no key file $key"
+      a+=(-v "$key:$key:ro")
+    fi
+    llm_endpoint "$url" "LLM_SERVERS ($id)"
+    [[ "$url$key" != *[\|[:space:]]* ]] || die "LLM_SERVERS ($id): no spaces or | in the URL and the key file's path"
+    lines+="${lines:+ }$id|$url|$key|$ctx|$out"; ids+="$id "
+  done
+  for m in "$LLM_MODEL" "$LLM_SMALL_MODEL" "${LLM_AGENTS[@]#*=}"; do
+    [ -z "$m" ] || [[ $ids == *" $m "* ]] || die "LLM_PROVIDER=$LLM_PROVIDER has no server '$m' (LLM_MODEL, LLM_SMALL_MODEL, LLM_AGENTS); it has:$ids"
+  done
+  a+=(-e DEVBOX_LLM_SERVERS="$lines" -e DEVBOX_LLM_AGENTS="${LLM_AGENTS[*]}" --label devbox.llm="$LLM_PROVIDER")
+}
+llm_args() {
+  local allow="" hosts=""
+  [ "$AGENT" != opencode ] || a+=(-e DEVBOX_LLM_MODEL="$LLM_MODEL" -e DEVBOX_LLM_SMALL_MODEL="$LLM_SMALL_MODEL")
+  [ -z "$LLM_PROVIDER" ] || llm_servers
+  if [ -n "$LLM_URL" ]; then
+    llm_endpoint "$LLM_URL" LLM_URL
+    if [ "$AGENT" = claude ]; then
+      a+=(-e ANTHROPIC_BASE_URL="$LLM_URL")
+      [ -z "$LLM_MODEL" ] || a+=(-e ANTHROPIC_MODEL="$LLM_MODEL" -e ANTHROPIC_SMALL_FAST_MODEL="${LLM_SMALL_MODEL:-$LLM_MODEL}")
+    else
+      a+=(-e DEVBOX_LLM_URL="$LLM_URL")
+    fi
   fi
-  [ "$FIREWALL" != proxy ] || a+=(-e NO_PROXY="localhost,127.0.0.1,$host" -e no_proxy="localhost,127.0.0.1,$host")
+  [ -n "$allow" ] || return 0
+  a+=(-e DEVBOX_LLM_ALLOW="$allow")
+  [ "$FIREWALL" != proxy ] || a+=(-e NO_PROXY="localhost,127.0.0.1$hosts" -e no_proxy="localhost,127.0.0.1$hosts")
 }
 
 # What Claude in this project's container loads: devbox's own part, then the settings, hooks, skills,
@@ -308,7 +352,9 @@ inspect() {
   echo "  Network: FIREWALL=$FIREWALL${ALLOW_DOMAINS:+, ALLOW_DOMAINS=$ALLOW_DOMAINS}"
   if gh_on; then echo "  MCP from devbox: devbox-gh (GH_PR=on, pushes to $GH_PUSH_BRANCHES)"
   elif [ "$GH_PR" = on ]; then echo "  MCP from devbox: devbox-gh off: GH_PR=on, but no $(gh_lack) on the host"; fi
-  if [ "$AGENT" = opencode ]; then echo "  Model: ${LLM_MODEL:-(OpenCode picks: opencode auth login in the container)}${LLM_URL:+ at $LLM_URL}"
+  if [ -n "$LLM_PROVIDER" ]; then
+    echo "  Model: $LLM_MODEL, small: ${LLM_SMALL_MODEL:-$LLM_MODEL}${LLM_AGENTS[*]:+, agents: ${LLM_AGENTS[*]}} (LLM_PROVIDER=$LLM_PROVIDER: devbox llm shows its servers)"
+  elif [ "$AGENT" = opencode ]; then echo "  Model: ${LLM_MODEL:-(OpenCode picks: opencode auth login in the container)}${LLM_URL:+ at $LLM_URL}"
   elif [ -n "$LLM_URL" ]; then echo "  Model: ${LLM_MODEL:-(the endpoint default)} at $LLM_URL (LLM_URL), not Anthropic"
   else echo "  Model: Anthropic (Claude Code's default, or --model in CLAUDE_ARGS)"; fi
   echo

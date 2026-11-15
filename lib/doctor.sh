@@ -271,7 +271,8 @@ doctor() {
   fi
 
   # Claude login: containers don't see the host's login unless CLAUDE_HOME=host.
-  if [ "$AGENT" = opencode ]; then d_info "agent: OpenCode (AGENT=opencode); log in with opencode auth login in devbox sh, or keys in ENV_FILE; no Claude login needed"
+  if [ -n "$LLM_PROVIDER" ]; then d_info "agent: OpenCode on this machine's models (LLM_PROVIDER=$LLM_PROVIDER, default $LLM_MODEL); no Claude login needed"
+  elif [ "$AGENT" = opencode ]; then d_info "agent: OpenCode (AGENT=opencode); log in with opencode auth login in devbox sh, or keys in ENV_FILE; no Claude login needed"
   elif [ -n "$ENV_FILE" ] && grep -qs '^ANTHROPIC_API_KEY=.' "$ENV_FILE"; then d_ok "Claude: ANTHROPIC_API_KEY in $ENV_FILE"
   elif [ "$CLAUDE_HOME" = host ]; then
     if [ -s "$HOME/.claude/.credentials.json" ]; then d_ok "Claude login: ~/.claude (CLAUDE_HOME=host)"
@@ -298,6 +299,7 @@ doctor() {
     else d_info "Claude account in containers: no /login account in $cfg"; fi
   done
 
+  llm_doctor
   if [ "$AGENT" = opencode ]; then d_note "Telegram: not with AGENT=opencode yet (docs/opencode.md)"
   elif [ -f "$TG_STATE/.env" ] || [ -n "$TG_BOT" ]; then
     tg_check | sed 's/^/  /' || D_RC=1

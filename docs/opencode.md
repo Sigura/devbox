@@ -29,6 +29,70 @@ What devbox sets up: `opencode-config.sh` generates the config at start, passed 
 - Logins and sessions in `~/.devbox/opencode/<container>` (`XDG_DATA_HOME`), kept across restarts.
   `devbox reset` leaves them.
 
+## This machine's models for any project (`LLM_PROVIDER`)
+Model servers that one project runs (llama.cpp, vLLM: OpenAI-compatible) can serve OpenCode in every
+other project's container. They are declared once per machine, in a provider file.
+
+**1. Run the servers as services** of the project that owns them, so its `devbox restart` doesn't
+stop them:
+```bash
+devbox serve coder --port 8086 --shared --gpus all -- scripts/llm-serve.sh qwen-coder
+devbox serve big --port 8080 --shared --gpus all -- bash -c 'scripts/warm-cache.sh big && exec scripts/llm-serve.sh big'
+```
+- `--shared` publishes the port on `127.0.0.1` and on the gateway addresses of Docker's bridge and
+  of `devbox-net`, where other containers reach this machine. Never on `0.0.0.0`: nothing outside
+  the machine gets in.
+- The server must listen on `0.0.0.0` inside its container.
+- Anything to do before the server starts (warming the page cache) goes in front of `exec` in the
+  command. Docker runs it again on each restart, also after a reboot.
+- A service gets the project's `MEMORY` and `CPUS` limits. Leave them unset for a model that lives
+  in the page cache.
+
+**2. The provider file**, `~/.config/devbox/llm/NAME.conf`. It holds paths to the keys, not the keys:
+```bash
+LLM_SERVERS=(   # ID URL [key=FILE] [ctx=TOKENS out=TOKENS]; ID is the model name the server answers to
+  "qwen-coder http://llm-local:8086/v1 key=~/llm/secrets/qwen-coder.key ctx=65536  out=16384"
+  "qwen-fast  http://llm-local:8085/v1 key=~/llm/secrets/qwen-fast.key  ctx=65536  out=16384"
+  "big        http://llm-local:8080/v1 key=~/llm/secrets/big.key        ctx=131072 out=32768"
+)
+LLM_MODEL=qwen-coder            # OpenCode's default model
+LLM_SMALL_MODEL=qwen-fast       # titles, summaries; default LLM_MODEL
+LLM_AGENTS=(deep=big)           # a primary agent "deep" on that model (Tab switches agents)
+```
+- `llm-local` is this machine as a container sees it: the gateway of the container's network. Another
+  machine's server goes by its host name (`http://gpu-box:8000/v1`).
+- `ctx` and `out` (the context window and the longest reply, in tokens) go together.
+
+**3. Attach it to a project**, in the project's folder:
+
+| Command | What |
+|---|---|
+| `devbox llm use NAME` | restarts the container with OpenCode on the provider's models, until the container is made again |
+| `devbox llm use --keep NAME` | also saves `LLM_PROVIDER=NAME` in the project's `.devbox.conf` |
+| `devbox llm off` | removes it and restarts: back to the project's other settings (Claude Code by default) |
+| `devbox llm` | the providers of this machine, each server with whether its `/health` answers, and the running containers using them |
+
+`LLM_PROVIDER` means `AGENT=opencode`. A project can set its own `LLM_MODEL`, `LLM_SMALL_MODEL` and
+`LLM_AGENTS` in `.devbox.conf`; they win over the provider file's. It can't be combined with `LLM_URL`.
+
+What devbox does at start:
+- **Config:** one OpenCode provider per server, named as its model (`qwen-coder/qwen-coder`), with
+  the limits, `model`, `small_model` and the agents.
+- **Keys:** each key file is mounted read-only at its own path, and the config reads it from there
+  (`{file:…}`). The keys are never in the environment, the project's files or `docker inspect`. The
+  agent in the container can read them, as it can any secret it uses.
+- **Network:** `llm-local` is pinned to the gateway (`--add-host`), and the firewall lets through only
+  the declared addresses and ports, in both `FIREWALL` modes.
+
+`devbox doctor` shows each model of every provider. One that doesn't answer fails the check only for
+the provider this project uses. Then:
+- is its service running? `devbox serve ls` in the project that owns it (a model may still be warming);
+- was it started with `--shared`? Without it the port is on `127.0.0.1` only, which containers can't reach;
+- a host firewall (ufw) may block containers from the gateway address: allow the ports from Docker's networks.
+
+Not checked yet on a real machine: the route from a container to a `--shared` port, and that OpenCode
+drops the key file's last newline.
+
 Not there yet: Telegram (off, and `devbox up` says so), job notices to a topic, the 📋/💬 status,
 `devbox approvals` (it reads Claude's settings). OpenCode also reads `~/.claude` (your `CLAUDE.md`,
 skills); Claude's hooks don't run.

@@ -10,9 +10,12 @@
 PROXY_NAME=devbox-proxy PROXY_NET=devbox-net PROXY_DIR="$HOME/.devbox/proxy"
 proxy_running() { [ "$(docker inspect -f '{{.State.Running}}' "$PROXY_NAME" 2>/dev/null)" = true ]; }
 
-proxy_up() {
+proxy_net() {
   docker network inspect "$PROXY_NET" >/dev/null 2>&1 \
     || docker network create --label devbox.net=1 "$PROXY_NET" >/dev/null
+}
+proxy_up() {
+  proxy_net
   mkdir -p "$PROXY_DIR/clients"; chmod 700 "$PROXY_DIR"
   if docker inspect "$PROXY_NAME" >/dev/null 2>&1; then
     proxy_running || docker start "$PROXY_NAME" >/dev/null; return 0

@@ -11,10 +11,14 @@ case "${DEVBOX_APPROVALS:-allow}" in
 esac
 rules="${DEVBOX_RULES:-/etc/devbox/CLAUDE.md}"; [ "$rules" != none ] || rules=""
 
+# LLM_PROVIDER: words "ID|URL|KEYFILE|CTX|OUT" (- for none), one provider per server, named as its model.
 jq -n --argjson perm "$perm" --arg rules "$rules" --arg sock "${DEVBOX_GH_SOCK:-}" \
-  --arg url "${DEVBOX_LLM_URL:-}" --arg model "${DEVBOX_LLM_MODEL:-}" --arg small "${DEVBOX_LLM_SMALL_MODEL:-}" '
+  --arg url "${DEVBOX_LLM_URL:-}" --arg model "${DEVBOX_LLM_MODEL:-}" --arg small "${DEVBOX_LLM_SMALL_MODEL:-}" \
+  --arg servers "${DEVBOX_LLM_SERVERS:-}" --arg agents "${DEVBOX_LLM_AGENTS:-}" '
   ($small | if . == "" then $model else . end) as $small
-  | def ref($m): if $url == "" then $m else "devbox/" + $m end;
+  | ($servers | split(" ") | map(select(. != "") | split("|")
+      | {id: .[0], url: .[1], key: .[2], limit: ({context: .[3], output: .[4]} | map_values(select(. != "-") | tonumber))})) as $srv
+  | def ref($m): if any($srv[]; .id == $m) then $m + "/" + $m elif $url == "" then $m else "devbox/" + $m end;
   {autoupdate: false}
   + (if $perm then {permission: $perm} else {} end)
   + (if $rules != "" then {instructions: [$rules]} else {} end)
@@ -22,4 +26,8 @@ jq -n --argjson perm "$perm" --arg rules "$rules" --arg sock "${DEVBOX_GH_SOCK:-
   + (if $url != "" then {provider: {devbox: {npm: "@ai-sdk/openai-compatible", name: "devbox",
        options: {baseURL: $url, apiKey: "{env:LLM_API_KEY}"},
        models: ([$model, $small] | unique | map(select(. != "") | {key: ., value: {}}) | from_entries)}}} else {} end)
+  + (if $srv != [] then {provider: ($srv | map({key: .id, value: {npm: "@ai-sdk/openai-compatible", name: .id,
+       options: ({baseURL: .url} + (if .key != "-" then {apiKey: ("{file:" + .key + "}")} else {} end)),
+       models: {(.id): (if (.limit | length) == 2 then {limit: .limit} else {} end)}}}) | from_entries)} else {} end)
+  + (if $agents != "" then {agent: ($agents | split(" ") | map(split("=") | {key: .[0], value: {mode: "primary", model: ref(.[1])}}) | from_entries)} else {} end)
   + (if $model != "" then {model: ref($model), small_model: ref($small)} else {} end)'

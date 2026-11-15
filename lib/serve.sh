@@ -6,14 +6,15 @@ serve_name() { echo "$NAME-serve-$1"; }
 serve_names() { docker ps -a --filter label=devbox.serve=1 --filter "label=devbox.project=$PROJECT" --format '{{.Names}}' | sort; }
 
 serve() {
-  local gpus="" ports=() svc
-  [ -n "${1:-}" ] && [[ $1 != -* ]] || die "serve NAME [--port N]... [--gpus G] -- CMD... (devbox serve --help)"
+  local gpus="" ports=() svc shared="" ip p
+  [ -n "${1:-}" ] && [[ $1 != -* ]] || die "serve NAME [--port N]... [--shared] [--gpus G] -- CMD... (devbox serve --help)"
   svc="$1"; shift
   [[ $svc =~ ^[a-z0-9][a-z0-9_.-]*$ ]] || die "serve: '$svc' is not a service name (lower-case letters, digits, . _ -)"
   while [ $# -gt 0 ]; do
     case "$1" in
       --port)   val --port "${2:-}" "a port number"; [[ $2 == +([0-9]) ]] || die "--port takes a number, e.g. 8000"
                 ports+=("127.0.0.1:$2:$2"); shift 2 ;;
+      --shared) shared=1; shift ;;
       --gpus)   val --gpus "${2:-}" "all, none, a count or device=0,1"; gpus="$2"; shift 2 ;;
       --gpus=*) gpus="${1#--gpus=}"; shift ;;
       --)       shift; break ;;
@@ -21,7 +22,16 @@ serve() {
       *)        break ;;
     esac
   done
-  [ $# -gt 0 ] || die "serve $svc [--port N]... [--gpus G] -- CMD..."
+  [ $# -gt 0 ] || die "serve $svc [--port N]... [--shared] [--gpus G] -- CMD..."
+  # --shared: other containers reach this machine at their network's gateway (llm-local), in both
+  # firewall modes; never 0.0.0.0, so nothing outside the machine does.
+  if [ -n "$shared" ]; then
+    [ ${#ports[@]} -gt 0 ] || die "serve --shared: which port? --port N"
+    proxy_net
+    for ip in $(net_gateway bridge) $(net_gateway "$PROXY_NET"); do
+      for p in "${ports[@]}"; do [[ $p != 127.0.0.1:* ]] || ports+=("$ip:${p#127.0.0.1:}"); done
+    done
+  fi
   if [ -n "$gpus" ]; then
     gpus="$(gpus_value "serve: --gpus" "$gpus")" || exit 1
     GPUS="$gpus"
@@ -38,7 +48,7 @@ serve() {
   local a=(run -d --name "$sname" --hostname "$sname" --restart unless-stopped --label devbox.serve=1
     --label devbox.serve.name="$svc" --label devbox.serve.cmd="$*" --label devbox.serve.ports="${ports[*]}")
   box_args job "$sname"
-  local p; for p in "${ports[@]}"; do a+=(-p "$p"); done
+  for p in "${ports[@]}"; do a+=(-p "$p"); done
   # Each (re)start appends to the log under a marker line, so Docker's restarts show in it.
   run_box "$sname" "${a[@]}" "$BOX_IMAGE" bash -lc "set -o pipefail; echo \"--- \$(date -Is) started\" >> $(printf '%q' "$log"); $(printf '%q ' "$@") 2>&1 | tee -a $(printf '%q' "$log")"
   echo "devbox: $svc started as $sname${ports[*]:+ on ${ports[*]}}${gpus:+ (GPUs $GPUS)}, log: $log (devbox serve logs -f $svc)"

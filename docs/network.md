@@ -12,6 +12,9 @@
   Telegram daemon keeps the IP allowlist.
 - **`0`**: no limits.
 
+Model servers are let through beside the allowlist, by address and port: the endpoint of `LLM_URL`
+and the servers of `LLM_PROVIDER` ([llm.md](llm.md), [opencode.md](opencode.md)).
+
 Every container may reach the hosts in [allowlist.txt](../allowlist.txt): Claude, Telegram, GitHub,
 GitLab, Bitbucket, PyPI, PyTorch, NVIDIA wheels, conda, npm/Yarn, Cargo, Go modules, Ubuntu apt,
 VS Code/Open VSX and Hugging Face. Anything else goes in the project's `ALLOW_DOMAINS`
