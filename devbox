@@ -86,11 +86,12 @@
 #                                                   if running) / remove a finished one's log and end.
 #                                                   ID = name or its timestamp suffix, none = newest.
 #                                                   A job's container goes when it ends; it posts to Telegram
-#   devbox serve NAME [--port N]... [--shared] [--gpus G] -- CMD...   a long-running service in its own container
+#   devbox serve NAME [--port N]... [--shared] [--llm NAME] [--gpus G] -- CMD...   a long-running service in its own container
 #                                                   (like a job), ports on localhost, restarted by Docker until
 #                                                   stopped (also after a reboot); no Telegram notice.
 #                                                   --shared: its ports also answer other containers of this
-#                                                   machine, at llm-local (a model server: docs/opencode.md)
+#                                                   machine, at llm-local (a model server: docs/opencode.md).
+#                                                   --llm NAME: it reaches that provider's servers at llm-local
 #   devbox serve [ls] | logs [-f] NAME | stop NAME  this project's services / a service's log / stop and remove it
 #   devbox llm [ls]                                 this machine's model providers for OpenCode
 #                                                   (~/.config/devbox/llm/NAME.conf): their servers, whether

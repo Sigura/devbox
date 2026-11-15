@@ -6,8 +6,8 @@ serve_name() { echo "$NAME-serve-$1"; }
 serve_names() { docker ps -a --filter label=devbox.serve=1 --filter "label=devbox.project=$PROJECT" --format '{{.Names}}' | sort; }
 
 serve() {
-  local gpus="" ports=() svc shared="" ip p
-  [ -n "${1:-}" ] && [[ $1 != -* ]] || die "serve NAME [--port N]... [--shared] [--gpus G] -- CMD... (devbox serve --help)"
+  local gpus="" ports=() svc shared="" ip p llm="" allow="" hosts=""
+  [ -n "${1:-}" ] && [[ $1 != -* ]] || die "serve NAME [--port N]... [--shared] [--llm NAME] [--gpus G] -- CMD... (devbox serve --help)"
   svc="$1"; shift
   [[ $svc =~ ^[a-z0-9][a-z0-9_.-]*$ ]] || die "serve: '$svc' is not a service name (lower-case letters, digits, . _ -)"
   while [ $# -gt 0 ]; do
@@ -15,6 +15,7 @@ serve() {
       --port)   val --port "${2:-}" "a port number"; [[ $2 == +([0-9]) ]] || die "--port takes a number, e.g. 8000"
                 ports+=("127.0.0.1:$2:$2"); shift 2 ;;
       --shared) shared=1; shift ;;
+      --llm)    val --llm "${2:-}" "a provider's name (devbox llm lists them)"; llm="$2"; shift 2 ;;
       --gpus)   val --gpus "${2:-}" "all, none, a count or device=0,1"; gpus="$2"; shift 2 ;;
       --gpus=*) gpus="${1#--gpus=}"; shift ;;
       --)       shift; break ;;
@@ -22,7 +23,12 @@ serve() {
       *)        break ;;
     esac
   done
-  [ $# -gt 0 ] || die "serve $svc [--port N]... [--shared] [--gpus G] -- CMD..."
+  [ $# -gt 0 ] || die "serve $svc [--port N]... [--shared] [--llm NAME] [--gpus G] -- CMD..."
+  if [ -n "$llm" ]; then
+    [ -f "$LLM_DIR/$llm.conf" ] || die "serve --llm: no $LLM_DIR/$llm.conf (devbox llm lists them)"
+    # shellcheck disable=SC1090
+    LLM_PROVIDER="$llm"; . "$LLM_DIR/$llm.conf"
+  fi
   # --shared: other containers reach this machine at their network's gateway (llm-local), in both
   # firewall modes; never 0.0.0.0, so nothing outside the machine does.
   if [ -n "$shared" ]; then
@@ -49,6 +55,8 @@ serve() {
     --label devbox.serve.name="$svc" --label devbox.serve.cmd="$*" --label devbox.serve.ports="${ports[*]}")
   box_args job "$sname"
   for p in "${ports[@]}"; do a+=(-p "$p"); done
+  # --llm: a service in front of the model servers (a router) reaches them at llm-local, as OpenCode does.
+  [ -z "$llm" ] || { llm_servers; llm_allow; }
   # Each (re)start appends to the log under a marker line, so Docker's restarts show in it.
   run_box "$sname" "${a[@]}" "$BOX_IMAGE" bash -lc "set -o pipefail; echo \"--- \$(date -Is) started\" >> $(printf '%q' "$log"); $(printf '%q ' "$@") 2>&1 | tee -a $(printf '%q' "$log")"
   echo "devbox: $svc started as $sname${ports[*]:+ on ${ports[*]}}${gpus:+ (GPUs $GPUS)}, log: $log (devbox serve logs -f $svc)"

@@ -45,6 +45,9 @@ devbox serve big --port 8080 --shared --gpus all -- bash -c 'scripts/warm-cache.
 - The server must listen on `0.0.0.0` inside its container.
 - Anything to do before the server starts (warming the page cache) goes in front of `exec` in the
   command. Docker runs it again on each restart, also after a reboot.
+- A service in front of the others (a router) gets `--llm NAME`: it then reaches the provider's
+  servers at `llm-local` too, and only those ports. Without it a service has no `llm-local`, and
+  `127.0.0.1` in it is the service itself.
 - A service gets the project's `MEMORY` and `CPUS` limits. Leave them unset for a model that lives
   in the page cache.
 

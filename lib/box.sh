@@ -332,6 +332,9 @@ llm_args() {
       a+=(-e DEVBOX_LLM_URL="$LLM_URL")
     fi
   fi
+  llm_allow
+}
+llm_allow() {
   [ -n "$allow" ] || return 0
   a+=(-e DEVBOX_LLM_ALLOW="$allow")
   [ "$FIREWALL" != proxy ] || a+=(-e NO_PROXY="localhost,127.0.0.1$hosts" -e no_proxy="localhost,127.0.0.1$hosts")

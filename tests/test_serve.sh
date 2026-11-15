@@ -77,6 +77,13 @@ has "shared: localhost" "$(run_line)" "-p 127.0.0.1:8086:8086 "
 has "shared: the bridge's gateway" "$(run_line)" "-p 172.17.0.1:8086:8086 "
 has "shared: devbox-net's gateway" "$(run_line)" "-p 172.30.0.1:8086:8086 "
 eq "shared: not on every address" "$(run_line | grep -c -- '-p 8086\|0\.0\.0\.0' || true)" 0
+mkdir -p "$HOME/.config/devbox/llm"; echo 'LLM_SERVERS=("big http://llm-local:8080/v1")' > "$HOME/.config/devbox/llm/local.conf"
+printf "GPUS=none\nROLE=none\nFIREWALL=1\n" > .devbox.conf
+: > "$STUB_LOG"; out="$("$DEVBOX" serve router --port 8090 --shared --llm local -- srv 2>&1)" || fail "serve --llm: $out"
+has "llm: llm-local in the service" "$(run_line)" "--add-host llm-local:172.17.0.1 "
+has "llm: the provider's ports let through" "$(run_line)" "-e DEVBOX_LLM_ALLOW=172.17.0.1:8080 "
+has "llm: unknown provider" "$("$DEVBOX" serve r2 --llm nope -- srv 2>&1 || true)" "no $HOME/.config/devbox/llm/nope.conf"
+printf "GPUS=none\nROLE=none\n" > .devbox.conf
 has "shared: needs a port" "$("$DEVBOX" serve llm2 --shared -- srv 2>&1 || true)" "which port"
 
 # A stopped one is replaced, not refused.
