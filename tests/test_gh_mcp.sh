@@ -162,11 +162,12 @@ coproc BR { python3 -I "$GHMCP" bridge "$sock" 2>"$T/bridge.err"; }
 ask() { echo "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":\"tools/list\"}" >&"${BR[1]}"; read -r -t 20 reply <&"${BR[0]}"; echo "$reply"; }
 has "bridge: before the restart" "$(ask 1)" '"id": 1, "result"'
 kill "$srv"; wait "$srv" 2>/dev/null || [ $? = 143 ]   # SIGTERM
-python3 -I "$GHMCP" serve --project "$p" --sock "$sock" --branches 'feat/*' --mirror "$mirror" >>"$T/serve.log" 2>&1 &
+python3 -I "$GHMCP" serve --project "$p" --sock "$sock" --branches 'feat/*' --mirror "$mirror" --force off >>"$T/serve.log" 2>&1 &
 srv=$!
 has "bridge: after the restart, same session" "$(ask 2)" '"id": 2, "result"'
 br_pid="$BR_PID" br_in="${BR[1]}"; exec {br_in}>&-; rc=0; wait "$br_pid" || rc=$?
 eq "bridge: exits when Claude closes it" "$rc" 0
+has "push force: refused by a server with --force off" "$(cd "$p" && call push '{"branch":"feat/x","force":true}')" "ERROR: forced pushes are turned off for this project (GH_FORCE_PUSH=off)"
 # devbox wiring (stub docker): up starts the server and mounts only its folder; down stops it.
 mkdir -p "$T/dbin"; export PATH="$T/dbin:$PATH"
 cat > "$T/dbin/docker" <<'STUB'
@@ -189,16 +190,18 @@ has "up: socket path for Claude" "$run" "DEVBOX_GH_SOCK=$d/sock"
 has "up: only the socket's folder mounted" "$run" "-v $d:$d "
 python3 -I "$GHMCP" ping "$d/sock" && ok "up: server running" || fail "up: server running"
 has "up: its repo copy outside what's mounted, origin from the project" "$(pgrep -af -- "--sock $d/sock" | grep -v bash)" \
-  "--mirror $HOME/.devbox/gh-mirror/box.git --origin https://github.com/o/r.git"
+  "--mirror $HOME/.devbox/gh-mirror/box.git --origin https://github.com/o/r.git --force on"
 eq "up: folder yours only" "$(stat -c %a "$d")" 700
 pid="$(cat "$d/pid")"
 pkill -f -- "--sock $d/sock"
 for _ in $(seq 50); do python3 -I "$GHMCP" ping "$d/sock" 2>/dev/null && break; sleep 0.1; done
 python3 -I "$GHMCP" ping "$d/sock" && ok "watchdog: a dead server starts again" || fail "watchdog: a dead server starts again"
+echo 'GH_FORCE_PUSH=off' >> .devbox.conf
 "$DEVBOX" restart >/dev/null 2>&1 || fail "restart with GH_PR=on"
 for _ in $(seq 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
 ! kill -0 "$pid" 2>/dev/null && ok "restart: old server stopped" || fail "restart: old server stopped"
 python3 -I "$GHMCP" ping "$d/sock" && ok "restart: new server running" || fail "restart: new server running"
+has "restart: GH_FORCE_PUSH=off reaches the server" "$(pgrep -af -- "--sock $d/sock" | grep -v bash)" "--force off"
 pid="$(cat "$d/pid")"
 "$DEVBOX" down >/dev/null 2>&1
 for _ in $(seq 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done

@@ -2,6 +2,7 @@
 """Pull requests for one project, from inside its devbox container, without credentials in it.
 
   gh-mcp.py serve --project DIR --sock PATH --mirror GITDIR --origin URL [--branches 'feat/* fix/* claude/*']
+                  [--force on|off]
                      on the host: an MCP server on a unix socket that runs git push and gh with
                      your own login, for URL's repo only
   gh-mcp.py bridge PATH
@@ -10,7 +11,7 @@
                      exit 0 when a server answers on PATH
 
 Each tool is a fixed git/gh command with checked arguments: pushes go only to branches matching
---branches, never to master, main or the repo's default branch, and forced only when asked, with a
+--branches, never to master, main or the repo's default branch, and forced only when asked (never with --force off), with a
 lease on the remote branch as the container last fetched it; there is no merge, close or other repo.
 
 The host never runs git in DIR: the container can write all of DIR/.git, and git takes its config
@@ -81,8 +82,9 @@ def sha(v, what="sha"):
 
 
 class Project:
-    def __init__(self, path, branches, mirror, origin, log=print):
+    def __init__(self, path, branches, mirror, origin, log=print, force=True):
         self.path = path
+        self.force = force
         self.patterns = branches.split()
         self.mirror = mirror
         self.origin = origin
@@ -172,6 +174,9 @@ class Project:
         c = sha(a["sha"])
         lease = []
         if a.get("force"):
+            if not self.force:
+                raise ToolError("forced pushes are turned off for this project (GH_FORCE_PUSH=off): tell the user "
+                                "the branch needs one; they push it from the host or change the setting")
             if not a.get("lease"):
                 raise ToolError(f"a forced push replaces origin/{b} as you last fetched it, and there is none: "
                                 "fetch, then push again (a new branch needs no force)")
@@ -399,7 +404,8 @@ def serve(args):
         with lock:
             print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {line}", flush=True)
 
-    project = Project(os.path.realpath(args.project), args.branches, os.path.realpath(args.mirror), args.origin, log)
+    project = Project(os.path.realpath(args.project), args.branches, os.path.realpath(args.mirror), args.origin, log,
+                      force=args.force == "on")
 
     class Handler(socketserver.StreamRequestHandler):
         def handle(self):
@@ -422,7 +428,7 @@ def serve(args):
     server = socketserver.ThreadingUnixStreamServer(args.sock, Handler)
     os.umask(old)
     server.daemon_threads = True
-    log(f"serving {project.path} on {args.sock}, pushes to: {args.branches}")
+    log(f"serving {project.path} on {args.sock}, pushes to: {args.branches}, forced: {args.force}")
     server.serve_forever()
 
 
@@ -636,6 +642,7 @@ def main():
     p.add_argument("--mirror", required=True)
     p.add_argument("--origin", default="")
     p.add_argument("--branches", default="feat/* fix/* claude/*")
+    p.add_argument("--force", choices=["on", "off"], default="on")
     for c in ("bridge", "ping"):
         sub.add_parser(c).add_argument("sock")
     args = ap.parse_args()

@@ -15,7 +15,7 @@ devbox restart
 
 | Tool | Does |
 |---|---|
-| `push` | push a branch (default: the checked-out one); only `GH_PUSH_BRANCHES` (`feat/* fix/* claude/*`), never `master`, `main` or the default branch. `force: true` replaces the remote branch after a rebase, with `--force-with-lease` on `origin/<branch>` as the container last fetched it |
+| `push` | push a branch (default: the checked-out one); only `GH_PUSH_BRANCHES` (`feat/* fix/* claude/*`), never `master`, `main` or the default branch. `force: true` replaces the remote branch after a rebase, with `--force-with-lease` on `origin/<branch>` as the container last fetched it; `GH_FORCE_PUSH=off` (`.devbox.conf`, then `devbox restart`) turns that off |
 | `fetch` | `git fetch origin` on the host (the container can't), into the container's `origin/*`, so Claude can rebase onto the remote branch |
 | `create_pr` | open a PR from a pushed branch (draft if asked); returns its number and URL |
 | `update_pr` | change a PR's title or description (ticking checklist items, say) |
@@ -47,7 +47,7 @@ same way. Delete the copy when it gets in the way (the origin changed, say); the
 it again.
 
 **What remains.** Whoever steers Claude, a prompt injection included, can push branches matching
-`GH_PUSH_BRANCHES` (forced too: their commits on GitHub can be replaced), open, edit and comment on PRs and re-run their failed CI jobs in this one repo. Protect the default branch
+`GH_PUSH_BRANCHES` (forced too, unless `GH_FORCE_PUSH=off`: their commits on GitHub can be replaced), open, edit and comment on PRs and re-run their failed CI jobs in this one repo. Protect the default branch
 on GitHub too. More in [the design doc](design.md#4-security-model-and-what-you-may-have-missed).
 
 **Troubleshooting**
@@ -69,5 +69,7 @@ on GitHub too. More in [the design doc](design.md#4-security-model-and-what-you-
   fetches (`fetch`), rebases onto `origin/<branch>` and pushes again. After a rebase onto the
   default branch the histories differ for good: Claude fetches and pushes with `force`, when you
   ask for it.
+- `forced pushes are turned off for this project`: `GH_FORCE_PUSH=off` is set. Push the rebased
+  branch from the host, or take the setting out and `devbox restart`.
 - `forced push … refused`: the remote branch changed since the container's last `fetch` (someone
   else pushed), or was never fetched. Claude fetches, looks at what is new and pushes again.
