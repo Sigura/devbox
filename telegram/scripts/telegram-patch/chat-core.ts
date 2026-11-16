@@ -1233,7 +1233,8 @@ const POLISH_SLOW_MS = 10_000
 const polishSocket = (): string => join(cfg.stateDir, 'polish.sock')
 const polishModel = (): boolean => !!process.env.TG_POLISH_URL || existsSync(polishSocket())
 
-export async function polish(text: string): Promise<string> {
+// warn gets what the container's engine says about the run: the model went to the CPU, and why.
+export async function polish(text: string, warn?: (warning: string) => void): Promise<string> {
   const core = text.trim()
   const masked = protect(core)
   if (!/\p{L}/u.test(masked.text.replace(P_PLACEHOLDER, ''))) return text
@@ -1258,7 +1259,9 @@ export async function polish(text: string): Promise<string> {
     signal: AbortSignal.timeout(POLISH_TIMEOUT_MS),
   })
   if (!res.ok) throw new Error(`the model answered ${res.status}: ${(await res.text()).slice(0, 300)}`)
-  const choice = ((await res.json()) as { choices: { message: { content?: string }; finish_reason?: string }[] }).choices[0]!
+  const body = (await res.json()) as { choices: { message: { content?: string }; finish_reason?: string }[]; warning?: string | null }
+  if (body.warning) warn?.(body.warning)
+  const choice = body.choices[0]!
   const cleaned = keepItemEndings(masked, cleanPolished(choice.message.content ?? '', masked.text))
   if (choice.finish_reason === 'length') throw new Error('the rewrite hit the output limit')
   if (masked.prefixes.some(Boolean) && cleaned.split('\n').length !== masked.prefixes.length) {
@@ -1285,12 +1288,13 @@ export async function polishPreview(chat_id: string, text: string, reply: Reply)
     return
   }
   let out: string
+  let warning = ''
   io.typing(chat_id, true)
   const slow = setTimeout(() => {
     void reply('⏳ /po: the model is loading its weights (the first request after it idled); the answer follows.').catch(() => {})
   }, POLISH_SLOW_MS)
   try {
-    out = await polish(text)
+    out = await polish(text, w => { warning = `⚠️ ${escapeHtml(w)}\n` })
   } catch (err) {
     await reply(`/po: ${err instanceof Error ? err.message : err}`)
     return
@@ -1302,7 +1306,7 @@ export async function polishPreview(chat_id: string, text: string, reply: Reply)
   polished.set(id, { original: text, text: out })
   if (polished.size > POLISHED_KEPT) polished.delete(polished.keys().next().value!)
   const same = out === text
-  await reply(`${same ? '✨ Nothing to change:' : '✨ Polished:'}\n${quote(out)}`, {
+  await reply(`${warning}${same ? '✨ Nothing to change:' : '✨ Polished:'}\n${quote(out)}`, {
     html: true,
     buttons: [
       [

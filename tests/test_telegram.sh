@@ -92,12 +92,13 @@ helo world undefined'
 # state folder, here with a fake llama: the tier's model loads on the first request, the timer that
 # unloads it is set for an hour, and running it closes the model.
 if python3 -c 'import tomllib' 2>/dev/null; then
-  mkdir -p "$T/eng/models/gemma4-26b-a4b-imat"; touch "$T/eng/models/gemma4-26b-a4b-imat/gu-q4_0_dn-q4_0.gguf"
+  mkdir -p "$T/eng/models/gemma4-26b-a4b-imat" "$T/eng/models/gemma3-4b"
+  touch "$T/eng/models/gemma4-26b-a4b-imat/gu-q4_0_dn-q4_0.gguf" "$T/eng/models/gemma3-4b/gemma-3-4b-it-Q4_K_M.gguf"
   cat > "$T/po-sock.ts" <<TS
 import { init, polish, type ChatIO } from '$ROOT/telegram/scripts/telegram-patch/chat-core.ts'
 delete process.env.TG_POLISH_URL
 init({ typing() {} } as unknown as ChatIO, { name: 'telegram', label: 'Telegram', stateDir: '$T/eng', restartFile: '$T/restart' })
-console.log(await polish('helo \`x\` world').catch(e => 'refused: ' + e.message))
+console.log(await polish('helo \`x\` world', w => console.log('warning: ' + w)).catch(e => 'refused: ' + e.message))
 TS
   cat > "$T/engine.py" <<PY
 import subprocess, sys, threading
@@ -111,7 +112,7 @@ from polish.server import serve
 
 log, timers = [], []
 class Llama:
-    def __init__(self, **kw): log.append("load " + Path(kw["model_path"]).name + f" gpu layers {kw['n_gpu_layers']}")
+    def __init__(self, **kw): log.append("load " + Path(kw["model_path"]).name + f" gpu layers {kw['n_gpu_layers']} on {kw.get('main_gpu')}")
     def create_chat_completion(self, **kw):
         log.append(kw["messages"][1]["content"].replace("\\n", " "))
         return {"choices": [{"message": {"content": "Hello, [[P0]] world."}, "finish_reason": "stop"}]}
@@ -123,22 +124,31 @@ class Timer:
 
 cfg = load_config(Path("$T/eng/polish.toml"))
 engine = LlamaEngine(cfg.engine, ModelStore(cfg), factory=Llama, timer_factory=Timer, gpu_free_mb=lambda gpu: 20000)
-server = serve(engine, ModelSelector(cfg.selection, engine.vram_mb, free_vram_mb=lambda: {0: 20000}), Path("$T/eng/polish.sock"))
+free = {0: 17000, 1: 20000, 2: 18000}
+selector = ModelSelector(cfg.selection, engine.vram_mb, free_vram_mb=lambda: dict(free))
+server = serve(engine, selector, Path("$T/eng/polish.sock"))
 threading.Thread(target=server.serve_forever, daemon=True).start()
-for _ in range(2):
-    print(subprocess.run(["bun", "$T/po-sock.ts"], capture_output=True, text=True).stdout.strip())
+po = lambda: print(subprocess.run(["bun", "$T/po-sock.ts"], capture_output=True, text=True).stdout.strip())
+po(); po()
 print(*log, sep="\\n")
 seconds, unload = timers[-1]
 unload()
 print(seconds, log[-1])
+# The GPUs fill up: the CPU tier's model, and /po is told.
+free.update({0: 3000, 1: 5000, 2: 4000}); selector.invalidate()
+po()
+print(log[-2])
 PY
-  eq "/po: the container's engine at its socket, loaded once, unloaded after an hour" "$(TG_POLISH_MODELS="$T/eng/models" python3 -B "$T/engine.py" 2>&1 | grep -v ' tg-polish info: ')" \
+  eq "/po: the container's engine at its socket: the most free GPU, loaded once, unloaded after an hour; the CPU with a warning" "$(TG_POLISH_MODELS="$T/eng/models" python3 -B "$T/engine.py" 2>&1 | grep -v ' tg-polish [a-z]*: ')" \
 'Hello, `x` world.
 Hello, `x` world.
-load gu-q4_0_dn-q4_0.gguf gpu layers -1
+load gu-q4_0_dn-q4_0.gguf gpu layers -1 on 1
 <text> helo [[P0]] world </text>
 <text> helo [[P0]] world </text>
-3600 closed'
+3600 closed
+warning: gemma3:4b ran on the CPU: no GPU has room for a GPU model (the most free one: 5000 MiB)
+Hello, `x` world.
+load gemma-3-4b-it-Q4_K_M.gguf gpu layers 0 on None'
 else echo "  skip /po engine (python3 older than 3.11)"; fi
 # devbox mounts the bot's .env and access.json read-only (PROTECT_HOST): the token still loads when
 # chmod fails, and the allowlist is read but never written, with pairing downgraded to allowlist.

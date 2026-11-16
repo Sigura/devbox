@@ -112,8 +112,10 @@ then `devbox tg restart` (the daemon's container is shared by all projects and m
   (`gemma4:26b-a4b-imat` → `gemma4-26b-a4b-imat/gu-q4_0_dn-q4_0.gguf`). The folder is mounted
   read-only; devbox downloads no model. Other models, tiers or `keep_alive_seconds`: a `polish.toml`
   in the bot's state folder (`~/.claude/channels/telegram/`), same keys; tables merge, lists replace.
-- **Which model:** the first GPU with room for the highest tier (free VRAM from `nvidia-smi`), else
-  the next tier, else the CPU tier. It loads on the first `/po` and is freed after an idle hour
+- **Which model:** the GPU with the most free VRAM (from `nvidia-smi`) gets the highest tier it has
+  room for; a GPU that already holds the model keeps it. This differs from burnish, which takes the
+  first GPU with room; `[selection] gpus` in `polish.toml` gives a fixed order instead. When no GPU
+  has room, the CPU tier's model runs and `/po`'s answer starts with a ⚠️ line saying so. It loads on the first `/po` and is freed after an idle hour
   (`keep_alive_seconds = 3600`; burnish's default is 600). After the first load the engine keeps a
   CUDA context of a few hundred MB on each GPU it sees: `TG_POLISH_GPUS` narrows that.
 - **llama.cpp:** a conda env with conda-forge's CUDA 12 build and `llama-cpp-python`

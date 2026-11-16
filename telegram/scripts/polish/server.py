@@ -15,10 +15,18 @@ from polish.config import load_config
 from polish.engine import EngineError, LlamaEngine
 from polish.log import logger
 from polish.models import ModelStore
-from polish.selector import ModelSelector
+from polish.selector import ModelSelector, Selection
 
 SOCKET_NAME = "polish.sock"
 CONFIG_NAME = "polish.toml"
+
+
+def cpu_warning(selection: Selection) -> str | None:
+    if selection.on_gpu:
+        return None
+    if selection.gpus_busy:
+        return f"{selection.model} ran on the CPU: no GPU has room for a GPU model (the most free one: {selection.free_vram_mb} MiB)"
+    return f"{selection.model} ran on the CPU: the Telegram container sees no GPU"
 
 
 def make_handler(engine: LlamaEngine, selector: ModelSelector):
@@ -48,16 +56,18 @@ def make_handler(engine: LlamaEngine, selector: ModelSelector):
             except (ValueError, KeyError, TypeError) as e:
                 self._send(400, {"error": {"message": f"bad request: {e!r}"}})
                 return
+            selection = selector.select(body.get("model") or None)
+            warning = cpu_warning(selection)
             try:
-                selection = selector.select(body.get("model") or None)
                 reply = engine.chat(selection, system, user, max_tokens)
             except EngineError as e:
                 selector.invalidate()
                 logger.error("{}", e)
-                self._send(503, {"error": {"message": str(e)}})
+                self._send(503, {"error": {"message": f"{e} ({warning})" if warning else str(e)}})
                 return
             self._send(200, {
                 "model": selection.model,
+                "warning": warning,
                 "choices": [{
                     "index": 0,
                     "message": {"role": "assistant", "content": reply.text},

@@ -98,10 +98,15 @@ class ModelSelector:
             return None
         # VRAM held by our own loaded model is reusable. Without counting it, that model pushes
         # the next request into a lower tier and the two tiers keep swapping.
-        return [
+        gpus = [
             (gpu, position, free[gpu] + self.loaded_vram_mb(gpu))
             for gpu, position in candidate_gpus(free, self.visible, self.cfg.gpus)
         ]
+        # Not burnish's order (the first GPU with room): without [selection] gpus, the GPU with the
+        # most free VRAM goes first, after the one that holds our model, so it isn't moved for a few MiB.
+        if not self.cfg.gpus:
+            gpus.sort(key=lambda g: (self.loaded_vram_mb(g[0]) == 0, -g[2]))
+        return gpus
 
     def fit(self, tier: Tier, gpus: list[tuple[int, int, int]]) -> Selection | None:
         for gpu, position, available in gpus:
