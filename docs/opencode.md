@@ -61,10 +61,34 @@ LLM_SERVERS=(   # ID URL [key=FILE] [ctx=TOKENS out=TOKENS]; ID is the model nam
 LLM_MODEL=qwen-coder            # OpenCode's default model
 LLM_SMALL_MODEL=qwen-fast       # titles, summaries; default LLM_MODEL
 LLM_AGENTS=(deep=big)           # a primary agent "deep" on that model (Tab switches agents)
+LLM_CONFIG_DIR=~/llm/opencode   # optional: OpenCode agents, commands and opencode.json for these containers
+LLM_TOOLS_DIR=~/llm/tools       # optional: commands on PATH in these containers
 ```
 - `llm-local` is this machine as a container sees it: the gateway of the container's network. Another
   machine's server goes by its host name (`http://gpu-box:8000/v1`).
 - `ctx` and `out` (the context window and the longest reply, in tokens) go together.
+- `LLM_CONFIG_DIR` is mounted read-only at its own path and is OpenCode's config folder there
+  (`OPENCODE_CONFIG_DIR`): `agent/NAME.md`, `command/NAME.md`, `opencode.json`. An agent runs on a
+  server of the provider with `model: ID/ID` in its front matter, the ID twice:
+  ```markdown
+  ---
+  description: Reviews a diff
+  mode: subagent
+  model: big/big
+  ---
+  You review code changes…
+  ```
+  devbox's own config is merged over the folder's `opencode.json` key by key: its `permission`
+  entries, `mcp.devbox-gh`, `model` and the servers win; keys devbox doesn't set (another MCP server, a
+  permission for one tool) stay. A project whose `ENV_FILE` sets `OPENCODE_CONFIG_DIR` itself is
+  refused: OpenCode reads one such folder.
+- `LLM_TOOLS_DIR` is mounted read-only at its own path and is last on `PATH`, for the agent and every
+  shell (`devbox sh`, tmux, VS Code).
+- Tools find the servers in the environment: `LLM_SERVER_<ID>_URL` and, with a key,
+  `LLM_SERVER_<ID>_KEY`, the **path** of the key file (`curl -H "Authorization: Bearer $(cat "$LLM_SERVER_BIG_KEY")"`).
+  `<ID>` is the server's ID in capitals with `_` for every other character (`qwen-coder` →
+  `LLM_SERVER_QWEN_CODER_URL`); two IDs that give the same name are refused. A `devbox serve --llm NAME`
+  service gets these variables too (not the two folders).
 
 **3. Attach it to a project**, in the project's folder:
 
@@ -73,7 +97,7 @@ LLM_AGENTS=(deep=big)           # a primary agent "deep" on that model (Tab swit
 | `devbox llm use NAME` | restarts the container with OpenCode on the provider's models, until the container is made again |
 | `devbox llm use --keep NAME` | also saves `LLM_PROVIDER=NAME` in the project's `.devbox.conf` |
 | `devbox llm off` | removes it and restarts: back to the project's other settings (Claude Code by default) |
-| `devbox llm` | the providers of this machine, each server with whether its `/health` answers, and the running containers using them |
+| `devbox llm` | the providers of this machine, each server with whether its `/health` answers, their folders, and the running containers using them |
 
 `LLM_PROVIDER` means `AGENT=opencode`. A project can set its own `LLM_MODEL`, `LLM_SMALL_MODEL` and
 `LLM_AGENTS` in `.devbox.conf`; they win over the provider file's. It can't be combined with `LLM_URL`.
@@ -86,6 +110,10 @@ What devbox does at start:
   agent in the container can read them, as it can any secret it uses.
 - **Network:** `llm-local` is pinned to the gateway (`--add-host`), and the firewall lets through only
   the declared addresses and ports, in both `FIREWALL` modes.
+
+`devbox llm` and `devbox doctor` also show both folders: the agents and commands of the config folder,
+the commands of the tools folder. A folder that is missing fails the check for the provider this
+project uses (`devbox up` stops on it).
 
 `devbox doctor` shows each model of every provider. One that doesn't answer fails the check only for
 the provider this project uses. Then:

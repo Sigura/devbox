@@ -29,6 +29,22 @@ eq "servers: limits" "$(q .provider.big.models.big.limit "$out")" '{"context":13
 eq "servers: no key, no limits" "$(q '[.provider.fast.options, .provider.fast.models]' "$out")" '[{"baseURL":"http://llm-local:8085/v1"},{"fast":{}}]'
 eq "servers: models, small defaults to the main" "$(q '[.model, .small_model]' "$out")" '["fast/fast","fast/fast"]'
 eq "servers: a primary agent on its model" "$(q .agent "$out")" '{"deep":{"mode":"primary","model":"big/big"}}'
+# LLM_CONFIG_DIR: OpenCode itself merges the folder's opencode.json under devbox's config, key by key.
+CD="$T/occonf"; mkdir -p "$CD/agent" "$CD/commands" "$T/tools"
+echo '{"permission": {"*": "ask", "external_directory": "deny"}, "mcp": {"devbox-gh": {"type": "local", "command": ["other"]}, "own": {"type": "local", "command": ["x"]}}, "model": "other/other"}' > "$CD/opencode.json"
+printf -- '---\ndescription: reviews\nmode: primary\nmodel: big/big\n---\nYou review.\n' > "$CD/agent/review.md"
+printf -- '---\ndescription: hi\n---\nSay hi\n' > "$CD/commands/hi.md"
+printf '#!/bin/sh\n' > "$T/tools/ask-big"; chmod +x "$T/tools/ask-big"
+if command -v opencode >/dev/null; then
+  mkdir -p "$T/ocp" "$T/ocdata"
+  out="$(cd "$T/ocp" && XDG_DATA_HOME="$T/ocdata" OPENCODE_CONFIG_DIR="$CD" \
+    OPENCODE_CONFIG_CONTENT="$(DEVBOX_APPROVALS=allow DEVBOX_GH_SOCK=/s/sock DEVBOX_LLM_SERVERS='big|http://llm-local:8080/v1|-|-|-' DEVBOX_LLM_MODEL=big "$C")" \
+    opencode debug config 2>&1)"
+  eq "config dir: devbox's permissions win" "$(q '[.permission["*"], .permission.external_directory]' "$out")" '["allow","allow"]'
+  eq "config dir: devbox's MCP server wins, the folder's own stays" "$(q '[.mcp["devbox-gh"].command[0], .mcp.own.command[0]]' "$out")" '["devbox-gh-mcp","x"]'
+  eq "config dir: devbox's model wins" "$(q .model "$out")" '"big/big"'
+  eq "config dir: its agent on a server's model, its command" "$(q '[.agent.review.model, (.command | has("hi"))]' "$out")" '["big/big",true]'
+else echo "  skip: no opencode (config dir precedence)"; fi
 
 mkdir -p "$T/bin" "$T/proj"; (cd "$T/proj" && git init -q && touch README.md)
 export STUB_LOG="$T/docker.log"
@@ -66,7 +82,7 @@ has "doctor: no Claude login wanted" "$("$DEVBOX" doctor 2>&1 || true)" "agent: 
 # LLM_PROVIDER: a provider file of the machine gives the servers; their keys never enter the environment.
 L="$HOME/.config/devbox/llm"; K="$T/kf/big.txt"; mkdir -p "$L" "$T/kf"; echo dummy > "$K"
 printf '%s\n' "LLM_SERVERS=(\"big http://llm-local:8080/v1 key=$K ctx=131072 out=32768\" \"fast http://llm-local:8085/v1\")" \
-  LLM_MODEL=fast "LLM_AGENTS=(deep=big)" > "$L/local.conf"
+  LLM_MODEL=fast "LLM_AGENTS=(deep=big)" "LLM_CONFIG_DIR=$CD" "LLM_TOOLS_DIR=$T/tools" > "$L/local.conf"
 : > "$STUB_LOG"; printf 'GPUS=none\nFIREWALL=1\nLLM_PROVIDER=local\nLLM_SMALL_MODEL=big\n' > .devbox.conf
 out="$("$DEVBOX" up 2>&1)" || fail "provider: up: $out"; prj="$(grep -- '--name proj ' "$STUB_LOG")"
 has "provider: OpenCode" "$prj" "-e DEVBOX_AGENT=opencode "
@@ -77,11 +93,33 @@ has "provider: the servers for the config" "$prj" "-e DEVBOX_LLM_SERVERS=big|htt
 has "provider: its default model, the project's small one" "$prj" "-e DEVBOX_LLM_MODEL=fast -e DEVBOX_LLM_SMALL_MODEL=big "
 has "provider: its agents" "$prj" "-e DEVBOX_LLM_AGENTS=deep=big "
 has "provider: labelled for devbox llm" "$prj" "--label devbox.llm=local "
+has "provider: each server's URL for tools" "$prj" "-e LLM_SERVER_BIG_URL=http://llm-local:8080/v1 -e LLM_SERVER_BIG_KEY=$K "
+has "provider: a server without a key" "$prj" "-e LLM_SERVER_FAST_URL=http://llm-local:8085/v1 -e DEVBOX_LLM_SERVERS"
+has "provider: its config folder read-only, OpenCode's" "$prj" "-v $CD:$CD:ro -e OPENCODE_CONFIG_DIR=$CD "
+has "provider: its tools read-only, for PATH" "$prj" "-v $T/tools:$T/tools:ro -e DEVBOX_LLM_TOOLS=$T/tools "
+eq "tools: on PATH in every shell, once" "$(DEVBOX_LLM_TOOLS="$T/tools" HOME="$T" bash -c ". '$ROOT/profile.sh'; __devbox_profiled=; . '$ROOT/profile.sh'; echo \"\$PATH\"" | tr : '\n' | grep -cx "$T/tools")" 1
 has "inspect: the provider" "$("$DEVBOX" inspect 2>&1)" "LLM_PROVIDER=local"
 out="$("$DEVBOX" llm 2>&1)"
 has "llm: the provider and its servers" "$out" "http://llm-local:8085/v1"
 has "llm: this project's" "$out" "local (this project)"
-has "doctor: its models" "$("$DEVBOX" doctor 2>&1 || true)" "model big (local)"
+has "llm: the config folder's agents and commands" "$out" "config $CD: agents: review; commands: hi; opencode.json"
+has "llm: the tools" "$out" "tools $T/tools: ask-big"
+out="$("$DEVBOX" doctor 2>&1 || true)"
+has "doctor: its models" "$out" "model big (local)"
+has "doctor: its folders" "$out" "model provider local: config $CD: agents: review"
+echo ROLE=none >> .devbox.conf; : > "$STUB_LOG"; "$DEVBOX" serve router --llm local -- true >"$T/serve.out" 2>&1 || fail "serve --llm: $(cat "$T/serve.out")"; svc="$(grep -- '--name proj-serve-router ' "$STUB_LOG")"
+has "serve --llm: the servers' URLs and key paths" "$svc" "-e LLM_SERVER_BIG_URL=http://llm-local:8080/v1 -e LLM_SERVER_BIG_KEY=$K "
+eq "serve --llm: no agent folders" "$(grep -c 'OPENCODE_CONFIG_DIR\|DEVBOX_LLM_TOOLS' <<<"$svc" || true)" 0
+echo "OPENCODE_CONFIG_DIR=/x" > "$T/env"; echo "ENV_FILE=$T/env" >> .devbox.conf
+has "the project's own OPENCODE_CONFIG_DIR refused" "$("$DEVBOX" restart 2>&1 || true)" "are both set"
+sed -i '/^ENV_FILE=/d' .devbox.conf
+sed -i "s|^LLM_TOOLS_DIR=.*|LLM_TOOLS_DIR=$T/nope|" "$L/local.conf"
+has "a missing folder refused" "$("$DEVBOX" restart 2>&1 || true)" "LLM_TOOLS_DIR ($L/local.conf): no folder $T/nope"
+has "doctor: a missing folder" "$("$DEVBOX" doctor 2>&1 || true)" "LLM_TOOLS_DIR $T/nope: no such folder, so devbox up stops"
+sed -i "s|^LLM_TOOLS_DIR=.*|LLM_TOOLS_DIR=$T/tools|" "$L/local.conf"
+cp "$L/local.conf" "$T/local.conf"; echo 'LLM_SERVERS+=("BIG http://llm-local:8081/v1")' >> "$L/local.conf"
+has "IDs that give the same variable refused" "$("$DEVBOX" restart 2>&1 || true)" "gives the same variable, LLM_SERVER_BIG_URL"
+cp "$T/local.conf" "$L/local.conf"
 # The machine's names are pinned to the gateway of the container's own network, which the firewall allows.
 for h in llm-local host.docker.internal; do
   : > "$STUB_LOG"; printf 'GPUS=none\nFIREWALL=proxy\nAGENT=opencode\nLLM_URL=http://%s:8000/v1\nLLM_MODEL=big\n' "$h" > .devbox.conf

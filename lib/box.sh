@@ -291,9 +291,10 @@ llm_endpoint() {
 }
 # LLM_PROVIDER: each server of LLM_SERVERS let through the firewall, its key file mounted read-only
 # at its own path (OpenCode reads it there: never in the environment), and the list for
-# opencode-config.sh as words "ID|URL|KEYFILE|CTX|OUT" (- for none).
+# opencode-config.sh as words "ID|URL|KEYFILE|CTX|OUT" (- for none). Tools and services get each server
+# as LLM_SERVER_<ID>_URL and _KEY (the key file's path), ID in capitals with _ for other characters.
 llm_servers() {
-  local s id url rest kv key ctx out lines="" ids=" " m
+  local s id url rest kv key ctx out lines="" ids=" " m v vars=" "
   [ ${#LLM_SERVERS[@]} -gt 0 ] || die "LLM_PROVIDER=$LLM_PROVIDER: no LLM_SERVERS in $LLM_DIR/$LLM_PROVIDER.conf"
   for s in "${LLM_SERVERS[@]}"; do
     read -r id url rest <<<"$s"
@@ -314,16 +315,35 @@ llm_servers() {
     llm_endpoint "$url" "LLM_SERVERS ($id)"
     [[ "$url$key" != *[\|[:space:]]* ]] || die "LLM_SERVERS ($id): no spaces or | in the URL and the key file's path"
     lines+="${lines:+ }$id|$url|$key|$ctx|$out"; ids+="$id "
+    v="${id^^}"; v="LLM_SERVER_${v//[^A-Z0-9]/_}"
+    [[ $vars != *" $v "* ]] || die "LLM_SERVERS ($id): another server's ID gives the same variable, ${v}_URL: rename one"
+    vars+="$v "; a+=(-e "${v}_URL=$url")
+    [ "$key" = - ] || a+=(-e "${v}_KEY=$key")
   done
   for m in "$LLM_MODEL" "$LLM_SMALL_MODEL" "${LLM_AGENTS[@]#*=}"; do
     [ -z "$m" ] || [[ $ids == *" $m "* ]] || die "LLM_PROVIDER=$LLM_PROVIDER has no server '$m' (LLM_MODEL, LLM_SMALL_MODEL, LLM_AGENTS); it has:$ids"
   done
   a+=(-e DEVBOX_LLM_SERVERS="$lines" -e DEVBOX_LLM_AGENTS="${LLM_AGENTS[*]}" --label devbox.llm="$LLM_PROVIDER")
 }
+# The provider's folders, read-only at their own paths: LLM_CONFIG_DIR is OpenCode's config folder
+# (OPENCODE_CONFIG_CONTENT still wins over its opencode.json, key by key), LLM_TOOLS_DIR goes on PATH (profile.sh).
+llm_dirs() {
+  local k d
+  for k in LLM_CONFIG_DIR LLM_TOOLS_DIR; do
+    d="${!k/#\~/$HOME}"; [ -n "$d" ] || continue
+    [[ $d == /* ]] && [ -d "$d" ] || die "$k ($LLM_DIR/$LLM_PROVIDER.conf): no folder $d"
+    [[ $d != *:* ]] || die "$k: no : in the folder's path, got: $d"
+    a+=(-v "$d:$d:ro")
+    if [ "$k" = LLM_TOOLS_DIR ]; then a+=(-e DEVBOX_LLM_TOOLS="$d"); continue; fi
+    ! { [ -n "$ENV_FILE" ] && grep -qs '^OPENCODE_CONFIG_DIR=' "$ENV_FILE"; } \
+      || die "LLM_CONFIG_DIR (LLM_PROVIDER=$LLM_PROVIDER) and OPENCODE_CONFIG_DIR in $ENV_FILE are both set: OpenCode reads one config folder; remove one"
+    a+=(-e OPENCODE_CONFIG_DIR="$d")
+  done
+}
 llm_args() {
   local allow="" hosts=""
   [ "$AGENT" != opencode ] || a+=(-e DEVBOX_LLM_MODEL="$LLM_MODEL" -e DEVBOX_LLM_SMALL_MODEL="$LLM_SMALL_MODEL")
-  [ -z "$LLM_PROVIDER" ] || llm_servers
+  [ -z "$LLM_PROVIDER" ] || { llm_servers; llm_dirs; }
   if [ -n "$LLM_URL" ]; then
     llm_endpoint "$LLM_URL" LLM_URL
     if [ "$AGENT" = claude ]; then

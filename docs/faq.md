@@ -178,6 +178,10 @@ provider of the machine. Then:
   (`devbox serve logs NAME`) shows a model still loading, which answers once it's up.
 - Is the port the one in `~/.config/devbox/llm/NAME.conf`? `devbox serve ls` shows the ports.
 
+*`devbox doctor`: `model provider local: LLM_TOOLS_DIR … : no such folder, so devbox up stops`.* The
+provider file names a folder (`LLM_CONFIG_DIR`, `LLM_TOOLS_DIR`) that isn't there: make it, or fix or
+remove the line in `~/.config/devbox/llm/NAME.conf`.
+
 doctor's answer is the host's, not the container's. When doctor says `answers` and OpenCode in the
 container still can't connect:
 - The service was started without `--shared`: the port is on `127.0.0.1` only, which containers

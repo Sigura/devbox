@@ -19,6 +19,25 @@ llm_health() {
       echo "$id $url $state"
     done )
 }
+# The folders of provider $1, one per line: "ok|missing TEXT". A config folder with what OpenCode
+# takes from it (agent/, command/ or their plurals: NAME.md), a tools folder with its commands.
+llm_folders() {
+  local k d f t names
+  # shellcheck disable=SC1090
+  ( LLM_CONFIG_DIR="" LLM_TOOLS_DIR=""; . "$LLM_DIR/$1.conf"
+    for k in LLM_CONFIG_DIR LLM_TOOLS_DIR; do
+      d="${!k/#\~/$HOME}"; [ -n "$d" ] || continue
+      [ -d "$d" ] || { echo "missing $k $d: no such folder"; continue; }
+      if [ "$k" = LLM_TOOLS_DIR ]; then
+        names=""; for f in "$d"/*; do [ -f "$f" ] && [ -x "$f" ] && names+=" ${f##*/}"; done
+        echo "ok tools $d:${names:- none}"; continue
+      fi
+      echo "ok config $d:$(for t in agent command; do
+        names=""; for f in "$d/$t"/*.md "$d/${t}s"/*.md; do [ -f "$f" ] && names+=" $(basename "$f" .md)"; done
+        printf ' %ss:%s;' "$t" "${names:- none}"
+      done)$([ -f "$d/opencode.json" ] || [ -f "$d/opencode.jsonc" ] && echo " opencode.json")"
+    done )
+}
 llm_users() { docker ps --filter "label=devbox.llm=$1" --format '{{.Names}}' 2>/dev/null | sort | paste -sd' ' -; }
 
 llm_ls() {
@@ -28,6 +47,7 @@ llm_ls() {
     users="$(llm_users "$n")"
     echo "$n$([ "$n" != "$LLM_PROVIDER" ] || echo " (this project)"): used by ${users:-no running container}"
     while read -r id url state; do printf '  %-28s %-32s %s\n' "$id" "$url" "$state"; done < <(llm_health "$n")
+    while read -r state url; do echo "  $url"; done < <(llm_folders "$n")
   done
 }
 
@@ -42,6 +62,11 @@ llm_doctor() {
         d_fail "model $id ($n): no answer from its /health ($url): is its server running (devbox serve ls in its project) and published with --shared?"
       else d_note "model $id ($n): $url: $state; used by ${users:-no running container}"; fi
     done < <(llm_health "$n")
+    while read -r state url; do
+      if [ "$state" = ok ]; then d_ok "model provider $n: $url"
+      elif [ "$n" = "$LLM_PROVIDER" ]; then d_fail "model provider $n: $url, so devbox up stops: make it or fix the path in $LLM_DIR/$n.conf"
+      else d_note "model provider $n: $url"; fi
+    done < <(llm_folders "$n")
   done
 }
 
