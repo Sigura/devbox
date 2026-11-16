@@ -7,14 +7,14 @@ C="$ROOT/opencode-config.sh"
 unset DEVBOX_APPROVALS DEVBOX_RULES DEVBOX_GH_SOCK DEVBOX_LLM_URL DEVBOX_LLM_MODEL DEVBOX_LLM_SMALL_MODEL DEVBOX_LLM_SERVERS DEVBOX_LLM_AGENTS DEVBOX_LLM_USE   # run inside a devbox too
 q() { jq -c "$1" <<<"$2"; }
 
-out="$(DEVBOX_APPROVALS=allow "$C")"
+out="$(DEVBOX_APPROVALS=allow CLAUDE_CONFIG_DIR=/h/.claude DEVBOX_PROJECT=/p "$C")"
 eq "allow: nobody is asked, the ask-by-default rules named" "$(q .permission "$out")" '{"*":"allow","external_directory":"allow","doom_loop":"allow"}'
-eq "rules: the container's by default" "$(q .instructions "$out")" '["/etc/devbox/CLAUDE.md"]'
+eq "rules: the container's by default, then Claude's own and the project's" "$(q .instructions "$out")" '["/etc/devbox/CLAUDE.md","/h/.claude/CLAUDE.md","/p/CLAUDE.md"]'
 eq "no update notices" "$(q .autoupdate "$out")" false
 eq "no MCP, no model unasked" "$(q '[.mcp, .model, .provider]' "$out")" '[null,null,null]'
 eq "deny" "$(q .permission.external_directory "$(DEVBOX_APPROVALS=deny "$C")")" '"deny"'
 eq "ask: OpenCode's defaults" "$(q .permission "$(DEVBOX_APPROVALS=ask "$C")")" null
-eq "rules none" "$(q .instructions "$(DEVBOX_RULES=none "$C")")" null
+eq "rules none: the CLAUDE.md files stay" "$(q .instructions "$(DEVBOX_RULES=none CLAUDE_CONFIG_DIR=/h/.claude DEVBOX_PROJECT=/p "$C")")" '["/h/.claude/CLAUDE.md","/p/CLAUDE.md"]'
 eq "devbox-gh" "$(q '.mcp["devbox-gh"].command' "$(DEVBOX_GH_SOCK=/s/sock "$C")")" '["devbox-gh-mcp","bridge","/s/sock"]'
 eq "a provider's model as given" "$(q '[.model, .small_model, .provider]' "$(DEVBOX_LLM_MODEL=anthropic/x "$C")")" '["anthropic/x","anthropic/x",null]'
 out="$(DEVBOX_LLM_URL=http://gpu:8000/v1 DEVBOX_LLM_MODEL=big DEVBOX_LLM_SMALL_MODEL=small "$C")"

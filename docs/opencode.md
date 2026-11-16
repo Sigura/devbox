@@ -129,7 +129,9 @@ port, with a project's OpenCode reaching another project's llama-server services
 Not checked yet: that OpenCode drops the key file's last newline.
 
 Not there yet: job notices to a topic, the 📋/💬 status, `devbox approvals` (it reads Claude's
-settings). OpenCode also reads `~/.claude` (your `CLAUDE.md`, skills); Claude's hooks don't run.
+settings). OpenCode also reads `~/.claude` (skills); Claude's hooks don't run. Your `~/.claude/CLAUDE.md`
+and the project's `CLAUDE.md` are named in the config's `instructions` beside devbox's rules, so they
+load also where an `AGENTS.md` exists (OpenCode 1.x by itself reads a `CLAUDE.md` only without one).
 
 ### Telegram today
 With Telegram set up (`devbox tg check`), an OpenCode container gets its topic like a Claude one:
