@@ -101,6 +101,7 @@ RUN echo '. /etc/profile.d/devbox.sh' >> /etc/bash.bashrc \
 # Managed settings (APPROVALS): entrypoint.sh writes them as root, so Claude can't change them.
 RUN mkdir -p /etc/claude-code
 
-# Version is pinned by the image; rebuild to upgrade.
-ENV DISABLE_AUTOUPDATER=1
+# Version is pinned by the image; rebuild to upgrade. OpenCode's update check reads only the global
+# config (~/.config/opencode), not OPENCODE_CONFIG_CONTENT, so autoupdate: false there doesn't stop it.
+ENV DISABLE_AUTOUPDATER=1 OPENCODE_DISABLE_AUTOUPDATE=1
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

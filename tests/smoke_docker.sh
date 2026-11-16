@@ -68,6 +68,7 @@ has "bun installed" "$(ux bash -lc 'bun --version')" "."
 eq "no auto-mode question" "$(ux jq -r .hasSeenAutoDefaultNudge "$HOME/.claude/.claude.json")" true
 has "opencode installed" "$(ux bash -lc 'opencode --version')" "."
 has "opencode config" "$(ux devbox-opencode-config)" '"autoupdate": false'
+eq "opencode update check off" "$(ux bash -lc 'echo $OPENCODE_DISABLE_AUTOUPDATE')" 1
 has "python3 installed (hooks)" "$(ux python3 --version)" "Python 3"
 has "claude takes --append-system-prompt" "$(ux bash -lc 'claude --help')" "--append-system-prompt"
 has "rules in the image" "$(ux cat /etc/devbox/CLAUDE.md)" "devbox container"

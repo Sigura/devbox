@@ -25,7 +25,9 @@ What devbox sets up: `opencode-config.sh` generates the config at start, passed 
 `OPENCODE_CONFIG_CONTENT`, which wins over a project's `opencode.json`:
 - `APPROVALS` allow → everything allowed, including `external_directory` and `doom_loop`, which ask by
   default and would hang with nobody there; deny → those two refused; ask → OpenCode's defaults.
-- `devbox-rules.md` as `instructions`, devbox-gh as an MCP server, update notices off.
+- `devbox-rules.md` as `instructions`, devbox-gh as an MCP server.
+- Update notices off: the image sets `OPENCODE_DISABLE_AUTOUPDATE=1`. `autoupdate: false` in the generated
+  config is not enough: the update check reads only the global config (`~/.config/opencode`).
 - Logins and sessions in `~/.devbox/opencode/<container>` (`XDG_DATA_HOME`), kept across restarts.
   `devbox reset` leaves them.
 
@@ -121,8 +123,9 @@ the provider this project uses. Then:
 - was it started with `--shared`? Without it the port is on `127.0.0.1` only, which containers can't reach;
 - a host firewall (ufw) may block containers from the gateway address: allow the ports from Docker's networks.
 
-Not checked yet on a real machine: the route from a container to a `--shared` port, and that OpenCode
-drops the key file's last newline.
+Checked on a real machine (2026-11-16, OpenCode 1.19.5): the route from a container to a `--shared`
+port, with a project's OpenCode reaching another project's llama-server services through `LLM_PROVIDER`.
+Not checked yet: that OpenCode drops the key file's last newline.
 
 Not there yet: Telegram (off, and `devbox up` says so), job notices to a topic, the 📋/💬 status,
 `devbox approvals` (it reads Claude's settings). OpenCode also reads `~/.claude` (your `CLAUDE.md`,
