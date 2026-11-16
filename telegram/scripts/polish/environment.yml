@@ -1,0 +1,7 @@
+# /po's engine: llama.cpp built for CUDA 12 and its Python binding, from conda-forge (nothing compiles).
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - llama-cpp-python=0.3.36
+  - llama.cpp=11266=cuda12*

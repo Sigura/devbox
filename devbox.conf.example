@@ -59,6 +59,9 @@ ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com
 # LLM_MODEL=local-coder         # its model name; LLM_SMALL_MODEL for background work (default: LLM_MODEL)
 # LLM_PROVIDER=local            # OpenCode on this machine's model servers, declared in ~/.config/devbox/llm/local.conf
 #                               # (devbox llm use --keep local writes this line; docs/opencode.md)
+# TG_POLISH_MODELS=~/.local/share/burnish/models   # /po with no model server: the Telegram daemon's container loads a
+#                               # GGUF from this folder on the first /po, frees it after an idle hour (telegram/README.md);
+#                               # TG_POLISH_GPUS=device=0 picks its GPU. Set it in ~/.config/devbox/default.conf
 # TG_POLISH_URL=http://llm-local:8080/v1   # Telegram's /po TEXT: this OpenAI-compatible model polishes the text and
 #                               # you send it to Claude with a button (telegram/README.md); TG_POLISH_MODEL: its model name
 # GIT_SIGNING=off               # your git config signs commits: turn signing off in containers only

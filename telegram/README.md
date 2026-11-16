@@ -94,6 +94,38 @@ A bot with topics off still works, as one conversation in its plain chat:
   daemon container `devbox-tg-<name>`). Run `devbox tg setup` in that project for its token; until
   then `devbox up` says the project has no Telegram.
 
+## `/po`'s engine in the daemon's container (`TG_POLISH_MODELS`)
+`scripts/polish/` is burnish's engine, copied: `engine.py` and `selector.py` as they are (imports
+aside), `config.py`, `models.py` and `default_config.toml` cut down to what the engine reads (no
+downloads, no LanguageTool, no DeepSeek). `server.py` is ours: the chat-completions call of `/po` on a
+Unix socket, `polish.sock` in the bot's state folder, which every session's container already mounts.
+No port, no firewall opening, and nothing of burnish or another project runs.
+
+```bash
+# ~/.config/devbox/default.conf
+TG_POLISH_MODELS=~/.local/share/burnish/models   # the GGUF files, in burnish's layout
+TG_POLISH_GPUS=device=0                          # default: all
+```
+then `devbox tg restart` (the daemon's container is shared by all projects and made once).
+
+- **Weights:** `MODELS/NAME/FILE.gguf`, `NAME` and `FILE` as in `scripts/polish/default_config.toml`
+  (`gemma4:26b-a4b-imat` → `gemma4-26b-a4b-imat/gu-q4_0_dn-q4_0.gguf`). The folder is mounted
+  read-only; devbox downloads no model. Other models, tiers or `keep_alive_seconds`: a `polish.toml`
+  in the bot's state folder (`~/.claude/channels/telegram/`), same keys; tables merge, lists replace.
+- **Which model:** the first GPU with room for the highest tier (free VRAM from `nvidia-smi`), else
+  the next tier, else the CPU tier. It loads on the first `/po` and is freed after an idle hour
+  (`keep_alive_seconds = 3600`; burnish's default is 600). After the first load the engine keeps a
+  CUDA context of a few hundred MB on each GPU it sees: `TG_POLISH_GPUS` narrows that.
+- **llama.cpp:** a conda env with conda-forge's CUDA 12 build and `llama-cpp-python`
+  (`scripts/polish/environment.yml`; nothing compiles). The container's first start makes it in
+  `~/.devbox/tg-polish` on the host, a download of about 1 GB (2.7 GB on disk) that `devbox tg logs` shows, and every
+  later start uses that copy. It is never remade unasked: when `environment.yml` changes,
+  `devbox doctor` says so; `rm -rf ~/.devbox/tg-polish` and `devbox tg restart` make it again.
+- **The container** then has the GPUs and no 512 MB memory limit; without `TG_POLISH_MODELS` it is
+  as small as before. An NVIDIA GPU with a CUDA 12 driver is assumed.
+- `devbox doctor` (and `devbox tg check`) says whether the engine runs, is still being installed,
+  or the container was made with other settings.
+
 ## Job notices (posting from outside Claude)
 When a `devbox job` ends, `devbox` posts its exit code, run time and last log lines to the
 project's topic. Neither route that Claude sessions use works from outside Claude: the daemon's
@@ -192,13 +224,18 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
   copies on a tap). The prompt, the masking of code, links and paths, and the checks on the answer
   (placeholders, list lines, markdown markers, output limit) are those of
   [burnish](https://github.com/Sigura/burnish)'s polish step, without its drift ratio, since you
-  read the result before it is sent. The model is any OpenAI-compatible server: `TG_POLISH_URL`
-  (e.g. `http://llm-local:8080/v1`, a server published with `devbox serve --shared`) and
-  `TG_POLISH_MODEL` in `.devbox.conf`, or in the environment outside devbox; without them `/po`
-  says so. Loading the weights is the server's: with llama-server's `--sleep-idle-seconds 3600`
-  the first `/po` loads them and an idle hour frees them. `/po` waits up to 5 minutes for that and
-  says after 10 s that the model is loading. Buttons of `chat-core.ts` can carry `copy`, which `ours.ts` sends as Telegram's
-  `copy_text`.
+  read the result before it is sent. `/po` waits up to 5 minutes for a model that loads on the
+  first request and says after 10 s that it is loading. Buttons of `chat-core.ts` can carry `copy`,
+  which `ours.ts` sends as Telegram's `copy_text`. The model is one of:
+  - **The engine in the Telegram daemon's container** (`TG_POLISH_MODELS`, for the machine's
+    `~/.config/devbox/default.conf`): nothing else to run. See
+    [its section](#pos-engine-in-the-daemons-container-tg_polish_models).
+  - **Any OpenAI-compatible server:** `TG_POLISH_URL` (e.g. `http://llm-local:8080/v1`, a server
+    published with `devbox serve --shared`) and `TG_POLISH_MODEL` in `.devbox.conf`, or in the
+    environment outside devbox. It wins over the engine. Loading the weights is then the server's
+    (llama-server: `--sleep-idle-seconds 3600`).
+
+  Without either, `/po` says so.
 
 `tests/test_telegram.sh` covers the daemon change. It also showed that the original starts a
 second poller next to a live daemon in another container.

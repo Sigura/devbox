@@ -143,6 +143,13 @@ has "tg bot" "$out" "    ok   bot @testbot, topics on"
 has "tg paired" "$out" "    ok   1 paired chat(s)"
 has "tg patch" "$out" "    FAIL plugin not patched"
 has "tg plugin on" "$out" "    ok   plugin turned on"
+# /po's engine: nothing without TG_POLISH_MODELS; with it, where its env stands.
+eq "tg polish: quiet when unset" "$(grep -c '/po:' <<<"$out" || true)" 0
+mkdir -p "$T/gguf"; echo "TG_POLISH_MODELS=$T/gguf" >> .devbox.conf
+has "tg polish: env not made yet" "$("$DEVBOX" tg check 2>&1 || true)" "/po: the engine's env isn't in $HOME/.devbox/tg-polish yet"
+sed -i "s|^TG_POLISH_MODELS=.*|TG_POLISH_MODELS=$T/nope|" .devbox.conf
+has "tg polish: a missing folder" "$("$DEVBOX" tg check 2>&1 || true)" "FAIL /po: TG_POLISH_MODELS: no folder $T/nope"
+sed -i '/^TG_POLISH_MODELS=/d' .devbox.conf
 # Topics off: the bot works as one conversation, so it's a note, not a failure.
 cp "$T/bin/curl" "$T/curl.bak"
 printf '#!/bin/sh\necho %s\n' "'{\"ok\":true,\"result\":{\"username\":\"testbot\",\"has_topics_enabled\":false}}'" > "$T/bin/curl"

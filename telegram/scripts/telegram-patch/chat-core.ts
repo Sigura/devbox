@@ -7,7 +7,7 @@
  */
 
 import { randomBytes } from 'crypto'
-import { readFileSync, writeFileSync, readdirSync, rmSync, statSync, realpathSync, openSync, closeSync, readSync } from 'fs'
+import { readFileSync, writeFileSync, readdirSync, rmSync, statSync, realpathSync, openSync, closeSync, readSync, existsSync } from 'fs'
 import { homedir, hostname, tmpdir } from 'os'
 import { execFileSync, spawnSync } from 'child_process'
 import { join } from 'path'
@@ -1142,7 +1142,8 @@ export async function resumeList(reply: Reply): Promise<void> {
 // /po: a model polishes a message before it goes to Claude. The prompt, the masking of code, links
 // and paths, and the checks on the answer are those of burnish's polish step (pipeline.py,
 // protect.py), without its drift ratio: here the user reads the result before it is sent.
-// TG_POLISH_URL is an OpenAI-compatible endpoint (http://llm-local:8080/v1), TG_POLISH_MODEL its model.
+// The model: TG_POLISH_URL, an OpenAI-compatible endpoint (http://llm-local:8080/v1) with TG_POLISH_MODEL,
+// or else the engine of the Telegram daemon's container (polish/server.py) at its socket in the state folder.
 const POLISH_TASK =
   'You are a careful copy editor. Improve the fluency and clarity of the text and correct ' +
   'any errors. Keep the meaning, facts, names, tone and approximate length; add nothing. ' +
@@ -1229,12 +1230,17 @@ function keepItemEndings(masked: Masked, cleaned: string): string {
 const POLISH_TIMEOUT_MS = 300_000
 const POLISH_SLOW_MS = 10_000
 
+const polishSocket = (): string => join(cfg.stateDir, 'polish.sock')
+const polishModel = (): boolean => !!process.env.TG_POLISH_URL || existsSync(polishSocket())
+
 export async function polish(text: string): Promise<string> {
   const core = text.trim()
   const masked = protect(core)
   if (!/\p{L}/u.test(masked.text.replace(P_PLACEHOLDER, ''))) return text
   const model = process.env.TG_POLISH_MODEL
-  const res = await fetch(`${process.env.TG_POLISH_URL!.replace(/\/+$/, '')}/chat/completions`, {
+  const url = process.env.TG_POLISH_URL
+  const res = await fetch(`${(url ?? 'http://polish/v1').replace(/\/+$/, '')}/chat/completions`, {
+    ...(url ? {} : { unix: polishSocket() }),
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -1270,8 +1276,8 @@ const POLISHED_KEPT = 20
 const polished = new Map<string, { original: string; text: string }>()
 
 export async function polishPreview(chat_id: string, text: string, reply: Reply): Promise<void> {
-  if (!process.env.TG_POLISH_URL) {
-    await reply('/po needs a model: set TG_POLISH_URL (an OpenAI-compatible endpoint) and restart the session.')
+  if (!polishModel()) {
+    await reply("/po has no model: the Telegram container's engine isn't running (TG_POLISH_MODELS; devbox doctor tells why) and TG_POLISH_URL isn't set.")
     return
   }
   if (!text.trim()) {

@@ -168,6 +168,17 @@ in Claude lists them (and pending pairings, groups). Strangers' messages are dro
 *The bot token was pasted somewhere.* @BotFather: `/mybots` → the bot → *API Token* → *Revoke*, then
 `devbox tg setup` and answer n to "Keep bot …?". Pairing and topics stay.
 
+*`/po has no model`, or `devbox doctor`: `/po: the engine isn't running in devbox-tg`.* With
+`TG_POLISH_MODELS`, the Telegram daemon's container runs `/po`'s model itself
+([telegram/README.md](../telegram/README.md)). `devbox tg logs` shows its `tg-polish` lines:
+- *`the engine's env isn't in ~/.devbox/tg-polish yet`*: the container's first start downloads it
+  (about 1 GB); `/po` works once the log says `serving on …/polish.sock`.
+- *`devbox-tg was made with other /po settings`*: the container is shared and made once:
+  `devbox tg restart`.
+- *`Model … is not in …`* as `/po`'s answer: the weights of the chosen tier aren't in the folder
+  under the name `default_config.toml` expects; a `polish.toml` in the bot's state folder names yours.
+- *`made from an older environment.yml`*: `rm -rf ~/.devbox/tg-polish`, then `devbox tg restart`.
+
 ## Model servers
 
 *`devbox doctor`: `model big (local): no answer from its /health (http://llm-local:8080/v1)`.* doctor

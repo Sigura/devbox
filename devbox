@@ -403,6 +403,10 @@ LLM_TOOLS_DIR=""         # provider file: a folder of commands, read-only at its
 TG_POLISH_URL=""         # Telegram's /po: the OpenAI-compatible endpoint of the model that polishes a message before
                          # it goes to Claude, e.g. http://llm-local:8080/v1 (telegram/README.md). Empty: no /po
 TG_POLISH_MODEL=""       # the model name that endpoint knows; empty: its default
+TG_POLISH_MODELS=""      # /po without a model server: a folder of GGUF weights (burnish's layout, e.g.
+                         # ~/.local/share/burnish/models) for the engine in the Telegram daemon's container, which loads
+                         # a model on the first /po and frees it after an idle hour. For the machine's default.conf
+TG_POLISH_GPUS=all       # the GPUs of that engine: all, none, a count or device=0,1
 GIT_SIGNING=host         # host: your git config as is (signed commits fail in containers: no keys there);
                          # off: commit.gpgsign/tag.gpgSign false in containers only
 DOTFILES=()              # your shell/editor config, read-only at the same path: paths relative to ~ (or absolute),

@@ -7,27 +7,43 @@ TG_NAME="devbox-tg${TG_BOT:+-$TG_BOT}"
 TG_DAEMON_TS="$HOME/.claude/scripts/tg-daemon.ts"
 tg_wanted() { [ "$TG_DAEMON" != off ] && [ -f "$TG_DAEMON_TS" ] && [ -f "$TG_STATE/.env" ]; }
 tg_running() { [ "$(docker inspect -f '{{.State.Running}}' "$TG_NAME" 2>/dev/null)" = true ]; }
+# TG_POLISH_MODELS: /po's engine runs in the daemon's container (telegram/scripts/tg-polish.sh). Its env
+# is kept in TG_POLISH_HOME on the host, made by the container's first start.
+TG_POLISH_HOME="$HOME/.devbox/tg-polish"
+tg_polish_dir() { local d="${TG_POLISH_MODELS/#\~/$HOME}"; [ -n "$d" ] && [ -d "$d" ] && readlink -f "$d"; }
 
 # The single getUpdates poller for this bot. It only needs the bot's state dir (socket, topics,
 # access, token) and the daemon script; it reaches nothing but the network allowlist.
 tg_up() {
   [ -f "$TG_DAEMON_TS" ] || die "tg: $TG_DAEMON_TS missing — devbox tg setup"
   [ -f "$TG_STATE/.env" ] || die "tg: $TG_STATE/.env missing — devbox tg setup"
+  local models gpus; models="$(tg_polish_dir || true)"
+  [ -z "$TG_POLISH_MODELS" ] || [ -n "$models" ] || echo "devbox: TG_POLISH_MODELS: no folder $TG_POLISH_MODELS, so /po has no engine" >&2
   if docker inspect "$TG_NAME" >/dev/null 2>&1; then
+    [ "$(label "$TG_NAME" devbox.tg.polish)" = "$models" ] \
+      || echo "devbox: $TG_NAME was made with other /po settings (TG_POLISH_MODELS): devbox tg restart applies them" >&2
     tg_running || docker start "$TG_NAME" >/dev/null; return 0
   fi
   need_image
   local a=(run -d --init --name "$TG_NAME" --hostname "$TG_NAME" --restart unless-stopped
-    --label devbox.tg=1 --label devbox.tg.state="$TG_STATE"
+    --label devbox.tg=1 --label devbox.tg.state="$TG_STATE" --label devbox.tg.polish="$models"
     --security-opt no-new-privileges --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add CHOWN --cap-add KILL
-    --memory 512m --pids-limit 256
     -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)"
     -e TELEGRAM_STATE_DIR="$TG_STATE"
     -v "$TG_STATE:$TG_STATE" -v "$HOME/.claude/scripts:$HOME/.claude/scripts:ro")
+  # With the engine the container holds a model: no 512 MB limit (a CPU tier loads it into RAM), the GPUs.
+  if [ -n "$models" ]; then
+    gpus="$(gpus_value TG_POLISH_GPUS "$TG_POLISH_GPUS")" || exit 1
+    mkdir -p "$TG_POLISH_HOME"; chmod 700 "$TG_POLISH_HOME"
+    a+=(--pids-limit 1024 -e TG_POLISH_MODELS="$models" -e TG_POLISH_HOME="$TG_POLISH_HOME"
+      -v "$models:$models:ro" -v "$TG_POLISH_HOME:$TG_POLISH_HOME")
+    [ "$gpus" = none ] || a+=(--gpus "$gpus" -e NVIDIA_DRIVER_CAPABILITIES=compute,utility)
+  else a+=(--memory 512m --pids-limit 256); fi
   # The Telegram containers keep the IP allowlist in proxy mode too (they only need api.telegram.org).
   [ "$FIREWALL" != 0 ] && a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=1)
   # The daemon exits after 10 idle minutes; the restart policy brings it back.
-  docker "${a[@]}" "$IMAGE" bash -c 'set -a; . "$TELEGRAM_STATE_DIR/.env"; set +a; exec bun "$HOME/.claude/scripts/tg-daemon.ts"' >/dev/null
+  # The engine starts before the bot's token is in the environment, and its failure leaves the daemon running.
+  docker "${a[@]}" "$IMAGE" bash -c '[ -z "${TG_POLISH_HOME:-}" ] || bash "$HOME/.claude/scripts/tg-polish.sh" & set -a; ."$TELEGRAM_STATE_DIR/.env"; set +a; exec bun "$HOME/.claude/scripts/tg-daemon.ts"' >/dev/null
   echo "devbox: started $TG_NAME (Telegram daemon for $TG_STATE)"
 }
 
@@ -42,7 +58,7 @@ tg_copy() {
     dst="$HOME/.claude/${f#"$src"/}"
     [ -f "$dst" ] && cmp -s "$f" "$dst" && continue
     if [ -f "$dst" ]; then cp -p "$dst" "$dst.bak" && echo "devbox: tg: kept your $dst as .bak"; fi
-    cp -p "$f" "$dst"
+    mkdir -p "$(dirname "$dst")"; cp -p "$f" "$dst"
   done < <(find "$src/scripts" "$src/hooks" -type f)
   chmod +x "$HOME/.claude/scripts/tg-claude.sh" "$HOME/.claude/scripts/tg-patch.sh"
 }
@@ -88,6 +104,22 @@ plugin_path() {
   fi
 }
 
+# /po's engine (TG_POLISH_MODELS): the folder, the container made with it, the env and the socket.
+tg_polish_check() {
+  [ -n "$TG_POLISH_MODELS" ] || return 0
+  local models env="$DEVBOX_DIR/telegram/scripts/polish/environment.yml"
+  models="$(tg_polish_dir || true)"
+  [ -n "$models" ] || { d_fail "/po: TG_POLISH_MODELS: no folder $TG_POLISH_MODELS, so the Telegram container starts without the engine"; return 0; }
+  if tg_running && [ "$(label "$TG_NAME" devbox.tg.polish)" != "$models" ]; then
+    d_note "/po: $TG_NAME was made with other /po settings: devbox tg restart applies TG_POLISH_MODELS"
+  elif [ -S "$TG_STATE/polish.sock" ]; then d_ok "/po: the engine runs in $TG_NAME (models: $models; loaded on the first /po, freed after an idle hour)"
+  elif [ ! -f "$TG_POLISH_HOME/.devbox/conda-env.sha256" ]; then
+    d_note "/po: the engine's env isn't in $TG_POLISH_HOME yet: the Telegram container installs it when it starts (about 1 GB; devbox tg logs shows it, or why it failed)"
+  else d_note "/po: the engine isn't running in $TG_NAME: devbox tg logs says why (lines of tg-polish); devbox tg restart starts it again"; fi
+  [ ! -f "$TG_POLISH_HOME/environment.yml" ] || cmp -s "$env" "$TG_POLISH_HOME/environment.yml" \
+    || d_note "/po: the engine's env in $TG_POLISH_HOME was made from an older environment.yml: rm -rf $TG_POLISH_HOME, then devbox tg restart makes it again"
+}
+
 tg_check() {
   local rc=0 token me n
   echo "Telegram ${TG_BOT:+(TG_BOT=$TG_BOT) }in $TG_STATE:"
@@ -131,6 +163,7 @@ tg_check() {
     [ "$up" -le 120 ] || [ "${c409:-0}" = 0 ] \
       || d_note "$c409 getUpdates 409s in the last 5 min, daemon up $((up / 60)) min: another program reads this bot (a host Claude with --channels, another machine, another TG_BOT's daemon): docs/faq.md: getUpdates 409"
   else d_note "daemon container not running (devbox up starts it; or devbox tg up)"; fi
+  tg_polish_check
   [ $rc -eq 0 ] || echo "Fix: devbox tg setup (re-running is safe, done steps are skipped); more in $DEVBOX_DIR/telegram/README.md#troubleshooting"
   return $rc
 }
