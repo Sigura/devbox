@@ -44,6 +44,7 @@ parse_opts() {
       --dotfiles)        val "$1" "${2:-}" "all, none or a list"; ANS[dotfiles]="$2"; shift ;;
       --login)           val "$1" "${2:-}"; ANS[login]="$(pick_word "$1" "$2" now=now later=later token=token)" || exit 1; shift ;;
       --telegram)        val "$1" "${2:-}"; ANS[telegram]="$(pick_word "$1" "$2" yes=yes no=no)" || exit 1; shift ;;
+      --polish)          val "$1" "${2:-}"; ANS[polish]="$(pick_word "$1" "$2" on=on off=off)" || exit 1; shift ;;
       --siblings)        val "$1" "${2:-}" "all, none or repo names"; ANS[siblings]="$2"; shift ;;
       --data)            val "$1" "${2:-}" "a folder"; A_DATA+=("$(dir_value "$1" "$2")") || exit 1; shift ;;
       --rw)              val "$1" "${2:-}" "a folder"; A_RW+=("$(dir_value "$1" "$2")") || exit 1; shift ;;
@@ -188,6 +189,7 @@ save_answers() {
     v="$ALLOW_DOMAINS"; for d in ${ANS[domains]}; do [[ " $v " == *" $d "* ]] || v="${v:+$v }$d"; done
     [ "$v" = "$ALLOW_DOMAINS" ] || conf_put ALLOW_DOMAINS "$(printf 'ALLOW_DOMAINS=%q' "$v")"
   fi
+  [ -z "${ANS[polish]+x}" ] || [ "${ANS[polish]}" = "$TG_POLISH" ] || conf_put TG_POLISH "TG_POLISH=${ANS[polish]}"
   [ -z "${ANS[anon]+x}" ] || [ "${ANS[anon]}" = "$SAMPLES_ANONYMIZE" ] || conf_put SAMPLES_ANONYMIZE "$(printf 'SAMPLES_ANONYMIZE=%q' "${ANS[anon]}")"
   if [ -n "${ANS[ide]+x}" ]; then
     case "${ANS[ide]}" in

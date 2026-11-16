@@ -59,6 +59,8 @@
 #                                               attach / a long-lived token (it keeps Telegram channels off)
 #       --telegram yes|no                       set up Telegram now
 #      project (.devbox.conf):
+#       --polish on|off                         Telegram's /po (TG_POLISH; default off: no engine, env or
+#                                               model for it)
 #       --role ml|none|NAME                     kind of project (default ml): ml gets conda and a project
 #                                               env, writable by Claude; other roles get no conda and no
 #                                               samples questions; a role in ROLE_TEMPLATES also gets its template
@@ -146,6 +148,8 @@
 #         devbox tg install            only copy this checkout's scripts, hooks and patch into ~/.claude and
 #                                      re-apply the patch to the plugin (upgrade does it too)
 #         devbox tg up|down|restart|status|logs   the daemon container (`up` starts it on demand)
+#         devbox tg up|restart --polish on|off    the same, with /po turned on or off from now on (TG_POLISH
+#                                      in .devbox.conf; off by default)
 #           in Telegram: a topic per project folder, opened when its Claude starts; /restart, /new,
 #           /resume there; Claude's questions and tool events arrive in it; a finished job posts there.
 #           Settings (.devbox.conf): TG_BOT=NAME a bot of its own for this project (then tg setup in
@@ -400,6 +404,9 @@ LLM_AGENTS=()            # "AGENT=ID": an OpenCode primary agent running on that
 LLM_CONFIG_DIR=""        # provider file: a folder of OpenCode agents, commands and opencode.json for its containers,
                          # read-only at its own path (OPENCODE_CONFIG_DIR; devbox's permissions and MCP still win)
 LLM_TOOLS_DIR=""         # provider file: a folder of commands, read-only at its own path and on PATH there
+TG_POLISH=off            # on: Telegram's /po, with the next settings. off: none, whatever they say: no engine in the
+                         # Telegram container (its env of about 1 GB isn't downloaded, no model is loaded), no
+                         # endpoint for the plugin
 TG_POLISH_URL=""         # Telegram's /po: the OpenAI-compatible endpoint of the model that polishes a message before
                          # it goes to Claude, e.g. http://llm-local:8080/v1 (telegram/README.md). Empty: no /po
 TG_POLISH_MODEL=""       # the model name that endpoint knows; empty: its default
@@ -442,6 +449,7 @@ case "$AGENT" in claude|opencode) ;; *) die "AGENT must be claude or opencode" ;
 case "$LOGIN_SHELL" in bash|zsh|fish) ;; *) die "LOGIN_SHELL must be bash, zsh or fish" ;; esac
 case "$APPROVALS" in auto|allow|deny|ask) ;; *) die "APPROVALS must be auto, allow, deny or ask" ;; esac
 case "$GIT_SIGNING" in host|off) ;; *) die "GIT_SIGNING must be host or off" ;; esac
+case "$TG_POLISH" in on) ;; off) TG_POLISH_MODELS="" TG_POLISH_URL="" ;; *) die "TG_POLISH must be on or off" ;; esac
 apt_names() { local x; for x in "$@"; do [[ $x =~ ^[a-z0-9][a-z0-9+.:=~-]*$ ]] || die "$x isn't an apt package name (APT_PACKAGES, devbox install)"; done; }
 apt_names ${APT_PACKAGES[@]+"${APT_PACKAGES[@]}"}
 [ -n "$BASE" ] || BASE="$(. /etc/os-release; echo "${ID}:${VERSION_ID}")"
@@ -563,12 +571,12 @@ case "$cmd" in
                  echo "devbox: tg: patch applied to the plugin (a running container loads it after devbox restart)"
                fi ;;
       check)   tg_check ;;
-      up)      tg_up ;;
+      up)      tg_polish_opt "$@"; tg_up ;;
       down)    docker rm -f "$TG_NAME" >/dev/null && echo "devbox: removed $TG_NAME" ;;
-      restart) docker rm -f "$TG_NAME" >/dev/null 2>&1 || true; tg_up ;;
+      restart) tg_polish_opt "$@"; docker rm -f "$TG_NAME" >/dev/null 2>&1 || true; tg_up ;;
       status)  docker ps -a --filter label=devbox.tg=1 --format 'table {{.Names}}\t{{.Status}}\t{{.Label "devbox.tg.state"}}' ;;
       logs)    follow_logs "$TG_NAME" ;;
-      *)       die "tg setup|check|up|down|restart|status|logs|install" ;;
+      *)       die "tg setup|check|up [--polish on|off]|down|restart [--polish on|off]|status|logs|install" ;;
     esac ;;
   net)
     case "${1:-status}" in

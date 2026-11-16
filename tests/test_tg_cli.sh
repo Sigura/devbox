@@ -172,29 +172,42 @@ sed -i 's#^LLM_URL=.*#LLM_URL=gpu-box:4000#' .devbox.conf
 has "llm: a bad URL refused" "$("$DEVBOX" up 2>&1 || true)" "LLM_URL must be http(s)://HOST[:PORT][/PATH]"
 sed -i '/^LLM_/d' .devbox.conf
 # TG_POLISH_URL: the plugin in the container gets /po's model, let through the firewall as LLM_URL's is.
-printf 'TG_POLISH_URL=http://localhost:8080/v1\nTG_POLISH_MODEL=gemma\n' >> .devbox.conf
+printf 'TG_POLISH=on\nTG_POLISH_URL=http://localhost:8080/v1\nTG_POLISH_MODEL=gemma\n' >> .devbox.conf
 : > "$STUB_LOG"; "$DEVBOX" up >/dev/null 2>&1; prj="$(grep -- '--name proj ' "$STUB_LOG")"
 has "polish: endpoint and model" "$prj" "-e TG_POLISH_URL=http://localhost:8080/v1 -e TG_POLISH_MODEL=gemma "
 has "polish: firewall opening" "$prj" "-e DEVBOX_LLM_ALLOW=127.0.0.1:8080 "
-sed -i '/^TG_POLISH_/d' .devbox.conf
+sed -i '/^TG_POLISH/d' .devbox.conf
 # TG_POLISH_MODELS: the daemon's container runs /po's engine, with the weights read-only, its env kept
 # on the host, the GPUs and no 512 MB limit. Without it the container stays small.
 tg="$(grep -- '--name devbox-tg ' "$STUB_LOG" || true)"
 has "polish off: the small daemon" "$tg" "--memory 512m --pids-limit 256 "
 eq "polish off: no GPU, no engine" "$(grep -c -- '--gpus\|-e TG_POLISH' <<<"$tg" || true)" 0
 mkdir -p "$T/gguf"; printf 'TG_POLISH_MODELS=%s\nTG_POLISH_GPUS=device=1\n' "$T/gguf" >> .devbox.conf
-: > "$STUB_LOG"; "$DEVBOX" tg restart >/dev/null 2>&1; tg="$(grep -- '--name devbox-tg ' "$STUB_LOG" || true)"; ph="$HOME/.devbox/tg-polish"
+: > "$STUB_LOG"; "$DEVBOX" tg restart >/dev/null 2>&1
+eq "polish off by default: the models folder alone starts no engine" "$(grep -c -- '-e TG_POLISH' "$STUB_LOG" || true)" 0
+: > "$STUB_LOG"; out="$("$DEVBOX" tg restart --polish on 2>&1)"; tg="$(grep -- '--name devbox-tg ' "$STUB_LOG" || true)"; ph="$HOME/.devbox/tg-polish"
 has "polish: weights read-only, the env's folder" "$tg" "-e TG_POLISH_MODELS=$T/gguf -e TG_POLISH_HOME=$ph -v $T/gguf:$T/gguf:ro -v $ph:$ph "
 has "polish: its GPU" "$tg" "--gpus device=1 -e NVIDIA_DRIVER_CAPABILITIES=compute,utility "
 eq "polish: no memory limit" "$(grep -c -- '--memory' <<<"$tg" || true)" 0
 has "polish: labelled" "$tg" "--label devbox.tg.polish=$T/gguf "
 has "polish: the engine before the token, the daemon after" "$tg" 'tg-polish.sh" & set -a'
 eq "polish: the env's folder is yours only" "$(stat -c %a "$ph")" 700
+has "polish on by flag: saved in the project" "$out" "saved TG_POLISH=on in $PWD/.devbox.conf"
+# --polish off is saved and leaves the engine out, whatever TG_POLISH_MODELS says; on brings it back.
+: > "$STUB_LOG"; out="$("$DEVBOX" tg restart --polish off 2>&1)"; tg="$(grep -- '--name devbox-tg ' "$STUB_LOG" || true)"
+has "polish off by flag: saved" "$out" "saved TG_POLISH=off in "
+has "polish off by flag: the small daemon" "$tg" "--memory 512m --pids-limit 256 "
+eq "polish off by flag: no GPU, no engine" "$(grep -c -- '--gpus\|-e TG_POLISH' <<<"$tg" || true)" 0
+: > "$STUB_LOG"; "$DEVBOX" tg restart >/dev/null 2>&1
+eq "polish off: kept for the next restart" "$(grep -c -- '-e TG_POLISH' "$STUB_LOG" || true)" 0
+has "polish: the flag takes on or off" "$("$DEVBOX" tg restart --polish no 2>&1 || true)" "--polish takes on|off"
+: > "$STUB_LOG"; "$DEVBOX" tg restart --polish on >/dev/null 2>&1
+has "polish on by flag: the engine again" "$(grep -- '--name devbox-tg ' "$STUB_LOG" || true)" "-e TG_POLISH_MODELS=$T/gguf "
 sed -i "s|^TG_POLISH_MODELS=.*|TG_POLISH_MODELS=$T/nope|" .devbox.conf
 : > "$STUB_LOG"; out="$("$DEVBOX" tg restart 2>&1)"; tg="$(grep -- '--name devbox-tg ' "$STUB_LOG" || true)"
 has "polish: a missing folder is said" "$out" "TG_POLISH_MODELS: no folder $T/nope"
 has "polish: a missing folder still starts the daemon" "$tg" "--memory 512m "
-sed -i '/^TG_POLISH_/d' .devbox.conf
+sed -i '/^TG_POLISH/d' .devbox.conf
 : > "$STUB_LOG"; "$DEVBOX" up >/dev/null 2>&1
 eq "llm: none by default" "$(grep -c ANTHROPIC_BASE_URL "$STUB_LOG" || true)" 0
 

@@ -103,6 +103,7 @@ No port, no firewall opening, and nothing of burnish or another project runs.
 
 ```bash
 # ~/.config/devbox/default.conf
+TG_POLISH=on                                     # in the project's .devbox.conf (devbox up --polish on); off by default
 TG_POLISH_MODELS=~/.local/share/burnish/models   # the GGUF files, in burnish's layout
 TG_POLISH_GPUS=device=0                          # default: all
 ```
@@ -237,7 +238,10 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
     environment outside devbox. It wins over the engine. Loading the weights is then the server's
     (llama-server: `--sleep-idle-seconds 3600`).
 
-  Without either, `/po` says so.
+  Both need `TG_POLISH=on` in the project's `.devbox.conf`: `devbox up --polish on` writes it (on
+  the first start too), `devbox tg restart --polish on` does for the daemon's container alone. It
+  is off by default: the Telegram container then starts without the engine, so its env isn't
+  downloaded and no model is loaded, and `/po` says it has no model.
 
 `tests/test_telegram.sh` covers the daemon change. It also showed that the original starts a
 second poller next to a live daemon in another container.

@@ -171,6 +171,8 @@ in Claude lists them (and pending pairings, groups). Strangers' messages are dro
 *`/po has no model`, or `devbox doctor`: `/po: the engine isn't running in devbox-tg`.* With
 `TG_POLISH_MODELS`, the Telegram daemon's container runs `/po`'s model itself
 ([telegram/README.md](../telegram/README.md)). `devbox tg logs` shows its `tg-polish` lines:
+- *`/po has no model` and doctor says nothing of `/po`*: it is off by default. `devbox up --polish on`
+  (or `TG_POLISH=on` in `.devbox.conf`), then `devbox tg restart`.
 - *`the engine's env isn't in ~/.devbox/tg-polish yet`*: the container's first start downloads it
   (about 1 GB); `/po` works once the log says `serving on …/polish.sock`.
 - *`devbox-tg was made with other /po settings`*: the container is shared and made once:

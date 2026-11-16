@@ -11,6 +11,13 @@ tg_running() { [ "$(docker inspect -f '{{.State.Running}}' "$TG_NAME" 2>/dev/nul
 # is kept in TG_POLISH_HOME on the host, made by the container's first start.
 TG_POLISH_HOME="$HOME/.devbox/tg-polish"
 tg_polish_dir() { local d="${TG_POLISH_MODELS/#\~/$HOME}"; [ -n "$d" ] && [ -d "$d" ] && readlink -f "$d"; }
+# tg up|restart --polish on|off: saved as devbox up --polish saves it, and used by this run.
+tg_polish_opt() {  # tg_polish_opt up|restart [--polish on|off]
+  [ $# -gt 1 ] || return 0
+  { [ "$2" = --polish ] && [ $# -le 3 ]; } || die "tg $1 [--polish on|off]"
+  local v; v="$(pick_word "$2" "${3:-}" on=on off=off)" || exit 1
+  [ "$v" = "$TG_POLISH" ] || { conf_put TG_POLISH "TG_POLISH=$v"; exec "$SELF" tg "$1"; }
+}
 
 # The single getUpdates poller for this bot. It only needs the bot's state dir (socket, topics,
 # access, token) and the daemon script; it reaches nothing but the network allowlist.
@@ -38,7 +45,7 @@ tg_up() {
     a+=(--pids-limit 1024 -e TG_POLISH_MODELS="$models" -e TG_POLISH_HOME="$TG_POLISH_HOME"
       -v "$models:$models:ro" -v "$TG_POLISH_HOME:$TG_POLISH_HOME")
     [ "$gpus" = none ] || a+=(--gpus "$gpus" -e NVIDIA_DRIVER_CAPABILITIES=compute,utility)
-  else a+=(--memory 512m --pids-limit 256); fi
+  else rm -f "$TG_STATE/polish.sock"; a+=(--memory 512m --pids-limit 256); fi
   # The Telegram containers keep the IP allowlist in proxy mode too (they only need api.telegram.org).
   [ "$FIREWALL" != 0 ] && a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=1)
   # The daemon exits after 10 idle minutes; the restart policy brings it back.

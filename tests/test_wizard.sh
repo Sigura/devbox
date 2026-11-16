@@ -180,7 +180,8 @@ p="$T/ws/delta"; mkdir -p "$p"; cd "$p" || exit 1; git init -q
 out="$("$DEVBOX" init -y --gpus device=0,1 --network proxy --ask commands --claude-home container --shell fish \
   --dotfiles none --login later --telegram no --siblings alpha,nope \
   --data "$T/data/ds2" --rw "$T/extra" --port 8888 --env-file "$HOME/.bashrc" --allow-domains "x.example.com" \
-  --ide none --role none </dev/null 2>&1)" || fail "init -y: $out"
+  --ide none --role none --polish on </dev/null 2>&1)" || fail "init -y: $out"
+has "flag: /po on, in the project's settings" "$(cat .devbox.conf)" "TG_POLISH=on"
 eq "-y: no menu shown" "$(grep -cE 'choice \[|numbers \(|\[Y/n\]|\[y/N\]' <<<"$out" || true)" 0
 g="$HOME/.config/devbox/default.conf"
 ( f0=$FAILS; . "$g"

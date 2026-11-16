@@ -29,6 +29,7 @@ same flags, one line each.
 | Secrets file | `--env-file FILE` | yes | `ENV_FILE`, project |
 | Extra domains for the allowlist | `--allow-domains 'a.com b.com'` | yes (not with an open network) | `ALLOW_DOMAINS`, project |
 | Editor extensions | `--ide project\|all\|none\|ID,ID` | no: `project` (those for the project's languages) | `IDE_EXTENSIONS`, project |
+| Telegram's `/po` (`on`: the engine in the Telegram container with `TG_POLISH_MODELS`, or the endpoint of `TG_POLISH_URL`; `off`: neither, so no env download and no model loaded) | `--polish on\|off` (also `devbox tg up\|restart --polish …`) | no menu: flag only; `off` | `TG_POLISH`, project |
 
 The first run with nothing asked:
 ```bash
