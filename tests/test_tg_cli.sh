@@ -32,6 +32,7 @@ echo 'TELEGRAM_BOT_TOKEN=1:x' > "$HOME/.claude/channels/telegram/.env"
 tg="$(grep -- '--name devbox-tg ' "$STUB_LOG" || true)"; prj="$(grep -- '--name proj ' "$STUB_LOG" || true)"
 has "daemon container started" "$tg" "--restart unless-stopped"
 has "daemon runs tg-daemon.ts" "$tg" "tg-daemon.ts"
+has "daemon reads the bot's settings first" "$tg" 'set -a; . "$TELEGRAM_STATE_DIR/'
 has "daemon sees only the state dir" "$tg" "-v $HOME/.claude/channels/telegram:$HOME/.claude/channels/telegram "
 eq "daemon has no full ~/.claude" "$(grep -c -- "-v $HOME/.claude:" <<<"$tg" || true)" 0
 has "project uses external daemon" "$prj" "TG_DAEMON_EXTERNAL=1"

@@ -43,7 +43,7 @@ tg_up() {
   [ "$FIREWALL" != 0 ] && a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=1)
   # The daemon exits after 10 idle minutes; the restart policy brings it back.
   # The engine starts before the bot's token is in the environment, and its failure leaves the daemon running.
-  docker "${a[@]}" "$IMAGE" bash -c '[ -z "${TG_POLISH_HOME:-}" ] || bash "$HOME/.claude/scripts/tg-polish.sh" & set -a; ."$TELEGRAM_STATE_DIR/.env"; set +a; exec bun "$HOME/.claude/scripts/tg-daemon.ts"' >/dev/null
+  docker "${a[@]}" "$IMAGE" bash -c '[ -z "${TG_POLISH_HOME:-}" ] || bash "$HOME/.claude/scripts/tg-polish.sh" & set -a; . "$TELEGRAM_STATE_DIR/.env"; set +a; exec bun "$HOME/.claude/scripts/tg-daemon.ts"' >/dev/null
   echo "devbox: started $TG_NAME (Telegram daemon for $TG_STATE)"
 }
 
