@@ -999,6 +999,10 @@ export function sessionStatus(): string[] {
 // The restart file holds `<mode> <chat_id> [session_id]`; tg-claude.sh maps the
 // mode to --continue / --resume <session_id> when relaunching.
 export async function restart(chat_id: string, mode: 'fresh' | 'continue' | 'resume', sessionId: string | undefined, reply: Reply): Promise<void> {
+  if (cli === 'opencode') {
+    await reply(opencodeNo('restart')!)
+    return
+  }
   if (!process.env.TG_CLAUDE_WRAPPER) {
     await reply(`Not started via ~/.claude/scripts/tg-claude.sh — nothing would relaunch the session. Refusing.`)
     return
@@ -1015,6 +1019,50 @@ export async function restart(chat_id: string, mode: 'fresh' | 'continue' | 'res
       : 'Restarting with a fresh session…',
   )
   process.kill(claudePid, 'SIGTERM')
+}
+
+// OpenCode's TUI has /new and /compact of its own, typed into its pane. What comes from Claude's
+// wrapper, hooks or transcripts has no counterpart yet: those commands say so, and what to do instead.
+const OPENCODE_INSTEAD: Record<string, string> = {
+  restart: 'Run devbox restart on the host; /new starts a fresh session.',
+  resume: 'Pick a session with /sessions in its terminal (devbox attach).',
+  model: 'Pick a model with /models in its terminal (devbox attach).',
+  cost: 'Its terminal shows the tokens and the context % (devbox attach); opencode stats sums up the cost.',
+}
+
+export function opencodeNo(command: string): string | undefined {
+  if (cli !== 'opencode') return undefined
+  return `/${command} isn't supported with OpenCode yet. ${OPENCODE_INSTEAD[command] ?? 'It is a command of Claude Code.'}`
+}
+
+export function opencodeHelp(): string | undefined {
+  if (cli !== 'opencode') return undefined
+  return [
+    'Messages you send here are typed into the OpenCode session of this topic; it answers with the reply tool.',
+    '',
+    '/help — this message',
+    '/status — pairing state',
+    '/new, /clear — a fresh session (OpenCode\'s /new)',
+    '/compact — compact the conversation (OpenCode\'s /compact)',
+    '/po TEXT — a model polishes the text; you send it, or the original, with a button',
+    '',
+    'Not supported with OpenCode yet: /restart, /mcp, /resume, /model, /cost, /context, the status message and approval buttons.',
+  ].join('\n')
+}
+
+async function opencodeCommand(typed: string, reply: Reply): Promise<void> {
+  try {
+    typeIntoTerminal(typed)
+  } catch (err) {
+    await reply(`Typing ${typed} failed: ${err}`)
+    return
+  }
+  await reply(`Typed ${typed} into OpenCode.`)
+}
+
+export async function newSession(chat_id: string, reply: Reply): Promise<void> {
+  if (cli === 'opencode') await opencodeCommand('/new', reply)
+  else await restart(chat_id, 'fresh', undefined, reply)
 }
 
 // Claude Code's own slash commands run only when typed in its terminal: these are typed into its
@@ -1034,6 +1082,12 @@ function paneText(): string {
 
 export async function terminalCommand(name: string, text: string, reply: Reply): Promise<void> {
   const spec = TERMINAL_COMMANDS[name]!
+  if (cli === 'opencode') {
+    if (name !== 'compact') await reply(opencodeNo(name)!)
+    else if (text.trim()) await reply('OpenCode\'s /compact takes no instructions.')
+    else await opencodeCommand('/compact', reply)
+    return
+  }
   if (!process.env.TMUX_PANE) {
     await reply(`Claude Code isn't running in tmux here (devbox, tg-claude.sh), so /${name} can't be typed for you: run it in its terminal.`)
     return
@@ -1097,6 +1151,10 @@ function sessionTokens(transcript: string): { input: number; output: number; cac
 }
 
 export async function costReport(reply: Reply): Promise<void> {
+  if (cli === 'opencode') {
+    await reply(opencodeNo('cost')!)
+    return
+  }
   if (!hookSession) {
     await reply('No session events yet: ask again after Claude has done something.')
     return
@@ -1128,6 +1186,10 @@ function sessionLabels(transcript: string): { title?: string; prompt?: string } 
 }
 
 export async function resumeList(reply: Reply): Promise<void> {
+  if (cli === 'opencode') {
+    await reply(opencodeNo('resume')!)
+    return
+  }
   const pid = findClaudePid()
   if (!pid) {
     await reply(`Couldn't find the Claude Code process.`)

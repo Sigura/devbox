@@ -74,6 +74,31 @@ if command -v tmux >/dev/null; then
   typed="$(cat -v "$T/oc.bin")"; tmux -L tgtest kill-session -t o 2>/dev/null || true
   has "opencode parent: a session, messages typed" "$out" "before false cwd $(realpath "$T") typed true"
   eq "opencode parent: typed as one paste, then Enter" "$typed" '^[[200~<channel source="plugin:telegram:telegram" chat_id="42">^Mhi^M</channel>^[[201~^M'
+  # Its commands: /new and /compact are OpenCode's own, typed; the rest answer that they aren't supported.
+  { echo "import { init, channelSession, newSession, terminalCommand, costReport, resumeList, restart, opencodeNo, opencodeHelp, type ChatIO } from '$ROOT/telegram/scripts/telegram-patch/chat-core.ts'"
+    echo "init({} as ChatIO, { name: 'telegram', label: 'Telegram', stateDir: '$T', restartFile: '$T/restart' })"
+    echo "const r = async (t: string) => console.log(t)"
+    echo "console.log(opencodeNo('login'), opencodeHelp()); channelSession()"
+    echo "await newSession('42', r); await new Promise(f => setTimeout(f, 700)); await terminalCommand('compact', '', r)"
+    echo "await terminalCommand('compact', 'keep x', r); await terminalCommand('model', 'm', r); await costReport(r); await resumeList(r); await restart('42', 'continue', undefined, r)"
+    echo "console.log(opencodeNo('login'), opencodeHelp()!.split('\\n')[0]); setTimeout(() => process.exit(0), 1000)"
+  } > "$T/occ.ts"
+  tmux -L tgtest new-session -d -s c -x 200 -y 50 "printf '\\e[?2004h'; stty raw -echo; exec dd of=$T/occ.bin bs=1 2>/dev/null"
+  wait_for 'tmux -L tgtest list-panes -t c >/dev/null 2>&1' || true
+  out="$(cd "$T" && TMUX="$TMUX_TMPDIR/tmux-$(id -u)/tgtest,0,0" TMUX_PANE="$(tmux -L tgtest list-panes -t c -F '#{pane_id}')" \
+    bash -c 'exec -a opencode bash -c "bun \"\$1\"; :" sh "$1"' sh "$T/occ.ts" 2>&1)"
+  wait_for '[ -s "$T/occ.bin" ] && grep -q "compact.*201~.$" <(cat -v "$T/occ.bin")' || true
+  typed="$(cat -v "$T/occ.bin")"; tmux -L tgtest kill-session -t c 2>/dev/null || true
+  eq "opencode commands: /new and /compact typed" "$typed" '^[[200~/new^[[201~^M^[[200~/compact^[[201~^M'
+  eq "opencode commands: the others say what to do instead" "$out" "undefined undefined
+Typed /new into OpenCode.
+Typed /compact into OpenCode.
+OpenCode's /compact takes no instructions.
+/model isn't supported with OpenCode yet. Pick a model with /models in its terminal (devbox attach).
+/cost isn't supported with OpenCode yet. Its terminal shows the tokens and the context % (devbox attach); opencode stats sums up the cost.
+/resume isn't supported with OpenCode yet. Pick a session with /sessions in its terminal (devbox attach).
+/restart isn't supported with OpenCode yet. Run devbox restart on the host; /new starts a fresh session.
+/login isn't supported with OpenCode yet. It is a command of Claude Code. Messages you send here are typed into the OpenCode session of this topic; it answers with the reply tool."
 else echo "  skip typed prompts (no tmux)"; fi
 # /po: code, links and paths reach the model as placeholders and come back as written, list markers
 # stay, an answer that lost a placeholder is refused, and the preview's buttons give the text to send.

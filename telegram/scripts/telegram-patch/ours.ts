@@ -26,7 +26,7 @@ import { connect, type Socket } from 'net'
 import { join, extname, sep } from 'path'
 import {
   init, channelSession, startBridge, stopBridge, inbound, replied, waitingFor, answerAskText, hasAsk, askButton, typePrompt,
-  restart, terminalCommand, costReport, resumeList, sessionStatus, TERMINAL_COMMANDS, TERMINAL_ONLY, SESSION_ID_RE,
+  restart, newSession, opencodeNo, opencodeHelp, terminalCommand, costReport, resumeList, sessionStatus, TERMINAL_COMMANDS, TERMINAL_ONLY, SESSION_ID_RE,
   polishPreview, polishChoice, COPY_MAX, escapeHtml, quote, str, ago, type Button, type Out, type Reply,
 } from './chat-core.ts'
 
@@ -926,7 +926,7 @@ bot.command('start', async ctx => {
 
 bot.command('help', async ctx => {
   if (!dmCommandGate(ctx)) return
-  await ctx.reply(
+  await ctx.reply(opencodeHelp() ??
     `Messages you send here route to a paired Claude Code session. ` +
     `Text and photos are forwarded; replies and reactions come back.\n\n` +
     `/start — pairing instructions\n` +
@@ -968,7 +968,8 @@ bot.command(['cost', 'context'], async ctx => {
 bot.command(TERMINAL_ONLY, async ctx => {
   const gated = dmCommandGate(ctx)
   if (!gated || !gated.access.allowFrom.includes(gated.senderId)) return
-  await ctx.reply(`/${ctx.message?.text?.slice(1).split(/[\s@]/)[0]} is interactive: run it in Claude's terminal (devbox attach).`)
+  const name = ctx.message?.text?.slice(1).split(/[\s@]/)[0] ?? ''
+  await ctx.reply(opencodeNo(name) ?? `/${name} is interactive: run it in Claude's terminal (devbox attach).`)
 })
 
 // Claude Code connects MCP servers at start: a restart that keeps the conversation reconnects all
@@ -983,7 +984,7 @@ bot.command('mcp', async ctx => {
 bot.command(['new', 'clear'], async ctx => {
   const gated = dmCommandGate(ctx)
   if (!gated || !gated.access.allowFrom.includes(gated.senderId)) return
-  await restart(String(ctx.chat.id), 'fresh', undefined, replier(ctx))
+  await newSession(String(ctx.chat.id), replier(ctx))
 })
 
 bot.command('resume', async ctx => {

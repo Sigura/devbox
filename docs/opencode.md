@@ -140,9 +140,12 @@ With Telegram set up (`devbox tg check`), an OpenCode container gets its topic l
   its tmux pane, as it does for Claude when channels are refused
   ([typed prompts](../telegram/README.md#channels-blocked-typed-prompts)). A line in the rules
   tells the model to answer such a prompt with the reply tool.
+- `/new` (and `/clear`) and `/compact` type OpenCode's own `/new` and `/compact` into its pane
+  (`/compact` without instructions: OpenCode's takes none). `/help` lists what works.
 - Missing, since they come from Claude's hooks, transcripts or wrapper: the status message and
-  change list, approval buttons, `/restart`, `/new`, `/resume`, `/cost`, `/context`. `/compact` and
-  `/model` type Claude's commands into OpenCode: don't use them. Step 2 of the plan covers these.
+  change list, approval buttons, `/restart`, `/mcp`, `/resume`, `/model`, `/cost`, `/context`. The
+  commands answer that they aren't supported yet and what to do instead (`devbox restart`, or
+  `/sessions` and `/models` in the terminal). Steps 2a and 2 of the plan cover these.
 
 Checked with OpenCode 1.19.5 in a container: MCP servers inherit its environment (`TMUX_PANE`),
 its process is named `opencode`, and its TUI takes a bracketed paste followed by Enter as one
@@ -230,6 +233,18 @@ Rating: 🔴 high (risky, decides success), 🟠 medium (real work, known path),
 
 ## Plan
 1. Done: `AGENT=opencode`, config, launch, login, `inspect`, `doctor`.
-2. Telegram through the server API and events (one PR): run `opencode serve` on `127.0.0.1` and
+2. Telegram commands without the server API:
+   - a. `/restart`, `/mcp`, `/resume`: a relaunch loop around `opencode` in `session.sh` (as
+     `tg-claude.sh` is for Claude) with `--continue` / `--session ID`, and its session list for the
+     buttons. `/cost`, `/context` from OpenCode's session data. `/model NAME` by a relaunch with `--model`.
+   - b. Feature request, for Claude Code and OpenCode alike: a restart with a handoff. The agent writes
+     a handoff prompt (state, decisions, next steps), the session restarts fresh and gets that prompt
+     as its first message. Asked for with a command or a button on the context warning. Its place is
+     `chat-core.ts`, beside `restart` and the context warning: it needs the restart file and typed
+     prompts, nothing of Telegram's.
+
+   Then Telegram through the server API and events (one PR): run `opencode serve` on `127.0.0.1` and
    `opencode attach` in tmux, so the plugin and the TUI share sessions.
 3. `--agent` flag and a menu question, `devbox approvals`, a smoke test with a real session (one PR).
+4. OpenCode 2.0: what changed against the pinned 1.19.5 (config, TUI commands, server API, plugin
+   events), and the steps to support it.
