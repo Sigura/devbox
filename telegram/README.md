@@ -185,6 +185,20 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
   `copy_text` limit) for a Copy button under the message. An html reply with exactly one short
   `<blockquote>` gets one for that quote's text without it. Longer texts rely on tapping the quote,
   whose text is already sent as `<code>` (tap to copy).
+- **`/po TEXT`** (`chat-core.ts`; the command and its buttons in `ours.ts`): a model polishes the text
+  before it goes to Claude. Also as a reply to a message, to polish that one. The answer comes back
+  as a quote with ✅ Send (the polished text goes to Claude as a message of yours), ↩️ Original,
+  ✖️ Cancel and, up to 256 characters, 📋 Copy (to paste, edit and send yourself; a longer text
+  copies on a tap). The prompt, the masking of code, links and paths, and the checks on the answer
+  (placeholders, list lines, markdown markers, output limit) are those of
+  [burnish](https://github.com/Sigura/burnish)'s polish step, without its drift ratio, since you
+  read the result before it is sent. The model is any OpenAI-compatible server: `TG_POLISH_URL`
+  (e.g. `http://llm-local:8080/v1`, a server published with `devbox serve --shared`) and
+  `TG_POLISH_MODEL` in `.devbox.conf`, or in the environment outside devbox; without them `/po`
+  says so. Loading the weights is the server's: with llama-server's `--sleep-idle-seconds 3600`
+  the first `/po` loads them and an idle hour frees them. `/po` waits up to 5 minutes for that and
+  says after 10 s that the model is loading. Buttons of `chat-core.ts` can carry `copy`, which `ours.ts` sends as Telegram's
+  `copy_text`.
 
 `tests/test_telegram.sh` covers the daemon change. It also showed that the original starts a
 second poller next to a live daemon in another container.

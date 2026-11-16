@@ -170,6 +170,12 @@ eq "llm: an address needs no pin" "$(grep -c -- '--add-host' <<<"$prj" || true)"
 sed -i 's#^LLM_URL=.*#LLM_URL=gpu-box:4000#' .devbox.conf
 has "llm: a bad URL refused" "$("$DEVBOX" up 2>&1 || true)" "LLM_URL must be http(s)://HOST[:PORT][/PATH]"
 sed -i '/^LLM_/d' .devbox.conf
+# TG_POLISH_URL: the plugin in the container gets /po's model, let through the firewall as LLM_URL's is.
+printf 'TG_POLISH_URL=http://localhost:8080/v1\nTG_POLISH_MODEL=gemma\n' >> .devbox.conf
+: > "$STUB_LOG"; "$DEVBOX" up >/dev/null 2>&1; prj="$(grep -- '--name proj ' "$STUB_LOG")"
+has "polish: endpoint and model" "$prj" "-e TG_POLISH_URL=http://localhost:8080/v1 -e TG_POLISH_MODEL=gemma "
+has "polish: firewall opening" "$prj" "-e DEVBOX_LLM_ALLOW=127.0.0.1:8080 "
+sed -i '/^TG_POLISH_/d' .devbox.conf
 : > "$STUB_LOG"; "$DEVBOX" up >/dev/null 2>&1
 eq "llm: none by default" "$(grep -c ANTHROPIC_BASE_URL "$STUB_LOG" || true)" 0
 

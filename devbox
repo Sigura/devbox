@@ -397,6 +397,9 @@ LLM_PROVIDER=""          # OpenCode with the models of a provider file of this m
                          # (devbox llm use NAME; docs/opencode.md). The file sets the next two and the default models
 LLM_SERVERS=()           # "ID URL [key=FILE] [ctx=TOKENS] [out=TOKENS]" per OpenAI-compatible server; ID = its model name
 LLM_AGENTS=()            # "AGENT=ID": an OpenCode primary agent running on that model
+TG_POLISH_URL=""         # Telegram's /po: the OpenAI-compatible endpoint of the model that polishes a message before
+                         # it goes to Claude, e.g. http://llm-local:8080/v1 (telegram/README.md). Empty: no /po
+TG_POLISH_MODEL=""       # the model name that endpoint knows; empty: its default
 GIT_SIGNING=host         # host: your git config as is (signed commits fail in containers: no keys there);
                          # off: commit.gpgsign/tag.gpgSign false in containers only
 DOTFILES=()              # your shell/editor config, read-only at the same path: paths relative to ~ (or absolute),

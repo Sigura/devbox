@@ -27,7 +27,7 @@ import { join, extname, sep } from 'path'
 import {
   init, channelSession, startBridge, stopBridge, inbound, replied, waitingFor, answerAskText, hasAsk, askButton, typePrompt,
   restart, terminalCommand, costReport, resumeList, sessionStatus, TERMINAL_COMMANDS, TERMINAL_ONLY, SESSION_ID_RE,
-  escapeHtml, quote, str, ago, type Button, type Out, type Reply,
+  polishPreview, polishChoice, COPY_MAX, escapeHtml, quote, str, ago, type Button, type Out, type Reply,
 } from './chat-core.ts'
 
 const STATE_DIR = process.env.TELEGRAM_STATE_DIR
@@ -138,7 +138,7 @@ function stopTyping(chat_id: string): void {
 function sendOptions(out: Out = {}) {
   return {
     ...(out.html ? { parse_mode: 'HTML' as const } : {}),
-    ...(out.buttons ? { reply_markup: new InlineKeyboard(out.buttons.map(row => row.map((b: Button) => ({ text: b.label, callback_data: b.data })))) } : {}),
+    ...(out.buttons ? { reply_markup: new InlineKeyboard(out.buttons.map(row => row.map((b: Button) => b.copy != null ? { text: b.label, copy_text: { text: b.copy } } : { text: b.label, callback_data: b.data }))) } : {}),
     ...(out.silent ? { disable_notification: true } : {}),
   }
 }
@@ -510,18 +510,17 @@ function copyableQuotes(html: string): string {
   })
 }
 
-// Telegram's copy_text button holds at most 256 characters; longer texts rely on tapping the <code>.
-const COPY_TEXT_MAX = 256
+// Telegram's copy_text button holds at most COPY_MAX characters; longer texts rely on tapping the <code>.
 
 // The 📋 Copy button's text: what the caller asked for, else the only quote of an html reply.
 function copyText(html: string, format: string, asked: unknown): string | undefined {
-  if (typeof asked === 'string' && asked.trim()) return asked.length <= COPY_TEXT_MAX ? asked : undefined
+  if (typeof asked === 'string' && asked.trim()) return asked.length <= COPY_MAX ? asked : undefined
   if (format !== 'html') return undefined
   const quotes = [...html.matchAll(/<blockquote[^>]*>([\s\S]*?)<\/blockquote>/g)]
   if (quotes.length !== 1) return undefined
   const plain = quotes[0]![1]!.replace(/<[^>]*>/g, '')
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&').trim()
-  return plain && plain.length <= COPY_TEXT_MAX ? plain : undefined
+  return plain && plain.length <= COPY_MAX ? plain : undefined
 }
 
 // input_preview may be truncated JSON, in which case the raw preview is quoted
@@ -631,7 +630,7 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
           },
           copy: {
             type: 'string',
-            description: `Text for a 📋 Copy button under the message (≤ ${COPY_TEXT_MAX} chars): a command or prompt the user will paste. An html reply with a single short <blockquote> gets one for it without this.`,
+            description: `Text for a 📋 Copy button under the message (≤ ${COPY_MAX} chars): a command or prompt the user will paste. An html reply with a single short <blockquote> gets one for it without this.`,
           },
         },
         required: ['chat_id', 'text'],
@@ -939,7 +938,8 @@ bot.command('help', async ctx => {
     `/mcp — reconnect the MCP servers (restart, keeping the conversation)\n` +
     `/compact [instructions], /model NAME — typed into Claude's terminal; the screen's answer comes back\n` +
     `/cost, /context — tokens and context use of this session\n` +
-    `/resume — pick a recent session in this directory to switch to\n\n` +
+    `/resume — pick a recent session in this directory to switch to\n` +
+    `/po TEXT — a model polishes the text; you send it to Claude, or the original, with a button\n\n` +
     `Permission prompts show the Bash command or the Edit/Write change; ` +
     `tap the quote to expand, "See more" for the raw input.`
   )
@@ -990,6 +990,13 @@ bot.command('resume', async ctx => {
   const gated = dmCommandGate(ctx)
   if (!gated || !gated.access.allowFrom.includes(gated.senderId)) return
   await resumeList(replier(ctx))
+})
+
+// /po TEXT, or /po in reply to a message: the text as a model polished it, sent to Claude on ✅.
+bot.command('po', async ctx => {
+  const gated = dmCommandGate(ctx)
+  if (!gated || !gated.access.allowFrom.includes(gated.senderId)) return
+  await polishPreview(String(ctx.chat.id), ctx.match.trim() || ctx.message?.reply_to_message?.text || '', replier(ctx))
 })
 
 bot.command('status', async ctx => {
@@ -1053,6 +1060,18 @@ bot.on('callback_query:data', async ctx => {
     }
     await ctx.answerCallbackQuery().catch(() => {})
     askButton(ask[1]!, ask[2]!)
+    return
+  }
+  const po = /^po:(send|orig|drop):([0-9a-f]{8})$/.exec(data)
+  if (po) {
+    if (!loadAccess().allowFrom.includes(String(ctx.from.id))) {
+      await ctx.answerCallbackQuery({ text: 'Not authorized.' }).catch(() => {})
+      return
+    }
+    const text = polishChoice(po[2]!, po[1]!)
+    await ctx.answerCallbackQuery({ text: text === undefined ? 'No longer available.' : text ? 'Sent to Claude.' : 'Cancelled.' }).catch(() => {})
+    await ctx.editMessageReplyMarkup().catch(() => {})
+    if (text) await handleInbound(ctx, text, undefined)
     return
   }
   const m =/^perm:(allow|deny|more):([a-km-z]{5})$/.exec(data)
@@ -1320,7 +1339,7 @@ async function handleInbound(
     ...(msgId != null ? { message_id: String(msgId) } : {}),
     user: from.username ?? String(from.id),
     user_id: String(from.id),
-    ts: new Date((ctx.message?.date ?? 0) * 1000).toISOString(),
+    ts: new Date((ctx.msg?.date ?? 0) * 1000).toISOString(),
     ...(imagePath ? { image_path: imagePath } : {}),
     ...(attachment && inlined == null ? {
       attachment_kind: attachment.kind,
@@ -1373,6 +1392,7 @@ void (async () => {
       { command: 'cost', description: 'Tokens used by this session' },
       { command: 'context', description: 'How full the context window is' },
       { command: 'resume', description: 'Switch to a recent session' },
+      { command: 'po', description: 'Polish a message before sending it to Claude' },
     ],
     { scope: { type: 'all_private_chats' } },
   ).catch(() => {})

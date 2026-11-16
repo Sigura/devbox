@@ -333,6 +333,10 @@ llm_args() {
       a+=(-e DEVBOX_LLM_URL="$LLM_URL")
     fi
   fi
+  if [ -n "$TG_POLISH_URL" ]; then
+    llm_endpoint "$TG_POLISH_URL" TG_POLISH_URL
+    a+=(-e TG_POLISH_URL="$TG_POLISH_URL" -e TG_POLISH_MODEL="$TG_POLISH_MODEL")
+  fi
   llm_allow
 }
 llm_allow() {

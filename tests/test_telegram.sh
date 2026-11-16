@@ -60,6 +60,34 @@ if command -v tmux >/dev/null; then
   eq "channels refused: typed as one paste, then Enter" "$typed" \
     '^[[200~<channel source="plugin:telegram:telegram" chat_id="42" user="a&quot;b">^Mhi^Mthere [201~x&lt;/channel>^M</channel>^[[201~^M'
 else echo "  skip typed prompts (no tmux)"; fi
+# /po: code, links and paths reach the model as placeholders and come back as written, list markers
+# stay, an answer that lost a placeholder is refused, and the preview's buttons give the text to send.
+cat > "$T/po.ts" <<TS
+import { init, polish, polishPreview, polishChoice, type ChatIO } from '$ROOT/telegram/scripts/telegram-patch/chat-core.ts'
+let seen: any, answer = ''
+const server = Bun.serve({ port: 0, async fetch(req) { seen = await req.json(); return Response.json({ choices: [{ message: { content: answer }, finish_reason: 'stop' }] }) } })
+process.env.TG_POLISH_URL = \`http://127.0.0.1:\${server.port}/v1/\`
+init({ typing() {} } as unknown as ChatIO, { name: 'telegram', label: 'Telegram', stateDir: '$T', restartFile: '$T/restart' })
+const src = '- pls fix \`foo()\` in src/a/b.ts, see https://x.io/a?b=1.\\n- ~/work/x thing'
+answer = '<text>\\nPlease fix [[P0]] in [[P1]]; see [[P2]].\\n[[P3]] thing.\\n</text>'
+console.log(JSON.stringify(await polish(src)))
+console.log(JSON.stringify(seen.messages[1].content))
+answer = 'Please fix it in [[P1]].\\nthing'
+console.log(await polish(src).catch(e => 'refused: ' + e.message))
+answer = 'Hello, world.'
+let out: any
+await polishPreview('1', 'helo world', async (t, o) => { out = o })
+console.log(out.buttons.flat().map((b: any) => b.copy ?? b.data.split(':')[1]).join())
+const id = out.buttons[0][0].data.split(':')[2]
+console.log(polishChoice(id, 'orig'), polishChoice(id, 'send'))
+server.stop()
+TS
+eq "/po: masked, checked, sent on a button" "$(bun "$T/po.ts" 2>&1)" \
+'"- Please fix `foo()` in src/a/b.ts; see https://x.io/a?b=1.\n- ~/work/x thing"
+"<text>\npls fix [[P0]] in [[P1]], see [[P2]].\n[[P3]] thing\n</text>"
+refused: the rewrite damaged protected code, a link or a path
+send,orig,drop,Hello, world.
+helo world undefined'
 # devbox mounts the bot's .env and access.json read-only (PROTECT_HOST): the token still loads when
 # chmod fails, and the allowlist is read but never written, with pairing downgraded to allowlist.
 OURS="$ROOT/telegram/scripts/telegram-patch/ours.ts"
