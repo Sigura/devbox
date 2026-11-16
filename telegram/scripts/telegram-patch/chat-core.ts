@@ -837,8 +837,17 @@ export function channelSession(): { pid: number; cwd: string } | undefined {
     return
   }
   if (!pid) {
-    log('not receiving messages, no claude process among ancestors')
+    log('not receiving messages, no claude or opencode process among ancestors')
     return
+  }
+  if (cli === 'opencode') {
+    // OpenCode has no channels: messages are typed into its pane, like the typed prompts above.
+    if (!process.env.TMUX_PANE) {
+      log('opencode runs outside tmux, not receiving messages')
+      return
+    }
+    channelsRefused = true
+    return { pid, cwd: realpathSync(`/proc/${pid}/cwd`) }
   }
   const args = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0')
   if (!args.some(a => a.includes(`plugin:${cfg.name}@`))) {
@@ -894,14 +903,20 @@ export function startBridge(claudePid: number, cwd: string): void {
   writeFileSync(bridgeFile, JSON.stringify({ port: server.port, secret: BRIDGE_SECRET }) + '\n', { mode: 0o600 })
 }
 
-// The server runs as claude → bun run → bun server.ts; walk up to the CLI.
+// The server runs as claude → bun run → bun server.ts; walk up to the CLI (opencode, when it
+// starts this server as one of its MCP servers).
+let cli = 'claude'
 function findClaudePid(): number | undefined {
   let pid = process.ppid
   for (let i = 0; i < 5 && pid > 1; i++) {
     const out = execFileSync('ps', ['-p', String(pid), '-o', 'ppid=,args='], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
     const m = /^\s*(\d+)\s+(\S+)/.exec(out)
     if (!m) return undefined
-    if (/(^|\/)claude$/.test(m[2])) return pid
+    const c = /(?:^|\/)(claude|opencode)$/.exec(m[2])
+    if (c) {
+      cli = c[1]
+      return pid
+    }
     pid = parseInt(m[1], 10)
   }
   return undefined

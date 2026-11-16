@@ -29,6 +29,10 @@ eq "servers: limits" "$(q .provider.big.models.big.limit "$out")" '{"context":13
 eq "servers: no key, no limits" "$(q '[.provider.fast.options, .provider.fast.models]' "$out")" '[{"baseURL":"http://llm-local:8085/v1"},{"fast":{}}]'
 eq "servers: models, small defaults to the main" "$(q '[.model, .small_model]' "$out")" '["fast/fast","fast/fast"]'
 eq "servers: a primary agent on its model" "$(q .agent "$out")" '{"deep":{"mode":"primary","model":"big/big"}}'
+out="$(TG_DAEMON_EXTERNAL=1 DEVBOX_TG_PLUGIN=/p/tg DEVBOX_TG_BOT=two CLAUDE_CONFIG_DIR=/c DEVBOX_GH_SOCK=/s "$C")"
+eq "telegram: the plugin's server, beside devbox-gh" "$(q '[(.mcp | keys), .mcp.telegram.command]' "$out")" '[["devbox-gh","telegram"],["bun","run","--cwd","/p/tg","--shell=bun","--silent","start"]]'
+eq "telegram: a named bot's folder" "$(q .mcp.telegram.environment "$out")" '{"TELEGRAM_STATE_DIR":"/c/channels/telegram-two"}'
+eq "telegram: none without the daemon" "$(q .mcp "$(TG_DAEMON_EXTERNAL="" DEVBOX_TG_PLUGIN=/p/tg "$C")")" null
 # LLM_CONFIG_DIR: OpenCode itself merges the folder's opencode.json under devbox's config, key by key.
 CD="$T/occonf"; mkdir -p "$CD/agent" "$CD/commands" "$T/tools"
 echo '{"permission": {"*": "ask", "external_directory": "deny"}, "mcp": {"devbox-gh": {"type": "local", "command": ["other"]}, "own": {"type": "local", "command": ["x"]}}, "model": "other/other"}' > "$CD/opencode.json"
@@ -60,8 +64,9 @@ exit 0
 STUB
 chmod +x "$T/bin/docker"; export PATH="$T/bin:$PATH"
 cd "$T/proj" || exit 1
-# Telegram set up on this machine: Claude's containers would use it.
-mkdir -p "$HOME/.claude/scripts" "$HOME/.claude/channels/telegram"
+# Telegram set up on this machine: OpenCode gets the plugin's server and the daemon, as Claude's containers do.
+mkdir -p "$HOME/.claude/scripts" "$HOME/.claude/channels/telegram" "$HOME/.claude/plugins/tg"
+echo "{\"plugins\": {\"telegram@claude-plugins-official\": [{\"installPath\": \"$HOME/.claude/plugins/tg\"}]}}" > "$HOME/.claude/plugins/installed_plugins.json"
 touch "$HOME/.claude/scripts/tg-daemon.ts"; echo 'TELEGRAM_BOT_TOKEN=1:x' > "$HOME/.claude/channels/telegram/.env"
 
 printf 'GPUS=none\nFIREWALL=1\nAGENT=opencode\nLLM_URL=http://localhost:8000/v1\nLLM_MODEL=big\n' > .devbox.conf
@@ -74,8 +79,9 @@ has "up: its endpoint" "$prj" "-e DEVBOX_LLM_URL=http://localhost:8000/v1 "
 has "up: the endpoint let through" "$prj" "-e DEVBOX_LLM_ALLOW=127.0.0.1:8000 "
 eq "up: nothing for Claude's API" "$(grep -c ANTHROPIC_BASE_URL <<<"$prj" || true)" 0
 has "up: its hosts on the allowlist" "$prj" "models.dev"
-has "up: says there is no Telegram" "$out" "no Telegram in proj: with AGENT=opencode"
-eq "up: no Telegram daemon" "$(grep -c 'devbox-tg\|TG_DAEMON_EXTERNAL' "$STUB_LOG" || true)" 0
+has "up: Telegram's daemon is used" "$prj" "-e TG_DAEMON_EXTERNAL=1 "
+has "up: the plugin for OpenCode's config" "$prj" "-e DEVBOX_TG_PLUGIN=$HOME/.claude/plugins/tg "
+has "up: the daemon container" "$(cat "$STUB_LOG")" "--name devbox-tg "
 has "inspect: the agent" "$("$DEVBOX" inspect 2>&1)" "Agent: opencode"
 has "doctor: no Claude login wanted" "$("$DEVBOX" doctor 2>&1 || true)" "agent: OpenCode (AGENT=opencode)"
 

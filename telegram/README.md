@@ -182,6 +182,9 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
 - **External daemon:** `server.ts` doesn't start a daemon when `TG_DAEMON_EXTERNAL=1`.
 - **Typed prompts:** with channels refused, messages are typed into
   Claude's tmux pane instead of sent as `notifications/claude/channel` ([above](#channels-blocked-typed-prompts)).
+- **OpenCode as the parent** (`chat-core.ts`): the CLI among the ancestors may be `opencode`, which
+  starts this server as an ordinary MCP server (devbox `AGENT=opencode`). It has no channels, so the
+  session registers without the `--channels` check and its messages are always typed prompts.
 - **Without topics:** the daemon accepts sessions for a bot with topics off and routes its plain
   chat to the session started last (`tg-daemon.ts`, [above](#without-topics)); before, it refused them.
 - **Lost topic:** a send that fails with `message thread not found` is resent to the plain chat, and

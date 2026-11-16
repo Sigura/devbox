@@ -3,7 +3,8 @@
 talks to any provider itself: Anthropic with an API key, OpenAI, DeepSeek, Ollama, vLLM, any
 OpenAI-compatible server. A project's container can run it instead of Claude Code.
 
-Status: **step 1 is built** (the agent in the terminal and VS Code); **Telegram isn't yet**. Config
+Status: **step 1 is built** (the agent in the terminal and VS Code); **Telegram is partly there**
+(messages in and replies out, [below](#telegram-today)). Config
 keys and the server API below were checked against OpenCode's docs for 1.19.5, the version the image
 pins. A real session with a model hasn't been tried by the tests.
 
@@ -127,9 +128,25 @@ Checked on a real machine (2026-11-16, OpenCode 1.19.5): the route from a contai
 port, with a project's OpenCode reaching another project's llama-server services through `LLM_PROVIDER`.
 Not checked yet: that OpenCode drops the key file's last newline.
 
-Not there yet: Telegram (off, and `devbox up` says so), job notices to a topic, the 📋/💬 status,
-`devbox approvals` (it reads Claude's settings). OpenCode also reads `~/.claude` (your `CLAUDE.md`,
-skills); Claude's hooks don't run.
+Not there yet: job notices to a topic, the 📋/💬 status, `devbox approvals` (it reads Claude's
+settings). OpenCode also reads `~/.claude` (your `CLAUDE.md`, skills); Claude's hooks don't run.
+
+### Telegram today
+With Telegram set up (`devbox tg check`), an OpenCode container gets its topic like a Claude one:
+- `devbox up` starts the daemon and names the plugin's folder (`DEVBOX_TG_PLUGIN`); the generated
+  config starts the plugin's server as the MCP server `telegram`, so OpenCode has `reply`, `react`
+  and `edit_message`.
+- OpenCode has no channels: the server finds `opencode` as its parent and types each message into
+  its tmux pane, as it does for Claude when channels are refused
+  ([typed prompts](../telegram/README.md#channels-blocked-typed-prompts)). A line in the rules
+  tells the model to answer such a prompt with the reply tool.
+- Missing, since they come from Claude's hooks, transcripts or wrapper: the status message and
+  change list, approval buttons, `/restart`, `/new`, `/resume`, `/cost`, `/context`. `/compact` and
+  `/model` type Claude's commands into OpenCode: don't use them. Step 2 of the plan covers these.
+
+Checked with OpenCode 1.19.5 in a container: MCP servers inherit its environment (`TMUX_PANE`),
+its process is named `opencode`, and its TUI takes a bracketed paste followed by Enter as one
+prompt. Not checked yet: a whole exchange with a real bot and model.
 
 ## Why
 - **Open source, any model:** a local model needs no gateway (compare [llm.md](llm.md), where

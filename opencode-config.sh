@@ -12,7 +12,10 @@ esac
 rules="${DEVBOX_RULES:-/etc/devbox/CLAUDE.md}"; [ "$rules" != none ] || rules=""
 
 # LLM_PROVIDER: words "ID|URL|KEYFILE|CTX|OUT" (- for none), one provider per server, named as its model.
-jq -n --argjson perm "$perm" --arg rules "$rules" --arg sock "${DEVBOX_GH_SOCK:-}" \
+# Telegram: the plugin's server as Claude Code starts it (its .mcp.json), with the bot's folder as tg-claude.sh -s names it.
+tg=""; [ "${TG_DAEMON_EXTERNAL:-}" != 1 ] || tg="${DEVBOX_TG_PLUGIN:-}"
+tg_state=""; [ -z "${DEVBOX_TG_BOT:-}" ] || tg_state="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/channels/telegram-$DEVBOX_TG_BOT"
+jq -n --argjson perm "$perm" --arg rules "$rules" --arg sock "${DEVBOX_GH_SOCK:-}" --arg tg "$tg" --arg tg_state "$tg_state" \
   --arg url "${DEVBOX_LLM_URL:-}" --arg model "${DEVBOX_LLM_MODEL:-}" --arg small "${DEVBOX_LLM_SMALL_MODEL:-}" \
   --arg servers "${DEVBOX_LLM_SERVERS:-}" --arg agents "${DEVBOX_LLM_AGENTS:-}" '
   ($small | if . == "" then $model else . end) as $small
@@ -22,7 +25,10 @@ jq -n --argjson perm "$perm" --arg rules "$rules" --arg sock "${DEVBOX_GH_SOCK:-
   {autoupdate: false}
   + (if $perm then {permission: $perm} else {} end)
   + (if $rules != "" then {instructions: [$rules]} else {} end)
-  + (if $sock != "" then {mcp: {"devbox-gh": {type: "local", command: ["devbox-gh-mcp", "bridge", $sock]}}} else {} end)
+  + ({mcp: ((if $sock != "" then {"devbox-gh": {type: "local", command: ["devbox-gh-mcp", "bridge", $sock]}} else {} end)
+       + (if $tg != "" then {telegram: ({type: "local", command: ["bun", "run", "--cwd", $tg, "--shell=bun", "--silent", "start"]}
+           + (if $tg_state != "" then {environment: {TELEGRAM_STATE_DIR: $tg_state}} else {} end))} else {} end))}
+     | if .mcp == {} then {} else . end)
   + (if $url != "" then {provider: {devbox: {npm: "@ai-sdk/openai-compatible", name: "devbox",
        options: {baseURL: $url, apiKey: "{env:LLM_API_KEY}"},
        models: ([$model, $small] | unique | map(select(. != "") | {key: ., value: {}}) | from_entries)}}} else {} end)

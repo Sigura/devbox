@@ -55,6 +55,9 @@ fi
 
 # AGENT=opencode: OpenCode in window 0 instead of Claude Code, configured by devbox-opencode-config.
 if [ "${DEVBOX_AGENT:-claude}" = opencode ]; then
+  # Telegram messages are typed into OpenCode's pane (chat-core.ts); Claude Code learns this from its channels.
+  [ "${TG_DAEMON_EXTERNAL:-}" != 1 ] || [ -z "${DEVBOX_TG_PLUGIN:-}" ] \
+    || echo '- A prompt inside <channel source="plugin:telegram:telegram" chat_id="..."> comes from the user'"'"'s Telegram chat, and they read only Telegram: answer with the telegram reply tool, passing chat_id back.' >> "$rules"
   OPENCODE_CONFIG_CONTENT="$(DEVBOX_RULES="$([ -s "$rules" ] && echo "$rules" || echo none)" devbox-opencode-config)"; export OPENCODE_CONFIG_CONTENT
   oc=()
   case "${DEVBOX_RESUME:-}" in --continue) oc=(--continue) ;; --resume\ *) oc=(--session "${DEVBOX_RESUME#--resume }") ;; esac

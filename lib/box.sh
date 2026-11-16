@@ -581,9 +581,10 @@ up() {
   claude_mounts
   dotfile_mounts
 
-  if [ "$AGENT" = opencode ]; then
-    if tg_wanted; then echo "devbox: no Telegram in $NAME: with AGENT=opencode it isn't supported yet (docs/opencode.md)" >&2; fi
-  elif tg_wanted; then tg_up; a+=(-e TG_DAEMON_EXTERNAL=1)
+  if tg_wanted; then
+    tg_up; a+=(-e TG_DAEMON_EXTERNAL=1)
+    # OpenCode starts the plugin's server as an MCP server of its own (opencode-config.sh).
+    [ "$AGENT" != opencode ] || a+=(-e DEVBOX_TG_PLUGIN="$(plugin_path telegram@claude-plugins-official)")
   elif [ -n "$TG_BOT" ] && [ "$TG_DAEMON" != off ]; then
     echo "devbox: TG_BOT=$TG_BOT isn't set up yet, so this project has no Telegram: devbox tg setup (it offers your existing pairing)" >&2
   fi

@@ -59,6 +59,21 @@ if command -v tmux >/dev/null; then
   has "channels refused: seen in the pane" "$out" "refused true"
   eq "channels refused: typed as one paste, then Enter" "$typed" \
     '^[[200~<channel source="plugin:telegram:telegram" chat_id="42" user="a&quot;b">^Mhi^Mthere [201~x&lt;/channel>^M</channel>^[[201~^M'
+  # OpenCode as the parent (it starts the server as an MCP server): a session without --channels,
+  # whose messages are typed although nothing on the screen says channels are refused.
+  { echo "import { init, channelSession, typePrompt, type ChatIO } from '$ROOT/telegram/scripts/telegram-patch/chat-core.ts'"
+    echo "init({} as ChatIO, { name: 'telegram', label: 'Telegram', stateDir: '$T', restartFile: '$T/restart' })"
+    echo "console.log('before', typePrompt('x', {}), 'cwd', channelSession()?.cwd, 'typed', typePrompt('hi', { chat_id: '42' }))"
+    echo "setTimeout(() => process.exit(0), 1500)"
+  } > "$T/oc.ts"
+  tmux -L tgtest new-session -d -s o -x 200 -y 50 "printf '\\e[?2004h'; stty raw -echo; exec dd of=$T/oc.bin bs=1 2>/dev/null"
+  wait_for 'tmux -L tgtest list-panes -t o >/dev/null 2>&1' || true
+  out="$(cd "$T" && TMUX="$TMUX_TMPDIR/tmux-$(id -u)/tgtest,0,0" TMUX_PANE="$(tmux -L tgtest list-panes -t o -F '#{pane_id}')" \
+    bash -c 'exec -a opencode bash -c "bun \"\$1\"; :" sh "$1"' sh "$T/oc.ts" 2>&1)"
+  wait_for '[ -s "$T/oc.bin" ] && grep -q "201~.$" <(cat -v "$T/oc.bin")' || true
+  typed="$(cat -v "$T/oc.bin")"; tmux -L tgtest kill-session -t o 2>/dev/null || true
+  has "opencode parent: a session, messages typed" "$out" "before false cwd $(realpath "$T") typed true"
+  eq "opencode parent: typed as one paste, then Enter" "$typed" '^[[200~<channel source="plugin:telegram:telegram" chat_id="42">^Mhi^M</channel>^[[201~^M'
 else echo "  skip typed prompts (no tmux)"; fi
 # /po: code, links and paths reach the model as placeholders and come back as written, list markers
 # stay, an answer that lost a placeholder is refused, and the preview's buttons give the text to send.
