@@ -107,6 +107,60 @@ each problem. A wrong answer: `devbox restart --FLAG VALUE` changes it
 ([how](docs/setup-flags.md)), and `devbox init` runs the menus again and applies what changed. Both files
 are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every setting.
 
+## How to start
+### As it is: Claude Code
+Needs only the Claude login in `~/.claude` (or `devbox login`).
+```bash
+cd ~/my-project
+devbox up --polish on   # first time: the menus; Enter takes the recommended answers. --polish on: Telegram's /po
+devbox attach           # Claude in tmux; detach with C-b d
+```
+
+### OpenCode with a DeepSeek API key
+[OpenCode](https://github.com/sst/opencode) runs in the container instead of Claude Code and talks to
+DeepSeek's API itself; no Claude login is used. Your code goes to DeepSeek: not for sensitive data.
+1. Put the key in the project's secrets file (mode 600), e.g. `~/.config/devbox/secrets.env`:
+   ```bash
+   DEEPSEEK_API_KEY=sk-...
+   ```
+2. In the project's `.devbox.conf`:
+   ```bash
+   AGENT=opencode
+   ENV_FILE="$HOME/.config/devbox/secrets.env"
+   ALLOW_DOMAINS="api.deepseek.com"
+   LLM_MODEL=deepseek/deepseek-chat     # provider/model; `opencode models` in `devbox sh` lists them
+   TG_POLISH=on                         # Telegram's /po
+   ```
+3. `devbox up` (or `devbox restart` when the container exists), then `devbox attach`.
+
+Telegram with OpenCode: messages and replies work, the status message and `/restart` don't yet. Details: [OpenCode](docs/opencode.md#telegram-today).
+
+### OpenCode with llm_coder (models on this machine's GPUs)
+[llm_coder](https://github.com/Sigura/llm_coder) serves open coding models (llama.cpp,
+OpenAI-compatible) from this machine's GPUs. devbox only consumes its API: nothing leaves the machine.
+1. Start the model servers as services of the llm_coder project, each on its model's port
+   (`stack/config/models/<id>.env`):
+   ```bash
+   cd ~/llm_coder
+   devbox serve coder --port 8086 --shared --gpus all -- stack/scripts/llm-serve.sh qwen3.8-27b
+   ```
+2. Declare them once per machine in `~/.config/devbox/llm/local.conf`:
+   ```bash
+   LLM_SERVERS=(   # ID URL [key=FILE] [ctx=TOKENS out=TOKENS]; ID is the model name the server answers to
+     "qwen3.8-27b http://llm-local:8086/v1 key=~/llm_coder/llm/secrets/qwen3.8-27b.key ctx=65536 out=16384"
+   )
+   LLM_MODEL=qwen3.8-27b
+   ```
+3. Attach it to any project:
+   ```bash
+   cd ~/my-project
+   devbox llm use --keep local    # OpenCode on these models; saved as LLM_PROVIDER=local
+   devbox restart --polish on     # Telegram's /po; saved as TG_POLISH=on
+   devbox attach
+   ```
+`devbox llm` shows the providers and whether each server answers; `devbox llm off` goes back to
+Claude Code. Details: [this machine's models for any project](docs/opencode.md#this-machines-models-for-any-project-llm_provider).
+
 ## Commands
 | Per project (run in the project, or `devbox -n <container> …` from anywhere) | |
 |---|---|
@@ -194,7 +248,7 @@ only; your config files stay unchanged) and `devbox restart`.
 - [Editors](docs/editors.md): VS Code and Cursor, from this machine or another
 - [Network allowlist](docs/network.md) (`FIREWALL`)
 - [Pull requests from the container](docs/gh.md) (`GH_PR`): devbox-gh
-- [OpenCode instead of Claude Code](docs/opencode.md) (`AGENT=opencode`): the open-source agent in your container, no Telegram yet; [other agents](docs/agents.md); [notes on building our own](docs/own-agent.md)
+- [OpenCode instead of Claude Code](docs/opencode.md) (`AGENT=opencode`): the open-source agent in your container, Telegram in part; [other agents](docs/agents.md); [notes on building our own](docs/own-agent.md)
 - [Another model behind Claude Code](docs/llm.md) (`LLM_URL`): an open model on your GPUs or another provider, with step-by-step instructions; keeping context small
 - [Claude's home in containers](docs/claude-home.md) (`CLAUDE_HOME`)
 - [Project env](docs/env.md): conda or uv, built in a container
