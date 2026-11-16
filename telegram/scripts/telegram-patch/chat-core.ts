@@ -1245,6 +1245,7 @@ export async function polish(text: string): Promise<string> {
       ],
       temperature: 0,
       seed: 0,
+      repeat_penalty: 1.0,   // llama.cpp's name: not in the OpenAI API, which other servers may refuse
       max_tokens: Math.max(64, masked.text.length),
       stream: false,
     }),
