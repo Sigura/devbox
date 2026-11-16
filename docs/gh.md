@@ -15,7 +15,7 @@ devbox restart
 
 | Tool | Does |
 |---|---|
-| `push` | push a branch (default: the checked-out one); only `GH_PUSH_BRANCHES` (`feat/* fix/* claude/*`), never `master`, `main` or the default branch, never forced |
+| `push` | push a branch (default: the checked-out one); only `GH_PUSH_BRANCHES` (`feat/* fix/* claude/*`), never `master`, `main` or the default branch. `force: true` replaces the remote branch after a rebase, with `--force-with-lease` on `origin/<branch>` as the container last fetched it |
 | `fetch` | `git fetch origin` on the host (the container can't), into the container's `origin/*`, so Claude can rebase onto the remote branch |
 | `create_pr` | open a PR from a pushed branch (draft if asked); returns its number and URL |
 | `update_pr` | change a PR's title or description (ticking checklist items, say) |
@@ -47,7 +47,7 @@ same way. Delete the copy when it gets in the way (the origin changed, say); the
 it again.
 
 **What remains.** Whoever steers Claude, a prompt injection included, can push branches matching
-`GH_PUSH_BRANCHES`, open, edit and comment on PRs and re-run their failed CI jobs in this one repo. Protect the default branch
+`GH_PUSH_BRANCHES` (forced too: their commits on GitHub can be replaced), open, edit and comment on PRs and re-run their failed CI jobs in this one repo. Protect the default branch
 on GitHub too. More in [the design doc](design.md#4-security-model-and-what-you-may-have-missed).
 
 **Troubleshooting**
@@ -65,5 +65,9 @@ on GitHub too. More in [the design doc](design.md#4-security-model-and-what-you-
   predates the host's devbox: `devbox build`, then `devbox restart`.
 - `push` says `the branch builds on commits GitHub doesn't have`: Claude fetches (`fetch`),
   rebases onto `origin/<branch>` (or the default branch) and pushes again.
-- A push refused as non-fast-forward: the remote branch has commits the local one lacks; devbox-gh
-  never force-pushes. Claude fetches (`fetch`), rebases onto `origin/<branch>` and pushes again.
+- A push refused as non-fast-forward: the remote branch has commits the local one lacks. Claude
+  fetches (`fetch`), rebases onto `origin/<branch>` and pushes again. After a rebase onto the
+  default branch the histories differ for good: Claude fetches and pushes with `force`, when you
+  ask for it.
+- `forced push … refused`: the remote branch changed since the container's last `fetch` (someone
+  else pushed), or was never fetched. Claude fetches, looks at what is new and pushes again.

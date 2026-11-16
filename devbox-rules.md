@@ -19,7 +19,8 @@ where they say otherwise, follow them.
   keeps them in the project's image.
 - Git: commit on a feature branch when asked. Don't push with git: the container has no push
   credentials. With the devbox-gh tools, push and open or update PRs through them when asked;
-  without them, the user pushes from the host. Never rewrite published history.
+  without them, the user pushes from the host. Never rewrite published history, except to
+  force-push your own feature branch after a rebase the user asked for.
 - Don't edit Claude settings, hooks, plugins, `~/.claude/scripts`, `.git/hooks` or `.git/config`.
   They are read-only here because they run on the host.
 - Context is shared with everything you read. Filter output (`grep`, `tail`, read line ranges) and

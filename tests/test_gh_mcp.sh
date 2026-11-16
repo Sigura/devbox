@@ -87,8 +87,19 @@ has "push: odd name refused" "$(call push '{"branch":"feat/../x"}')" "ERROR: not
 has "push: option as name refused" "$(call push '{"branch":"--force"}')" "ERROR: not a branch name"
 git checkout -q -b feat/z master; git -c user.name=t -c user.email=t@t commit -q --allow-empty -m z
 git branch -q -f feat/x feat/z
-has "push: never forced" "$(call push '{"branch":"feat/x"}')" "ERROR: push of feat/x refused or failed"
+has "push: not forced unasked" "$(call push '{"branch":"feat/x"}')" "ERROR: push of feat/x refused or failed"
 eq "push: origin unchanged" "$(git --git-dir="$T/origin.git" rev-parse feat/x)" "$sha"
+# force: only over the remote branch as this repo last fetched it, and never the protected branches.
+git update-ref refs/remotes/origin/feat/x "$(git rev-parse master)"
+has "push force: a stale origin/* refused" "$(call push '{"branch":"feat/x","force":true}')" "ERROR: forced push of feat/x refused or failed"
+eq "push force: origin unchanged" "$(git --git-dir="$T/origin.git" rev-parse feat/x)" "$sha"
+git update-ref -d refs/remotes/origin/feat/x
+has "push force: no origin/* refused" "$(call push '{"branch":"feat/x","force":true}')" "ERROR: a forced push replaces origin/feat/x as you last fetched it"
+has "push force: master refused" "$(call push '{"branch":"master","force":true}')" "ERROR: master is protected"
+git update-ref refs/remotes/origin/feat/x "$sha"
+has "push force: the rewritten branch" "$(call push '{"branch":"feat/x","force":true}')" "force-pushed feat/x to o/r"
+sha="$(git rev-parse feat/z)"
+eq "push force: on origin" "$(git --git-dir="$T/origin.git" rev-parse feat/x)" "$sha"
 git update-ref -d refs/remotes/origin/feat/x
 has "fetch" "$(call fetch '{}')" "fetched o/r"
 eq "fetch: origin/* updated" "$(git rev-parse origin/feat/x)" "$sha"

@@ -10,8 +10,8 @@
                      exit 0 when a server answers on PATH
 
 Each tool is a fixed git/gh command with checked arguments: pushes go only to branches matching
---branches, never to master, main or the repo's default branch, and never forced; there is no
-merge, close or other repo.
+--branches, never to master, main or the repo's default branch, and forced only when asked, with a
+lease on the remote branch as the container last fetched it; there is no merge, close or other repo.
 
 The host never runs git in DIR: the container can write all of DIR/.git, and git takes its config
 (core.sshCommand, the remote, ...) from there, via a .git/commondir or a .git it swapped in, too.
@@ -170,6 +170,12 @@ class Project:
         if a["sha"] is None:
             raise ToolError(f"no local branch {b}")
         c = sha(a["sha"])
+        lease = []
+        if a.get("force"):
+            if not a.get("lease"):
+                raise ToolError(f"a forced push replaces origin/{b} as you last fetched it, and there is none: "
+                                "fetch, then push again (a new branch needs no force)")
+            lease = [f"--force-with-lease=refs/heads/{b}:{sha(a['lease'], 'lease')}"]
         if a.get("bundle"):
             self.unbundle(a["bundle"])
         if not self.has(f"{c}^{{commit}}"):
@@ -177,13 +183,17 @@ class Project:
             if not self.has(f"{c}^{{commit}}"):
                 raise ToolError(f"{b} ({c[:12]}) isn't on GitHub and came without its commits: fetch, then push again")
         p = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "push",
-                            "--no-verify", "--porcelain", "origin", f"{c}:refs/heads/{b}"],
+                            "--no-verify", "--porcelain", *lease, "origin", f"{c}:refs/heads/{b}"],
                            cwd=self.mirror, capture_output=True, text=True, timeout=300)
         out = (p.stdout + p.stderr).strip()
+        if p.returncode != 0 and lease:
+            raise ToolError(f"forced push of {b} refused or failed (when stale: the remote branch changed since "
+                            f"your last fetch; fetch, see what is new there, then push again):\n{out[-2000:]}")
         if p.returncode != 0:
-            raise ToolError(f"push of {b} refused or failed (force-push is never done; rebase on the "
-                            f"remote branch instead):\n{out[-2000:]}")
-        return f"pushed {b} to {self.repo()}\n{out[-1000:]}"
+            raise ToolError(f"push of {b} refused or failed (when non-fast-forward: rebase on the remote branch; "
+                            f"after a rebase onto the default branch, when the user wants it, fetch and push "
+                            f"with force):\n{out[-2000:]}")
+        return f"{'force-pushed' if lease else 'pushed'} {b} to {self.repo()}\n{out[-1000:]}"
 
     def fetch(self, a):
         haves = a.get("have") or []
@@ -308,8 +318,11 @@ class Project:
 S, I, B = {"type": "string"}, {"type": "integer"}, {"type": "boolean"}
 BRANCH = {"type": "string", "description": "branch name; default: the checked-out branch"}
 TOOLS = {
-    "push": ("Push a local branch to the project's origin on GitHub (never forced; never master, main or "
-             "the default branch; only branches matching the allowed patterns).", {"branch": BRANCH}, []),
+    "push": ("Push a local branch to the project's origin on GitHub (never master, main or the default "
+             "branch; only branches matching the allowed patterns).",
+             {"branch": BRANCH, "force": {"type": "boolean", "description": "replace the remote branch after a rebase "
+              "(--force-with-lease on origin/BRANCH as last fetched: fetch first). Only when the user wants "
+              "the branch's history rewritten"}}, []),
     "fetch": ("git fetch origin on the host (the container has no credentials): updates origin/* "
               "so you can rebase or merge on the remote branch.", {}, []),
     "create_pr": ("Open a pull request from a pushed branch. Returns its number and URL.",
@@ -465,6 +478,10 @@ def prepare(name, a):
         a["sha"] = p.stdout.strip() if p and p.returncode == 0 else None
         if a["sha"]:
             a["bundle"] = bundle_of(f"refs/heads/{b}")
+        if a["sha"] and a.get("force"):
+            p = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{b}^{{commit}}"],
+                               capture_output=True, text=True)
+            a["lease"] = p.stdout.strip() if p.returncode == 0 else None
     if name == "fetch":
         a["have"] = origin_tips()
     return a
