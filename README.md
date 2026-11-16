@@ -152,8 +152,8 @@ are plain bash, and [`devbox.conf.example`](devbox.conf.example) lists every set
 | `devbox tg setup` | first run (also offered by `devbox init`): plugin, patch, token, topics, pairing, hooks; safe to re-run |
 | `devbox tg check` | token, topics, paired chats, patch, daemon (and lasting `getUpdates 409`s: another program reads the bot); what to do when one fails ([troubleshooting](telegram/README.md#troubleshooting)) |
 | `devbox tg install` | only copy this checkout's scripts, hooks and patch into `~/.claude` and re-apply the patch to the plugin (`devbox upgrade` does it too) |
-| settings | `TG_BOT=NAME` (`.devbox.conf`): a bot of its own for this project, then `devbox tg setup` in it; `TG_DAEMON=off`: no daemon container; `JOB_NOTIFY=off`: no message when a job ends |
-| `devbox tg up\|down\|restart\|status\|logs` | the daemon container (`devbox up` starts it when needed) |
+| settings | `TG_BOT=NAME` (`.devbox.conf`): a bot of its own for this project, then `devbox tg setup` in it; `TG_DAEMON=off`: no daemon container; `JOB_NOTIFY=off`: no message when a job ends; `TG_POLISH=on` (`devbox up --polish on`): `/po`, off by default ([telegram/README.md](telegram/README.md)) |
+| `devbox tg up\|down\|restart\|status\|logs` | the daemon container (`devbox up` starts it when needed); `up` and `restart` take `--polish on\|off`, saved as `TG_POLISH` |
 
 | Network ([details](docs/network.md)) | |
 |---|---|
