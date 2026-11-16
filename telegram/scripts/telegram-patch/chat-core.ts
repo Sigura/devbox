@@ -1244,6 +1244,7 @@ export async function polish(text: string): Promise<string> {
         { role: 'user', content: `<text>\n${masked.text}\n</text>${model?.startsWith('qwen3') ? ' /no_think' : ''}` },
       ],
       temperature: 0,
+      seed: 0,
       max_tokens: Math.max(64, masked.text.length),
       stream: false,
     }),
