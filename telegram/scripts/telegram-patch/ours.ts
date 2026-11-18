@@ -962,7 +962,7 @@ for (const name of Object.keys(TERMINAL_COMMANDS)) {
 bot.command(['cost', 'context'], async ctx => {
   const gated = dmCommandGate(ctx)
   if (!gated || !gated.access.allowFrom.includes(gated.senderId)) return
-  await costReport(replier(ctx))
+  await costReport(replier(ctx), ctx.message?.text?.startsWith('/context') ? 'context' : 'cost')
 })
 
 bot.command(TERMINAL_ONLY, async ctx => {
@@ -977,7 +977,7 @@ bot.command(TERMINAL_ONLY, async ctx => {
 bot.command('mcp', async ctx => {
   const gated = dmCommandGate(ctx)
   if (!gated || !gated.access.allowFrom.includes(gated.senderId)) return
-  await restart(String(ctx.chat.id), 'continue', undefined, replier(ctx))
+  await restart(String(ctx.chat.id), 'continue', undefined, replier(ctx), 'mcp')
 })
 
 // /clear is what Claude Code calls it in the terminal.

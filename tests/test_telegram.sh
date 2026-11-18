@@ -80,7 +80,7 @@ if command -v tmux >/dev/null; then
     echo "const r = async (t: string) => console.log(t)"
     echo "console.log(opencodeNo('login'), opencodeHelp()); channelSession()"
     echo "await newSession('42', r); await new Promise(f => setTimeout(f, 700)); await terminalCommand('compact', '', r)"
-    echo "await terminalCommand('compact', 'keep x', r); await terminalCommand('model', 'm', r); await costReport(r); await resumeList(r); await restart('42', 'continue', undefined, r)"
+    echo "await terminalCommand('compact', 'keep x', r); await terminalCommand('model', 'm', r); await costReport(r); await costReport(r, 'context'); await resumeList(r); await restart('42', 'continue', undefined, r); await restart('42', 'continue', undefined, r, 'mcp')"
     echo "console.log(opencodeNo('login'), opencodeHelp()!.split('\\n')[0]); setTimeout(() => process.exit(0), 1000)"
   } > "$T/occ.ts"
   tmux -L tgtest new-session -d -s c -x 200 -y 50 "printf '\\e[?2004h'; stty raw -echo; exec dd of=$T/occ.bin bs=1 2>/dev/null"
@@ -96,8 +96,10 @@ Typed /compact into OpenCode.
 OpenCode's /compact takes no instructions.
 /model isn't supported with OpenCode yet. Pick a model with /models in its terminal (devbox attach).
 /cost isn't supported with OpenCode yet. Its terminal shows the tokens and the context % (devbox attach); opencode stats sums up the cost.
+/context isn't supported with OpenCode yet. Its terminal shows the tokens and the context % (devbox attach); opencode stats sums up the cost.
 /resume isn't supported with OpenCode yet. Pick a session with /sessions in its terminal (devbox attach).
 /restart isn't supported with OpenCode yet. Run devbox restart on the host; /new starts a fresh session.
+/mcp isn't supported with OpenCode yet. Run devbox restart on the host: OpenCode connects its MCP servers at start.
 /login isn't supported with OpenCode yet. It is a command of Claude Code. Messages you send here are typed into the OpenCode session of this topic; it answers with the reply tool."
 else echo "  skip typed prompts (no tmux)"; fi
 # /po: code, links and paths reach the model as placeholders and come back as written, list markers

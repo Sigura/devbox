@@ -998,9 +998,9 @@ export function sessionStatus(): string[] {
 
 // The restart file holds `<mode> <chat_id> [session_id]`; tg-claude.sh maps the
 // mode to --continue / --resume <session_id> when relaunching.
-export async function restart(chat_id: string, mode: 'fresh' | 'continue' | 'resume', sessionId: string | undefined, reply: Reply): Promise<void> {
+export async function restart(chat_id: string, mode: 'fresh' | 'continue' | 'resume', sessionId: string | undefined, reply: Reply, command = 'restart'): Promise<void> {
   if (cli === 'opencode') {
-    await reply(opencodeNo('restart')!)
+    await reply(opencodeNo(command)!)
     return
   }
   if (!process.env.TG_CLAUDE_WRAPPER) {
@@ -1023,11 +1023,14 @@ export async function restart(chat_id: string, mode: 'fresh' | 'continue' | 'res
 
 // OpenCode's TUI has /new and /compact of its own, typed into its pane. What comes from Claude's
 // wrapper, hooks or transcripts has no counterpart yet: those commands say so, and what to do instead.
+const OPENCODE_TOKENS = 'Its terminal shows the tokens and the context % (devbox attach); opencode stats sums up the cost.'
 const OPENCODE_INSTEAD: Record<string, string> = {
   restart: 'Run devbox restart on the host; /new starts a fresh session.',
+  mcp: 'Run devbox restart on the host: OpenCode connects its MCP servers at start.',
   resume: 'Pick a session with /sessions in its terminal (devbox attach).',
   model: 'Pick a model with /models in its terminal (devbox attach).',
-  cost: 'Its terminal shows the tokens and the context % (devbox attach); opencode stats sums up the cost.',
+  cost: OPENCODE_TOKENS,
+  context: OPENCODE_TOKENS,
 }
 
 export function opencodeNo(command: string): string | undefined {
@@ -1150,9 +1153,9 @@ function sessionTokens(transcript: string): { input: number; output: number; cac
   return sum
 }
 
-export async function costReport(reply: Reply): Promise<void> {
+export async function costReport(reply: Reply, command = 'cost'): Promise<void> {
   if (cli === 'opencode') {
-    await reply(opencodeNo('cost')!)
+    await reply(opencodeNo(command)!)
     return
   }
   if (!hookSession) {

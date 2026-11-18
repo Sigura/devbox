@@ -188,7 +188,8 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
   `/new`, `/clear` and `/compact` type OpenCode's own `/new` and `/compact`; `/restart`, `/mcp`,
   `/resume`, `/model`, `/cost`, `/context` and the terminal-only ones answer that they aren't
   supported with OpenCode yet and what to do instead; `/help` lists what works (`ours.ts`: `/new`
-  goes through `newSession`, `/help` and the terminal-only answer ask `chat-core.ts` first).
+  goes through `newSession`, `/help` and the terminal-only answer ask `chat-core.ts` first,
+  `/context` and `/mcp` pass their name so the answer names the command that was sent).
 - **Without topics:** the daemon accepts sessions for a bot with topics off and routes its plain
   chat to the session started last (`tg-daemon.ts`, [above](#without-topics)); before, it refused them.
 - **Lost topic:** a send that fails with `message thread not found` is resent to the plain chat, and
