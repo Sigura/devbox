@@ -20,7 +20,7 @@ A job's container is removed when the job ends. Next to its log devbox keeps the
 (`<job>.cmd`) and how it ended (`<job>.state`: exit code, run time, GPUs), so `devbox jobs`,
 `restart` and the Telegram notice work without the container. A small process on the host
 (`setsid`, survives closing the terminal) waits for each job and removes it. If that process is
-gone (a reboot), `devbox jobs`, the next `devbox job` and `devbox prune` remove what it left.
+gone (a reboot), `devbox jobs`, the next `devbox job`, `devbox up` and `devbox prune` remove what it left.
 `restart` needs a job started by a devbox that keeps `<job>.cmd`.
 `--gpus` takes what docker takes (`all`, `none`, a count, `device=1`, `device=0,1`) and overrides
 `GPUS` for that job only.
@@ -30,6 +30,34 @@ the command and the last 20 log lines to the project's topic. It goes to the cha
 project has no topic yet. The process that waits for the job calls the Bot API with the bot's
 token from the host. The token never enters the job container. `JOB_NOTIFY=off` turns the notice
 off; the container is still removed. Its own log is `.devbox/logs/notify.log`.
+
+**`devbox run` is not a job.** `devbox run -- CMD` starts a tmux window `job-<time>` in Claude's
+container, with a log of the same name. It has no container, kept command or end of its own, so
+`devbox jobs` doesn't list it and `devbox job stop|restart` say so; start what you want to restart
+with `devbox job`.
+
+## Jobs from Claude (`JOB_MCP`)
+Claude gets **devbox-jobs**, an MCP server that runs on the host (the same script and bridge as
+[devbox-gh](gh.md), on a socket of its own) and turns each tool into one `devbox job` command in
+the project folder:
+
+| `JOB_MCP` | tools |
+|---|---|
+| `restart` | `list`, `logs`, `stop`, `restart`: the jobs you started, their command and GPUs again |
+| `on` | also `start`: a new command as a job, optionally with `gpus` |
+| `off` | none |
+| `auto` (default) | `restart`; `off` when `SAMPLES_ANONYMIZE` is set |
+
+So after a change Claude restarts the bot or the run itself when you ask, instead of handing you
+the command. `devbox restart` applies a changed setting; the server's log is
+`.devbox/logs/jobs-mcp.log`, and `devbox doctor` says whether it runs.
+
+**What remains.** A job sees what Claude's container may not: the full data when the samples are
+anonymised, writable `RW_MOUNTS`. `restart` is not a wall in front of that: the restarted job runs
+the project's code as Claude last left it (and its command is kept in the project, which Claude
+can write), and its log is Claude's to read. Hence `off` with `SAMPLES_ANONYMIZE`; set
+`JOB_MCP=off` yourself wherever a job reads data that must not reach the API, and `on` only where
+Claude may run anything on what the job mounts.
 
 ## Samples and patient data
 Claude builds and tests the scripts on samples; you run them on the full data with

@@ -16,6 +16,7 @@ eq "deny" "$(q .permission.external_directory "$(DEVBOX_APPROVALS=deny "$C")")" 
 eq "ask: OpenCode's defaults" "$(q .permission "$(DEVBOX_APPROVALS=ask "$C")")" null
 eq "rules none: the CLAUDE.md files stay" "$(q .instructions "$(DEVBOX_RULES=none CLAUDE_CONFIG_DIR=/h/.claude DEVBOX_PROJECT=/p "$C")")" '["/h/.claude/CLAUDE.md","/p/CLAUDE.md"]'
 eq "devbox-gh" "$(q '.mcp["devbox-gh"].command' "$(DEVBOX_GH_SOCK=/s/sock "$C")")" '["devbox-gh-mcp","bridge","/s/sock"]'
+eq "devbox-jobs" "$(q '.mcp["devbox-jobs"].command' "$(DEVBOX_JOBS_SOCK=/j/sock "$C")")" '["devbox-gh-mcp","bridge","--name","devbox-jobs","/j/sock"]'
 eq "a provider's model as given" "$(q '[.model, .small_model, .provider]' "$(DEVBOX_LLM_MODEL=anthropic/x "$C")")" '["anthropic/x","anthropic/x",null]'
 out="$(DEVBOX_LLM_URL=http://gpu:8000/v1 DEVBOX_LLM_MODEL=big DEVBOX_LLM_SMALL_MODEL=small "$C")"
 eq "LLM_URL: the models under its provider" "$(q '[.model, .small_model]' "$out")" '["devbox/big","devbox/small"]'

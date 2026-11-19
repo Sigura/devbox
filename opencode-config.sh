@@ -18,7 +18,7 @@ claude_md="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/CLAUDE.md"; project_md="${DEVBOX_
 # Telegram: the plugin's server as Claude Code starts it (its .mcp.json), with the bot's folder as tg-claude.sh -s names it.
 tg=""; [ "${TG_DAEMON_EXTERNAL:-}" != 1 ] || tg="${DEVBOX_TG_PLUGIN:-}"
 tg_state=""; [ -z "${DEVBOX_TG_BOT:-}" ] || tg_state="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/channels/telegram-$DEVBOX_TG_BOT"
-jq -n --argjson perm "$perm" --arg rules "$rules" --arg claude_md "$claude_md" --arg project_md "$project_md" --arg sock "${DEVBOX_GH_SOCK:-}" --arg tg "$tg" --arg tg_state "$tg_state" \
+jq -n --argjson perm "$perm" --arg rules "$rules" --arg claude_md "$claude_md" --arg project_md "$project_md" --arg sock "${DEVBOX_GH_SOCK:-}" --arg jobs "${DEVBOX_JOBS_SOCK:-}" --arg tg "$tg" --arg tg_state "$tg_state" \
   --arg url "${DEVBOX_LLM_URL:-}" --arg model "${DEVBOX_LLM_MODEL:-}" --arg small "${DEVBOX_LLM_SMALL_MODEL:-}" \
   --arg servers "${DEVBOX_LLM_SERVERS:-}" --arg agents "${DEVBOX_LLM_AGENTS:-}" '
   ($small | if . == "" then $model else . end) as $small
@@ -29,6 +29,7 @@ jq -n --argjson perm "$perm" --arg rules "$rules" --arg claude_md "$claude_md" -
   + (if $perm then {permission: $perm} else {} end)
   + {instructions: ([$rules, $claude_md, $project_md] | map(select(. != "")))}
   + ({mcp: ((if $sock != "" then {"devbox-gh": {type: "local", command: ["devbox-gh-mcp", "bridge", $sock]}} else {} end)
+       + (if $jobs != "" then {"devbox-jobs": {type: "local", command: ["devbox-gh-mcp", "bridge", "--name", "devbox-jobs", $jobs]}} else {} end)
        + (if $tg != "" then {telegram: ({type: "local", command: ["bun", "run", "--cwd", $tg, "--shell=bun", "--silent", "start"]}
            + (if $tg_state != "" then {environment: {TELEGRAM_STATE_DIR: $tg_state}} else {} end))} else {} end))}
      | if .mcp == {} then {} else . end)

@@ -12,7 +12,8 @@ where they say otherwise, follow them.
   dataset. Don't run anything on the full dataset, training, or anything that needs the GPU for
   more than a few minutes. Give the exact command instead, as `devbox job -- <command>` (with
   `--gpus device=N` to pick a GPU), for the user to start. Then you may follow its log in
-  `.devbox/logs/`.
+  `.devbox/logs/`. With the devbox-jobs tools, restart or stop a job (or start one, when the tool is
+  there) only when the user asks.
 - Dependencies: put lasting ones in the project's files (`requirements.txt`, `environment.yaml`, `pyproject.toml`).
   With conda (`$DEVBOX_CONDA_ENV` set) you may install into the env; `devbox-conda update` syncs it with the files.
   System (apt) packages can't be installed here: ask the user for `devbox install --keep PKG`, which

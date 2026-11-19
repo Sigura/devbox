@@ -87,6 +87,8 @@
 #   devbox job stop ID | restart ID | rm ID         stop it / run its command again on its GPUs (stops it first
 #                                                   if running) / remove a finished one's log and end.
 #                                                   ID = name or its timestamp suffix, none = newest.
+#                                                   Claude restarts and stops jobs itself through devbox-jobs
+#                                                   (JOB_MCP=on: starts them too; off: none; docs/jobs.md).
 #                                                   A job's container goes when it ends; it posts to Telegram
 #   devbox serve NAME [--port N]... [--shared] [--llm NAME] [--gpus G] -- CMD...   a long-running service in its own container
 #                                                   (like a job), ports on localhost, restarted by Docker until
@@ -385,6 +387,9 @@ APPROVALS=auto           # prompts Claude Code still shows (ask rules, hooks ans
                          # auto: allow with --dangerously-skip-permissions, else ask. Logged in .devbox/logs/approvals.log
 LOGIN_SHELL=bash         # bash | zsh | fish: your shell in Claude's container (tmux, devbox sh, VS Code; Claude's Bash
                          # tool runs bash with fish)
+JOB_MCP=auto             # devbox-jobs, MCP tools for Claude over this project's `devbox job`s (docs/jobs.md):
+                         # restart: list, logs, stop, restart; on: also start a new command; off: none;
+                         # auto: restart, but off with SAMPLES_ANONYMIZE (a job reads what Claude must not)
 GH_PR=on                 # on: Claude pushes branches and opens/updates PRs of the project's GitHub origin
                          # through devbox-gh, an MCP server on the host using your gh login and git
                          # credentials (gh-mcp.py); none of them enter the container. off: no devbox-gh
@@ -452,6 +457,7 @@ case "$LOGIN_SHELL" in bash|zsh|fish) ;; *) die "LOGIN_SHELL must be bash, zsh o
 case "$APPROVALS" in auto|allow|deny|ask) ;; *) die "APPROVALS must be auto, allow, deny or ask" ;; esac
 case "$GIT_SIGNING" in host|off) ;; *) die "GIT_SIGNING must be host or off" ;; esac
 case "$GH_FORCE_PUSH" in on|off) ;; *) die "GH_FORCE_PUSH must be on or off" ;; esac
+case "$JOB_MCP" in auto|off|restart|on) ;; *) die "JOB_MCP must be auto, off, restart or on" ;; esac
 case "$TG_POLISH" in on) ;; off) TG_POLISH_MODELS="" TG_POLISH_URL="" ;; *) die "TG_POLISH must be on or off" ;; esac
 apt_names() { local x; for x in "$@"; do [[ $x =~ ^[a-z0-9][a-z0-9+.:=~-]*$ ]] || die "$x isn't an apt package name (APT_PACKAGES, devbox install)"; done; }
 apt_names ${APT_PACKAGES[@]+"${APT_PACKAGES[@]}"}

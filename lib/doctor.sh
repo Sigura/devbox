@@ -313,6 +313,10 @@ doctor() {
     d_note "  (/restart, /new, /resume there). TG_BOT=NAME in .devbox.conf: a bot of its own for a project"
   fi
 
+  if [ "$(jobmcp_mode)" = off ]; then d_info "devbox-jobs: off (JOB_MCP=$JOB_MCP): Claude has no tools for devbox jobs"
+  elif ! command -v python3 >/dev/null; then d_note "devbox-jobs: needs python3 on the host, so Claude has no tools for devbox jobs: install it, or JOB_MCP=off"
+  elif jobmcp_running "$NAME"; then d_ok "devbox-jobs: running for $NAME, JOB_MCP=$(jobmcp_mode) (log: .devbox/logs/jobs-mcp.log)"
+  else d_note "devbox-jobs: not running for $NAME: devbox up starts it"; fi
   if [ "$GH_PR" = on ]; then
     if ! command -v gh >/dev/null || ! command -v python3 >/dev/null; then d_note "devbox-gh: GH_PR=on needs gh and python3 on the host, so the containers have no PR tools: install them, or GH_PR=off"
     elif ! gh auth status >/dev/null 2>&1; then d_note "devbox-gh: gh isn't logged in on the host, so the PR tools fail: gh auth login, or GH_PR=off"

@@ -40,6 +40,11 @@ if [ -n "${DEVBOX_GH_SOCK:-}" ]; then
   jq -n --arg s "$DEVBOX_GH_SOCK" '{mcpServers: {"devbox-gh": {command: "devbox-gh-mcp", args: ["bridge", $s]}}}' > /tmp/devbox-gh-mcp.json
   args+=(--mcp-config /tmp/devbox-gh-mcp.json)
 fi
+# JOB_MCP: devbox-jobs, the project's devbox jobs through the host's server (gh-mcp.py serve-jobs).
+if [ -n "${DEVBOX_JOBS_SOCK:-}" ]; then
+  jq -n --arg s "$DEVBOX_JOBS_SOCK" '{mcpServers: {"devbox-jobs": {command: "devbox-gh-mcp", args: ["bridge", "--name", "devbox-jobs", $s]}}}' > /tmp/devbox-jobs-mcp.json
+  args+=(--mcp-config /tmp/devbox-jobs-mcp.json)
+fi
 
 # Shell history kept per project (DEVBOX_HISTORY): bash writes through a symlink, zsh does once
 # profile.sh unsets HIST_SAVE_BY_COPY, fish and atuin get their whole folder.

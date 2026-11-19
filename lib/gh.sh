@@ -31,10 +31,14 @@ gh_up() {
   echo "devbox: devbox-gh didn't start: $PROJECT/.devbox/logs/gh.log" >&2
 }
 gh_stop() {
-  local d p=""; d="$(gh_dir "$1")"; [ ! -f "$d/pid" ] || p="$(cat "$d/pid")"
-  # setsid made the watchdog a process group leader: the group is it and its server.
-  if [ -n "$p" ] && grep -qs gh-mcp.py "/proc/$p/cmdline"; then kill -- "-$p"; fi
-  rm -rf "$d"
+  local d p
+  # devbox-jobs (JOB_MCP) is the same script on a socket of its own.
+  for d in "$(gh_dir "$1")" "$(jobmcp_dir "$1")"; do
+    p=""; [ ! -f "$d/pid" ] || p="$(cat "$d/pid")"
+    # setsid made the watchdog a process group leader: the group is it and its server.
+    if [ -n "$p" ] && grep -qs gh-mcp.py "/proc/$p/cmdline"; then kill -- "-$p"; fi
+    rm -rf "$d"
+  done
 }
 # A container made before GH_PR=on has no socket mount.
 gh_missing() {

@@ -165,6 +165,9 @@ printf '%s\0' python b.py > .devbox/logs/proj-job-20261029-110000.cmd
 has "restart: stops a running one first" "$(cat "$STUB_LOG")" "docker stop -t 30 proj-job-20261029-110000"
 has "restart: then starts it again" "$(run_line)" 'bash -lc set -o pipefail; python b.py  2>&1'
 has "restart: no exact command refused" "$("$DEVBOX" job restart 090000 2>&1 || true)" "older devbox"
+: > .devbox/logs/job-20261029-120000.log
+has "restart: a devbox run window is named as one" "$("$DEVBOX" job restart 20261029-120000 2>&1 || true)" "job-20261029-120000 was started by devbox run"
+rm .devbox/logs/job-20261029-120000.log
 has "restart needs an ID" "$("$DEVBOX" job restart 2>&1 || true)" "job restart ID"
 
 # job rm: finished ones only, container and log.
@@ -250,4 +253,63 @@ echo "exited 0 false 2026-10-29T10:00:00Z 2026-10-29T10:00:42Z" > "$T/st/$j"
 for _ in $(seq 50); do [ -e "$T/st/$j" ] || break; sleep 0.1; done
 [ ! -e "$T/st/$j" ] && ok "JOB_NOTIFY=off: container still removed" || fail "JOB_NOTIFY=off: container still removed"
 eq "JOB_NOTIFY=off: no message" "$(wc -l < "$T/sent.jsonl")" 0
+
+# devbox-jobs (JOB_MCP): the host's server runs devbox job commands for the container's bridge.
+GHMCP="$ROOT/gh-mcp.py"; mkdir -p "$T/s"
+serve_jobs() {   # serve_jobs MODE: a server on $T/s/sock
+  [ -z "${jsrv:-}" ] || { kill "$jsrv"; wait "$jsrv" 2>/dev/null || true; }
+  python3 -I "$GHMCP" serve-jobs --project "$P" --sock "$T/s/sock" --devbox "$DEVBOX" --mode "$1" >"$T/serve.log" 2>&1 & jsrv=$!
+  for _ in $(seq 50); do python3 -I "$GHMCP" ping "$T/s/sock" && break; sleep 0.1; done
+}
+mcp() {
+  { echo '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}'
+    printf '%s\n' "$@"; } | python3 -I "$GHMCP" bridge --name devbox-jobs "$T/s/sock"
+}
+call() {   # call TOOL ARGS_JSON → the tool's text, prefixed "ERROR: " when it failed
+  mcp "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}" \
+    | python3 -c 'import json,sys
+for l in sys.stdin:
+    m = json.loads(l)
+    if m.get("id") == 1:
+        r = m.get("result") or {"isError": True, "content": [{"text": m["error"]["message"]}]}
+        print(("ERROR: " if r["isError"] else "") + r["content"][0]["text"])'
+}
+serve_jobs restart   # it ends with its socket, at the latest when $T goes
+out="$(mcp '{"jsonrpc":"2.0","id":1,"method":"tools/list"}')"
+has "mcp: server name" "$out" '"name": "devbox-jobs"'
+has "mcp restart: restart tool" "$out" '"name": "restart"'
+eq "mcp restart: no start tool" "$(grep -c '"name": "start"' <<<"$out" || true)" 0
+has "mcp restart: start refused" "$(call start '{"command":["true"]}')" "unknown tool start"
+has "mcp list" "$(call list '{}')" "proj-job-20261029-100000"
+has "mcp logs: last lines" "$(call logs '{"id":"100000","lines":2}')" "line 30 of proj-job-20261029-100000"
+has "mcp: an option is no id" "$(call stop '{"id":"-f"}')" "ERROR: not a job id"
+: > "$STUB_LOG"; out="$(call restart '{"id":"100000"}')"
+has "mcp restart: a new job" "$out" "started"
+has "mcp restart: the kept words" "$(run_line)" 'bash -lc set -o pipefail; python train.py --name a\ b \$HOME  2>&1'
+j="$(grep -o 'proj-job-[0-9-]*' <<<"$out" | head -1)"
+has "mcp stop" "$(call stop "{\"id\":\"$j\"}")" "stopped $j"
+has "mcp: devbox's refusal is the tool's error" "$(call restart '{"id":"nosuch"}')" "ERROR: "
+serve_jobs on
+: > "$STUB_LOG"; out="$(call start '{"command":["python","x.py","a b"],"gpus":"device=1"}')"
+has "mcp on: start" "$out" "started (GPUs device=1)"
+has "mcp on: its words and GPUs" "$(run_line)" 'python x.py a\ b '
+has "mcp on: gpus checked" "$(call start '{"command":["true"],"gpus":"--rm"}')" "ERROR: gpus"
+rm "$T/s/sock"; for _ in $(seq 40); do kill -0 "$jsrv" 2>/dev/null || break; sleep 0.1; done
+! kill -0 "$jsrv" 2>/dev/null && ok "mcp: the server ends with its socket" || fail "mcp: the server ends with its socket"
+
+# JOB_MCP in up: restart by default, off with SAMPLES_ANONYMIZE or JOB_MCP=off.
+d="$HOME/.devbox/jobs/proj"
+: > "$STUB_LOG"; "$DEVBOX" up >/dev/null 2>&1 || fail "up"
+has "up: socket for Claude" "$(grep -- '--name proj ' "$STUB_LOG")" "DEVBOX_JOBS_SOCK=$d/sock -v $d:$d "
+python3 -I "$GHMCP" ping "$d/sock" && ok "up: server running" || fail "up: server running"
+has "up: restart mode" "$(pgrep -af -- "--sock $d/sock" | grep -v bash)" "--mode restart"
+pid="$(cat "$d/pid")"; "$DEVBOX" down >/dev/null 2>&1
+for _ in $(seq 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+! kill -0 "$pid" 2>/dev/null && [ ! -e "$d" ] && ok "down: server stopped" || fail "down: server stopped"
+echo 'JOB_MCP=off' >> .devbox.conf
+: > "$STUB_LOG"; "$DEVBOX" up >/dev/null 2>&1 || fail "up, JOB_MCP=off"
+eq "JOB_MCP=off: no socket" "$(grep -c DEVBOX_JOBS_SOCK "$STUB_LOG" || true)" 0
+"$DEVBOX" down >/dev/null 2>&1
+echo 'JOB_MCP=x' >> .devbox.conf
+has "JOB_MCP checked" "$("$DEVBOX" jobs 2>&1 || true)" "JOB_MCP must be"
 done_

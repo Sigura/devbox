@@ -47,17 +47,27 @@ job_names() {
   } | awk 'NF && !seen[$0]++ {n = split($0, p, "-job-"); print p[n], $0}' | sort | cut -d' ' -f2
 }
 
+# `devbox run` calls its tmux windows job-<time> too and prints that name: they have a log, but
+# no container, command or end for the job commands to work on.
+job_not_run() {
+  local r=""
+  [ -z "$1" ] || r="$(compgen -G "$PROJECT/.devbox/logs/job-*${1#job-}.log" | head -n 1)"
+  [ -n "$r" ] || return 0
+  r="${r##*/}"; r="${r%.log}"
+  die "$r was started by devbox run: a window in Claude's tmux (devbox attach; log .devbox/logs/$r.log), which devbox job can't stop or restart. Run the command as a job to get that: devbox job -- CMD"
+}
+
 # A job by its name or a suffix of its timestamp (20261029-101500, 101500); no ID: the newest.
 job_find() {
   local id="${1:-}" j all=() m=()
   mapfile -t all < <(job_names)
-  [ ${#all[@]} -gt 0 ] || die "no jobs in $PROJECT yet (devbox job -- CMD)"
+  [ ${#all[@]} -gt 0 ] || { job_not_run "$id"; die "no jobs in $PROJECT yet (devbox job -- CMD)"; }
   [ -n "$id" ] || { echo "${all[-1]}"; return 0; }
   for j in "${all[@]}"; do
     [ "$j" = "$id" ] && { echo "$j"; return 0; }
     [[ $j == *-job-*"$id" ]] && m+=("$j")
   done
-  [ ${#m[@]} -gt 0 ] || die "no job '$id' in $PROJECT (devbox jobs)"
+  [ ${#m[@]} -gt 0 ] || { job_not_run "$id"; die "no job '$id' in $PROJECT (devbox jobs)"; }
   [ ${#m[@]} -eq 1 ] || die "'$id' matches ${m[*]}; give more of it"
   echo "${m[0]}"
 }
@@ -237,6 +247,34 @@ job_rm() {
   ! docker inspect "$j" >/dev/null 2>&1 || docker rm "$j" >/dev/null
   rm -f "$PROJECT/.devbox/logs/$j".{log,stopped,cmd,state}
   echo "devbox: removed $j and its log"
+}
+
+# --- devbox-jobs: jobs from the container (JOB_MCP) ---------------------------------------------
+# A detached host process per container (gh-mcp.py serve-jobs) runs `devbox jobs` and `devbox job
+# logs|stop|restart` (JOB_MCP=on: also `devbox job -- CMD`) in the project folder; the container gets
+# its socket's folder, and Claude an MCP server (devbox-gh-mcp bridge) that relays to it.
+# auto: restart, but off with SAMPLES_ANONYMIZE: there a job reads data Claude must not see, and a
+# restarted job runs the project's code as Claude last left it.
+jobmcp_mode() {
+  case "$JOB_MCP" in
+    auto) if [ -n "$SAMPLES_ANONYMIZE" ]; then echo off; else echo restart; fi ;;
+    *)    echo "$JOB_MCP" ;;
+  esac
+}
+jobmcp_dir() { echo "$HOME/.devbox/jobs/$1"; }
+jobmcp_on() { [ "$(jobmcp_mode)" != off ] && command -v python3 >/dev/null; }
+jobmcp_running() { command -v python3 >/dev/null && python3 -I "$DEVBOX_DIR/gh-mcp.py" ping "$(jobmcp_dir "$1")/sock"; }
+jobmcp_up() {
+  jobmcp_on || return 0
+  jobmcp_running "$NAME" && return 0
+  local d; d="$(jobmcp_dir "$NAME")"
+  mkdir -p "$d" "$PROJECT/.devbox/logs"; chmod 700 "$d"
+  # The watchdog and its server end when gh_stop removes the socket's folder.
+  (cd "$PROJECT" || exit; setsid bash -c 'while [ -d "${2%/*}" ]; do python3 -I "$0" serve-jobs --project "$1" --sock "$2" --devbox "$3" --session "$4" --mode "$5"
+    echo "$(date -Is) devbox-jobs exited ($?), starting it again"; sleep 2; done' \
+    "$DEVBOX_DIR/gh-mcp.py" "$PROJECT" "$d/sock" "$SELF" "$SESSION" "$(jobmcp_mode)" </dev/null >>"$PROJECT/.devbox/logs/jobs-mcp.log" 2>&1 & echo $! > "$d/pid")
+  local _; for _ in $(seq 20); do jobmcp_running "$NAME" && return 0; sleep 0.1; done
+  echo "devbox: devbox-jobs didn't start: $PROJECT/.devbox/logs/jobs-mcp.log" >&2
 }
 
 # --- job end notice in Telegram ---------------------------------------------------------------

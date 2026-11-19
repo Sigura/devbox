@@ -5,7 +5,9 @@
                   [--force on|off]
                      on the host: an MCP server on a unix socket that runs git push and gh with
                      your own login, for URL's repo only
-  gh-mcp.py bridge PATH
+  gh-mcp.py serve-jobs --project DIR --sock PATH --devbox DEVBOX [--session NAME] [--mode restart|on]
+                     on the host: devbox-jobs, the project's `devbox job`s as MCP tools (JOB_MCP)
+  gh-mcp.py bridge [--name devbox-jobs] PATH
                      in the container (devbox-gh-mcp): Claude's stdio MCP server, relayed to PATH
   gh-mcp.py ping PATH
                      exit 0 when a server answers on PATH
@@ -82,6 +84,8 @@ def sha(v, what="sha"):
 
 
 class Project:
+    name = "devbox-gh"
+
     def __init__(self, path, branches, mirror, origin, log=print, force=True):
         self.path = path
         self.force = force
@@ -90,6 +94,9 @@ class Project:
         self.origin = origin
         self.log = log
         self._default = {}
+        self.tools = TOOLS
+        self.instructions = (f"Pull requests for {path}'s GitHub origin, with the user's login on the host. "
+                             "Commit in the container, then push and open or update PRs with these tools.")
 
     def git(self, *args, **kw):
         self.ensure_mirror()
@@ -351,9 +358,74 @@ TOOLS = {
 }
 
 
-def tool_list():
+JOB_ID = {"type": "string", "description": "the job's name or the end of its timestamp (101500), as list shows"}
+JOB_TOOLS = {
+    "list": ("The project's devbox jobs (full runs in their own containers on the host): state or exit code, "
+             "started, run time, GPUs, log file, command.", {"running": B}, []),
+    "logs": ("The last lines of a job's log (the whole file is in the project: .devbox/logs/<job>.log).",
+             {"id": {"type": "string", "description": "default: the newest job"},
+              "lines": {"type": "integer", "description": "default 100, at most 2000"}}, []),
+    "stop": ("Stop a running job (SIGTERM, SIGKILL after 30 s).", {"id": JOB_ID}, ["id"]),
+    "restart": ("Run a job's command again on its GPUs as a new job, with the project's files as they are now; "
+                "a running one is stopped first. Only when the user asked for the run or the restart.",
+                {"id": JOB_ID}, ["id"]),
+    "start": ("Start a command as a new job: same image, env, mounts and GPUs as this container, no Claude. "
+              "Only when the user asked for the run.",
+              {"command": {"type": "array", "items": S, "description": "the command's words, e.g. [\"python\", \"train.py\"]"},
+               "gpus": {"type": "string", "description": "default: the project's GPUS; all, none, a count, device=1, device=0,1"}},
+              ["command"]),
+}
+
+
+class Jobs:
+    """devbox-jobs: each tool is one `devbox job` command run on the host in the project folder."""
+    name = "devbox-jobs"
+
+    def __init__(self, path, devbox, session, mode, log=print):
+        self.path = path
+        self.cmd = [devbox, *(["-s", session] if session else [])]
+        self.log = log
+        self.tools = {n: t for n, t in JOB_TOOLS.items() if n != "start" or mode == "on"}
+        self.instructions = (f"devbox jobs of {path}: full runs in their own containers on the host. "
+                             + ("Start, restart" if mode == "on" else "Restart")
+                             + " and stop them with these tools when the user asks for it"
+                             + ("." if mode == "on" else "; a new command is the user's to start: devbox job -- CMD."))
+
+    def devbox(self, *args):
+        return run([*self.cmd, *args], self.path, timeout=300)
+
+    @staticmethod
+    def job_id(v):
+        if not isinstance(v, str) or not re.fullmatch(r"[A-Za-z0-9_.][A-Za-z0-9_.-]*", v):
+            raise ToolError(f"not a job id: {v!r}")
+        return v
+
+    def list(self, a):
+        return self.devbox("jobs", *(["--running"] if a.get("running") else []))
+
+    def logs(self, a):
+        n = positive(a.get("lines") or 100, "lines")
+        return self.devbox("job", "logs", "-n", str(min(n, 2000)), *([self.job_id(a["id"])] if a.get("id") else []))
+
+    def stop(self, a):
+        return self.devbox("job", "stop", self.job_id(a.get("id")))
+
+    def restart(self, a):
+        return self.devbox("job", "restart", self.job_id(a.get("id")))
+
+    def start(self, a):
+        words = a.get("command")
+        if not isinstance(words, list) or not words or not all(isinstance(w, str) for w in words) or not words[0]:
+            raise ToolError("command: the command's words as a list of strings")
+        gpus = a.get("gpus")
+        if gpus is not None and (not isinstance(gpus, str) or not re.fullmatch(r"[a-z0-9=,]+", gpus)):
+            raise ToolError("gpus: all, none, a count, device=1 or device=0,1")
+        return self.devbox("job", *(["--gpus", gpus] if gpus else []), "--", *words)
+
+
+def tool_list(tools):
     return [{"name": n, "description": d, "inputSchema": {"type": "object", "properties": p, "required": r}}
-            for n, (d, p, r) in TOOLS.items()]
+            for n, (d, p, r) in tools.items()]
 
 
 def handle(project, msg, log):
@@ -363,18 +435,16 @@ def handle(project, msg, log):
     if method == "initialize":
         result = {"protocolVersion": (msg.get("params") or {}).get("protocolVersion", "2025-06-18"),
                   "capabilities": {"tools": {}},
-                  "serverInfo": {"name": "devbox-gh", "version": "1"},
-                  "instructions": f"Pull requests for {project.path}'s GitHub origin, with the user's login "
-                                  "on the host. Commit in the container, then push and open or update PRs with "
-                                  "these tools."}
+                  "serverInfo": {"name": project.name, "version": "1"},
+                  "instructions": project.instructions}
     elif method == "ping":
         result = {}
     elif method == "tools/list":
-        result = {"tools": tool_list()}
+        result = {"tools": tool_list(project.tools)}
     elif method == "tools/call":
         p = msg.get("params") or {}
         name, args = p.get("name"), p.get("arguments") or {}
-        if name not in TOOLS:
+        if name not in project.tools:
             return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"unknown tool {name}"}}
         extra = None
         try:
@@ -404,8 +474,13 @@ def serve(args):
         with lock:
             print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {line}", flush=True)
 
-    project = Project(os.path.realpath(args.project), args.branches, os.path.realpath(args.mirror), args.origin, log,
-                      force=args.force == "on")
+    if args.cmd == "serve-jobs":
+        project = Jobs(os.path.realpath(args.project), args.devbox, args.session, args.mode, log)
+        what = f"jobs: {args.mode}"
+    else:
+        project = Project(os.path.realpath(args.project), args.branches, os.path.realpath(args.mirror), args.origin,
+                          log, force=args.force == "on")
+        what = f"pushes to: {args.branches}, forced: {args.force}"
 
     class Handler(socketserver.StreamRequestHandler):
         def handle(self):
@@ -428,7 +503,14 @@ def serve(args):
     server = socketserver.ThreadingUnixStreamServer(args.sock, Handler)
     os.umask(old)
     server.daemon_threads = True
-    log(f"serving {project.path} on {args.sock}, pushes to: {args.branches}, forced: {args.force}")
+    log(f"serving {project.path} on {args.sock}, {what}")
+
+    def gone():   # the socket's folder goes with its container (devbox down, restart)
+        while os.path.exists(args.sock):
+            time.sleep(2)
+        os._exit(0)
+
+    threading.Thread(target=gone, daemon=True).start()
     server.serve_forever()
 
 
@@ -561,11 +643,11 @@ def bridge(args):
                     return
             for mid in lost:
                 emit({"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message":
-                      "devbox-gh's server on the host restarted during this call; call it again"}})
+                      f"{args.name}'s server on the host restarted during this call; call it again"}})
             try:
                 c = connect(RECONNECT_S)
             except OSError as e:
-                print(f"devbox-gh: server on {args.sock} gone ({e}); on the host: devbox up", file=sys.stderr)
+                print(f"{args.name}: server on {args.sock} gone ({e}); on the host: devbox up", file=sys.stderr)
                 os._exit(1)
             with lock:
                 state["sock"] = c
@@ -574,7 +656,7 @@ def bridge(args):
     try:
         state["sock"] = connect(5)
     except OSError as e:
-        print(f"devbox-gh: no server on {args.sock} ({e}); on the host: devbox up (GH_PR=on)", file=sys.stderr)
+        print(f"{args.name}: no server on {args.sock} ({e}); on the host: devbox up", file=sys.stderr)
         return 1
     def tool_result(mid, text):
         return {"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": text}], "isError": True}}
@@ -617,7 +699,7 @@ def bridge(args):
         with lock:
             if not ready.wait_for(lambda: state["sock"] is not None, RECONNECT_S):
                 if mid is not None:
-                    emit({"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": "devbox-gh's server is down"}})
+                    emit({"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": f"{args.name}'s server is down"}})
                 continue
             if mid is not None:
                 pending.add(mid)
@@ -643,10 +725,18 @@ def main():
     p.add_argument("--origin", default="")
     p.add_argument("--branches", default="feat/* fix/* claude/*")
     p.add_argument("--force", choices=["on", "off"], default="on")
-    for c in ("bridge", "ping"):
-        sub.add_parser(c).add_argument("sock")
+    p = sub.add_parser("serve-jobs")
+    p.add_argument("--project", required=True)
+    p.add_argument("--sock", required=True)
+    p.add_argument("--devbox", required=True)
+    p.add_argument("--session", default="")
+    p.add_argument("--mode", choices=["restart", "on"], default="restart")
+    p = sub.add_parser("bridge")
+    p.add_argument("--name", default="devbox-gh")
+    p.add_argument("sock")
+    sub.add_parser("ping").add_argument("sock")
     args = ap.parse_args()
-    return {"serve": serve, "bridge": bridge, "ping": ping}[args.cmd](args) or 0
+    return {"serve": serve, "serve-jobs": serve, "bridge": bridge, "ping": ping}[args.cmd](args) or 0
 
 
 if __name__ == "__main__":
