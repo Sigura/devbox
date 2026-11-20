@@ -97,6 +97,7 @@
 #                                                   machine, at llm-local (a model server: docs/opencode.md).
 #                                                   --llm NAME: it reaches that provider's servers at llm-local
 #   devbox serve [ls] | logs [-f] NAME | stop NAME  this project's services / a service's log / stop and remove it
+#   devbox serve restart NAME                       the same container again: its command with the project's files as they are now
 #   devbox llm [ls]                                 this machine's model providers for OpenCode
 #                                                   (~/.config/devbox/llm/NAME.conf): their servers, whether
 #                                                   each answers, the containers using them (docs/opencode.md)
@@ -689,6 +690,7 @@ case "$cmd" in
              ls)   serve_ls ;;
              logs) shift; serve_logs "$@" ;;
              stop) shift; serve_stop "${1:-}" ;;
+             restart) shift; serve_restart "${1:-}" ;;
              *)    serve "$@" ;;
            esac ;;
   llm)     case "${1:-ls}" in

@@ -81,11 +81,26 @@ serve_ls() {
 }
 
 serve_logs() {
-  local follow="" s log
-  [ "${1:-}" = -f ] && { follow=1; shift; }
+  local follow="" n=200 s log
+  while :; do
+    case "${1:-}" in
+      -f) follow=1; shift ;;
+      -n) [[ ${2:-} == +([0-9]) ]] || die "serve logs -n takes a number of lines"; n="$2"; shift 2 ;;
+      *)  break ;;
+    esac
+  done
   s="$(serve_find "${1:-}" logs)"; log="$PROJECT/.devbox/logs/$s.log"
-  [ -f "$log" ] || { if [ -n "$follow" ]; then follow_logs "$s"; else docker logs "$s"; fi; return; }
-  if [ -n "$follow" ]; then exec tail -n 50 -F "$log"; else tail -n 200 "$log"; fi
+  [ -f "$log" ] || { if [ -n "$follow" ]; then follow_logs "$s"; else docker logs --tail "$n" "$s"; fi; return; }
+  if [ -n "$follow" ]; then exec tail -n 50 -F "$log"; else tail -n "$n" "$log"; fi
+}
+
+# The same container again: its command, ports and GPUs, with the project's files as they are now.
+# A changed setting, image or port needs serve stop and serve again.
+serve_restart() {
+  local s; s="$(serve_find "${1:-}" restart)"
+  docker inspect "$s" >/dev/null 2>&1 || die "$1 was stopped and removed: serve it again (devbox serve $1 [--port N]... -- CMD...)"
+  docker restart -t 30 "$s" >/dev/null
+  echo "devbox: restarted $1 (devbox serve logs -f $1)"
 }
 
 serve_stop() {

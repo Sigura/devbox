@@ -375,21 +375,36 @@ JOB_TOOLS = {
                "gpus": {"type": "string", "description": "default: the project's GPUS; all, none, a count, device=1, device=0,1"}},
               ["command"]),
 }
+SERVE_NAME = {"type": "string", "description": "the service's name, as serve_list shows"}
+SERVE_TOOLS = {
+    "serve_list": ("The project's devbox services (long-running servers in their own containers on the host): "
+                   "state, restarts, ports, command.", {}, []),
+    "serve_logs": ("The last lines of a service's log (the whole file is in the project: "
+                   ".devbox/logs/<project>-serve-<name>.log).",
+                   {"name": SERVE_NAME, "lines": {"type": "integer", "description": "default 100, at most 2000"}}, ["name"]),
+    "serve_stop": ("Stop a service and remove its container (SIGTERM, SIGKILL after 30 s); the log stays. Starting it "
+                   "again is the user's: devbox serve NAME ... -- CMD. Only when the user asked for it.",
+                   {"name": SERVE_NAME}, ["name"]),
+    "serve_restart": ("Restart a service in its container: the same command, ports and GPUs, with the project's files "
+                      "as they are now. Only when the user asked for the restart.", {"name": SERVE_NAME}, ["name"]),
+}
 
 
 class Jobs:
-    """devbox-jobs: each tool is one `devbox job` command run on the host in the project folder."""
+    """devbox-jobs: each tool is one `devbox job` or `devbox serve` command run on the host in the project folder."""
     name = "devbox-jobs"
 
     def __init__(self, path, devbox, session, mode, log=print):
         self.path = path
         self.cmd = [devbox, *(["-s", session] if session else [])]
         self.log = log
-        self.tools = {n: t for n, t in JOB_TOOLS.items() if n != "start" or mode == "on"}
+        self.tools = {n: t for n, t in {**JOB_TOOLS, **SERVE_TOOLS}.items() if n != "start" or mode == "on"}
         self.instructions = (f"devbox jobs of {path}: full runs in their own containers on the host. "
                              + ("Start, restart" if mode == "on" else "Restart")
                              + " and stop them with these tools when the user asks for it"
-                             + ("." if mode == "on" else "; a new command is the user's to start: devbox job -- CMD."))
+                             + ("." if mode == "on" else "; a new command is the user's to start: devbox job -- CMD.")
+                             + " The serve_ tools do the same for its services (devbox serve): list, logs, stop and "
+                             "restart; a new or a stopped one is the user's to start.")
 
     def devbox(self, *args):
         return run([*self.cmd, *args], self.path, timeout=300)
@@ -421,6 +436,25 @@ class Jobs:
         if gpus is not None and (not isinstance(gpus, str) or not re.fullmatch(r"[a-z0-9=,]+", gpus)):
             raise ToolError("gpus: all, none, a count, device=1 or device=0,1")
         return self.devbox("job", *(["--gpus", gpus] if gpus else []), "--", *words)
+
+    @staticmethod
+    def serve_name(v):
+        if not isinstance(v, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_.-]*", v):
+            raise ToolError(f"not a service name: {v!r}")
+        return v
+
+    def serve_list(self, a):
+        return self.devbox("serve", "ls")
+
+    def serve_logs(self, a):
+        n = positive(a.get("lines") or 100, "lines")
+        return self.devbox("serve", "logs", "-n", str(min(n, 2000)), self.serve_name(a.get("name")))
+
+    def serve_stop(self, a):
+        return self.devbox("serve", "stop", self.serve_name(a.get("name")))
+
+    def serve_restart(self, a):
+        return self.devbox("serve", "restart", self.serve_name(a.get("name")))
 
 
 def tool_list(tools):

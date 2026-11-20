@@ -289,6 +289,15 @@ has "mcp restart: the kept words" "$(run_line)" 'bash -lc set -o pipefail; pytho
 j="$(grep -o 'proj-job-[0-9-]*' <<<"$out" | head -1)"
 has "mcp stop" "$(call stop "{\"id\":\"$j\"}")" "stopped $j"
 has "mcp: devbox's refusal is the tool's error" "$(call restart '{"id":"nosuch"}')" "ERROR: "
+has "mcp serve: list" "$(call serve_list '{}')" "no services"
+echo "running 0 false x x" > "$T/st/proj-serve-api"; printf 'line 1\nline 2\n' > .devbox/logs/proj-serve-api.log
+has "mcp serve: logs" "$(call serve_logs '{"name":"api","lines":1}')" "line 2"
+: > "$STUB_LOG"; has "mcp serve: restart" "$(call serve_restart '{"name":"api"}')" "restarted api"
+has "mcp serve: restart is the same container" "$(cat "$STUB_LOG")" "docker restart -t 30 proj-serve-api"
+has "mcp serve: stop" "$(call serve_stop '{"name":"api"}')" "stopped api"
+has "mcp serve: an option is no name" "$(call serve_stop '{"name":"-f"}')" "ERROR: not a service name"
+has "mcp serve: a stopped one is the user's" "$(call serve_restart '{"name":"api"}')" "ERROR: "
+rm -f .devbox/logs/proj-serve-api.log
 serve_jobs on
 : > "$STUB_LOG"; out="$(call start '{"command":["python","x.py","a b"],"gpus":"device=1"}')"
 has "mcp on: start" "$out" "started (GPUs device=1)"

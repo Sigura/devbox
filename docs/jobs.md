@@ -48,8 +48,12 @@ the project folder:
 | `off` | none |
 | `auto` (default) | `restart`; `off` when `SAMPLES_ANONYMIZE` is set |
 
-So after a change Claude restarts the bot or the run itself when you ask, instead of handing you
-the command. `devbox restart` applies a changed setting; the server's log is
+Unless `JOB_MCP` is `off`, it also has `serve_list`, `serve_logs`, `serve_stop` and `serve_restart`
+for the project's [services](#services): `serve_restart` is `devbox serve restart NAME`, and a new
+or a stopped service stays yours to start.
+
+So after a change Claude restarts the bot, the service or the run itself when you ask, instead of
+handing you the command. `devbox restart` applies a changed setting; the server's log is
 `.devbox/logs/jobs-mcp.log`, and `devbox doctor` says whether it runs.
 
 **What remains.** A job sees what Claude's container may not: the full data when the samples are
@@ -78,11 +82,13 @@ no Claude. Unlike a job, it can forward ports, Docker restarts it when it exits 
 devbox serve legacy --port 8000 -- ./scripts/start.sh legacy-server
 devbox serve                       # service, state, restarts, ports, command
 devbox serve logs -f legacy        # .devbox/logs/<project>-serve-legacy.log, a line per (re)start
+devbox serve restart legacy        # the same container again: its command, ports and GPUs, the project's files as they are now
 devbox serve stop legacy           # stops and removes the container; the log stays
 ```
 - `--port N` forwards `127.0.0.1:N` to the same port in the container, so the server has to listen
   on `0.0.0.0` there. A port in Claude's `PORTS` can't also be a service's: Docker refuses the second.
 - Starting a name that is already running fails; stop it first. A stopped one is replaced.
+- `restart` keeps the container, so a changed setting, image or port needs `serve stop` and `serve` again.
 - The firewall applies as for jobs: hosts the server talks to (a database, an API) go into
   `ALLOW_DOMAINS` or `devbox net allow HOST`, which also reaches running services in proxy mode.
 - `devbox down` leaves services running; `devbox reset` and `devbox clean` remove them.

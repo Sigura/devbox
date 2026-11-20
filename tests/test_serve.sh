@@ -63,6 +63,12 @@ ctrl_c "logs -f without a log file: Ctrl+C ends it" "$DEVBOX" serve logs -f lega
 printf -- '--- start\nline 1\nline 2\n' > .devbox/logs/proj-serve-legacy.log
 has "logs: from the log file" "$("$DEVBOX" serve logs legacy 2>&1)" "line 2"
 has "logs: unknown name" "$("$DEVBOX" serve logs nope 2>&1 || true)" "no service 'nope'"
+eq "logs -n: that many lines" "$("$DEVBOX" serve logs -n 1 legacy 2>&1)" "line 2"
+
+: > "$STUB_LOG"; out="$("$DEVBOX" serve restart legacy 2>&1)" || fail "serve restart: $out"
+has "restart: says so" "$out" "restarted legacy"
+has "restart: the same container" "$(cat "$STUB_LOG")" "docker restart -t 30 proj-serve-legacy"
+has "restart: unknown name" "$("$DEVBOX" serve restart nope 2>&1 || true)" "no service 'nope'"
 
 : > "$STUB_LOG"; out="$("$DEVBOX" serve stop legacy 2>&1)"
 has "stop: says so" "$out" "stopped legacy"
@@ -70,6 +76,7 @@ has "stop: docker stop" "$(cat "$STUB_LOG")" "docker stop -t 30 proj-serve-legac
 has "stop: removed" "$(cat "$STUB_LOG")" "docker rm proj-serve-legacy"
 [ -f .devbox/logs/proj-serve-legacy.log ] && ok "stop: log kept" || fail "stop: log kept"
 has "ls: none left" "$("$DEVBOX" serve ls 2>&1)" "no services"
+has "restart: a removed one is to serve again" "$("$DEVBOX" serve restart legacy 2>&1 || true)" "serve it again"
 
 # --shared: also on the gateways of the containers' networks (llm-local), never on every address.
 : > "$STUB_LOG"; out="$("$DEVBOX" serve llm --port 8086 --shared -- srv 2>&1)" || fail "serve --shared: $out"
