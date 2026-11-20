@@ -6,6 +6,10 @@
   each other's history either.
 - **`host`**: your `~/.claude`, shared with the host as before.
 
+With `~/.claude` itself as the project (`cd ~/.claude && devbox up`, to work on your skills, agents
+and CLAUDE.md), the home is always `host`: the folder is mounted once. `PROTECT_HOST` keeps
+`settings.json`, `hooks`, `scripts` and the plugins read-only there; edit those on the host.
+
 Outside `host` mode, these stay shared from `~/.claude`: settings and hooks, your CLAUDE.md,
 plugins, agents, commands, skills and scripts (read-only), plus the Telegram state (writable,
 so one bot serves everyone). A Claude home with no login starts from a copy of the host's

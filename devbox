@@ -497,6 +497,7 @@ LIVE_DIR="$HOME/.devbox/mounts/$NAME"
 . "$DEVBOX_DIR/lib/gh.sh"
 # shellcheck source=lib/doctor.sh
 . "$DEVBOX_DIR/lib/doctor.sh"
+claude_project
 
 # Commands that talk to Docker say so up front when it can't be reached, instead of its raw error
 # followed by a wrong hint ("not running").

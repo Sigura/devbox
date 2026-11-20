@@ -32,13 +32,19 @@ claude_home() {
   esac
 }
 
+# ~/.claude as the project is Claude's home itself: mounted once, as CLAUDE_HOME=host mounts it, so
+# PROTECT_HOST keeps settings, hooks, scripts and plugins read-only. Called again before the mounts
+# because the first-run menus set CLAUDE_HOME after the settings are read.
+claude_project() { [ ! "$PROJECT" -ef "$HOME/.claude" ] || CLAUDE_HOME=host; }
+
 # Appends the ~/.claude mounts to a: the Claude home, plus (outside host mode) what stays shared with
 # the host: settings, your CLAUDE.md, hooks, scripts, plugins, agents, commands, skills (read-only
 # with PROTECT_HOST, since the host runs them) and the Telegram state (writable, see tg_state_mounts).
 claude_mounts() {
   local ch item ro
+  claude_project
   ch="$(claude_home)"; mkdir -p "$ch" "$HOME/.claude"
-  a+=(-v "$ch:$HOME/.claude")
+  [ "$ch" = "$PROJECT" ] || a+=(-v "$ch:$HOME/.claude")
   if [ "$CLAUDE_HOME" = host ]; then
     [ "$PROTECT_HOST" = 1 ] || return 0
     tg_state_mounts
