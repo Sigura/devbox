@@ -4,8 +4,8 @@ talks to any provider itself: Anthropic with an API key, OpenAI, DeepSeek, Ollam
 OpenAI-compatible server. A project's container can run it instead of Claude Code.
 
 Status: **step 1 is built** (the agent in the terminal and VS Code); **Telegram is partly there**
-(messages, replies and the commands through OpenCode's server, [below](#telegram-today); the status
-message and approval buttons not yet). Config
+(messages, replies, the commands and the status message through OpenCode's server,
+[below](#telegram-today); approval buttons not yet). Config
 keys and the server API below were checked against OpenCode's docs for 1.19.5, the version the image
 pins. A real session with a model hasn't been tried by the tests.
 
@@ -158,8 +158,12 @@ With Telegram set up (`devbox tg check`), an OpenCode container gets its topic l
   | `/model NAME` | the model for messages sent from Telegram (`provider/model`, or the model's name when one provider has it); the TUI keeps its own choice. Without a match it lists the names |
   | `/cost`, `/context` | the session's cost and tokens, and the context % from the model's limit |
   | `/mcp` | each MCP server's state, after one try to connect those that failed |
-- Missing, since they come from Claude's hooks: the status message and change list, and approval
-  buttons. Step 2 of the plan covers these.
+- The status message, the turn's summary and the change list come from the server's event stream
+  (`/event`), read as Claude's hook events: a tool part running or ended, a prompt, the session idle
+  again as the turn's end, a session error as a notice. Subagents' tools count; the chat's own
+  tools don't.
+- Missing: approval buttons (OpenCode runs allow-all, `APPROVALS=allow`), the context % in the
+  summary and the context warning (`/context` has it). Step 2c of the plan covers the buttons.
 - Without the server (an `opencode` started by hand in `devbox sh`, without `DEVBOX_OPENCODE_URL`),
   messages are typed into its tmux pane as for Claude when channels are refused
   ([typed prompts](../telegram/README.md#channels-blocked-typed-prompts)); `/new` and `/compact`
@@ -167,7 +171,8 @@ With Telegram set up (`devbox tg check`), an OpenCode container gets its topic l
 
 Checked with OpenCode 1.19.5 in a container: MCP servers inherit its environment, its process is
 named `opencode`, `opencode --port` serves the API beside the TUI, and a message posted to a session
-shows in the TUI once it is moved there. Not checked yet: a whole exchange with a real bot.
+shows in the TUI once it is moved there; a turn with a tool call gave the status message and the
+summary. Not checked yet: a whole exchange with a real bot.
 
 ## Why
 - **Open source, any model:** a local model needs no gateway (compare [llm.md](llm.md), where
@@ -211,7 +216,7 @@ instead:
 The plugin code splits along one seam, **delivery**: `channel` (Claude Code), `typed` (any TUI
 through tmux) or `opencode` (the server API). That one is in its own file, `opencode.ts`, which
 `chat-core.ts` calls: `ours.ts`, the patch of the official plugin, has nothing of it (an invariant).
-Built: delivery and the commands. Not yet: the status message and the permission relay from the event stream.
+Built: delivery, the commands and the status message from the event stream. Not yet: the permission relay.
 
 **3. devbox commands:**
 - `devbox inspect` reads `opencode.json`: instructions, MCP servers, model, permissions.
@@ -259,8 +264,8 @@ Rating: 🔴 high (risky, decides success), 🟠 medium (real work, known path),
      as its first message. Asked for with a command or a button on the context warning. Its place is
      `chat-core.ts`, beside `restart` and the context warning: it needs the restart file and typed
      prompts, nothing of Telegram's.
-   - c. The status message from the server's event stream (tool started and finished, session
-     idle), and permission events as the Allow / Deny buttons.
+   - c. Done: the status message from the server's event stream (tool started and finished,
+     session idle). Not yet: permission events as the Allow / Deny buttons.
 3. `--agent` flag and a menu question, `devbox approvals`, a smoke test with a real session (one PR).
 4. OpenCode 2.0: what changed against the pinned 1.19.5 (config, TUI commands, server API, plugin
    events), and the steps to support it.

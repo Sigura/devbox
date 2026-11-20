@@ -108,6 +108,22 @@ cat > "$T/ocs.ts" <<TS
 const calls: string[] = []
 let made = 0
 const tokens = { input: 1000, output: 5, reasoning: 0, cache: { read: 500, write: 0 } }
+// A turn as OpenCode 1.19.5 reports it: the prompt, a tool, a subagent's session going idle, the chat's own tool, the answer, idle.
+const part = (sessionID: string, messageID: string, p: object) => ({ type: 'message.part.updated', properties: { sessionID, part: { messageID, ...p } } })
+const tool = (callID: string, name: string, status: string, input: object) => part('ses_a', 'm2', { type: 'tool', tool: name, callID, state: { status, input } })
+const events = [
+  { type: 'server.connected', properties: {} },
+  { type: 'message.updated', properties: { sessionID: 'ses_a', info: { id: 'm1', role: 'user' } } },
+  part('ses_a', 'm1', { type: 'text', text: '<channel source="plugin:telegram:telegram" chat_id="42">\\nhi\\n</channel>' }),
+  { type: 'message.updated', properties: { sessionID: 'ses_a', info: { id: 'm2', role: 'assistant' } } },
+  tool('c1', 'bash', 'pending', {}), tool('c1', 'bash', 'running', { command: 'ls' }), tool('c1', 'bash', 'running', { command: 'ls' }), tool('c1', 'bash', 'completed', { command: 'ls' }),
+  tool('c2', 'edit', 'running', { filePath: '/p/a.ts' }), tool('c2', 'edit', 'completed', { filePath: '/p/a.ts' }), tool('c3', 'read', 'running', {}), tool('c3', 'read', 'error', {}),
+  { type: 'session.created', properties: { sessionID: 'ses_b', info: { id: 'ses_b', parentID: 'ses_a' } } },
+  { type: 'session.idle', properties: { sessionID: 'ses_b' } },
+  tool('c4', 'telegram_react', 'running', {}), tool('c4', 'telegram_react', 'completed', {}),
+  part('ses_a', 'm2', { type: 'text', text: 'All <done>.' }),
+  { type: 'session.idle', properties: { sessionID: 'ses_a' } },
+]
 const stub = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
   const u = new URL(req.url), body = req.method === 'POST' ? await req.text() : ''
   calls.push(\`\${req.method} \${u.pathname}\${u.search}\${body && body !== '{}' ? ' ' + body : ''}\`)
@@ -119,14 +135,18 @@ const stub = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
   if (at === 'GET /config/providers') return Response.json({ providers: [{ id: 'p', models: { m: { limit: { context: 10000 } }, n: {} } }], default: {} })
   if (at === 'GET /mcp') return Response.json({ gh: { status: 'connected' }, x: { status: 'failed', error: 'boom' } })
   if (at.endsWith('/prompt_async')) return new Response(null, { status: 204 })
+  if (at === 'GET /event') { calls.pop(); return new Response(events.splice(0).map(e => \`data: \${JSON.stringify(e)}\n\n\`).join(''), { headers: { 'content-type': 'text/event-stream' } }) }
   return Response.json(true)
 } })
 process.env.DEVBOX_OPENCODE_URL = \`http://127.0.0.1:\${stub.port}/\`
-const { init, channelSession, typePrompt, newSession, terminalCommand, costReport, resumeList, restart, opencodeHelp, SESSION_ID_RE } = await import('$ROOT/telegram/scripts/telegram-patch/chat-core.ts')
-init({} as any, { name: 'telegram', label: 'Telegram', stateDir: '$T', restartFile: '$T/restart' })
+const { init, channelSession, startBridge, typePrompt, newSession, terminalCommand, costReport, resumeList, restart, opencodeHelp, SESSION_ID_RE } = await import('$ROOT/telegram/scripts/telegram-patch/chat-core.ts')
+const io = { send: async (c: string, t: string) => { console.log('send', c, t); return 1 }, allowed: () => true, typing: () => {}, isTyping: () => true }
+init(io as any, { name: 'telegram', label: 'Telegram', stateDir: '$T', restartFile: '$T/restart' })
 const r = async (t: string, out?: any) => console.log(t.replace(/· \\d+h\\d+m ago · current/, '· current') + (out?.buttons ? ' ' + JSON.stringify(out.buttons) : ''))
 const sent = () => new Promise(f => setTimeout(f, 300))
-console.log('session', channelSession() != null, 'typed', typePrompt('hi', { chat_id: '42' })); await sent()
+const session = channelSession()!
+startBridge(session.pid, '$T/repo'); await sent()
+console.log('session', session != null, 'typed', typePrompt('hi', { chat_id: '42' })); await sent()
 await costReport(r); await terminalCommand('model', 'zz', r); await terminalCommand('model', 'n', r)
 typePrompt('again', { chat_id: '42' }); await sent()
 await terminalCommand('compact', '', r); await terminalCommand('compact', 'keep x', r)
@@ -136,8 +156,12 @@ console.log(SESSION_ID_RE.test('ses_e07a38eb3ffef6P0Hz6T8xfHoo'), SESSION_ID_RE.
 console.log(calls.join('\\n'))
 process.exit(0)
 TS
+git init -q "$T/repo" && git -C "$T/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 out="$(cd "$T" && env -u TMUX_PANE bash -c 'exec -a opencode bash -c "bun \"\$1\"; :" sh "$1"' sh "$T/ocs.ts" 2>&1)"
-eq "opencode server: messages and commands through its API" "$out" "$(cat <<'EOT'
+eq "opencode server: messages and commands through its API, the turn from its events" "$out" "$(cat <<'EOT'
+send 42 ✅ Done in 0:00 · 3 tools · 1 failed · 1 file edited
+No reply was sent to Telegram.
+<blockquote expandable><code>All &lt;done&gt;.</code></blockquote>
 session true typed true
 Context: 15% (1500 of 10000 tokens), p/m
 This session: 1000 input, 5 output, 500 cache read, 0 cache write tokens

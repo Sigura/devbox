@@ -186,7 +186,8 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
   starts this server as an ordinary MCP server (devbox `AGENT=opencode`). It has no channels, so the
   session registers without the `--channels` check. With its server (`DEVBOX_OPENCODE_URL`, which
   devbox sets for `opencode --port`), messages are posted to its session and `/restart`, `/new`,
-  `/resume`, `/compact`, `/model`, `/cost`, `/context` and `/mcp` are calls of its API: that is
+  `/resume`, `/compact`, `/model`, `/cost`, `/context` and `/mcp` are calls of its API, and its
+  event stream comes in as hook events for the status message: that is
   `opencode.ts`, a module beside `chat-core.ts` which only it imports and `tg-patch.sh` installs
   with it. Without the server its messages are typed prompts,
   `/new`, `/clear` and `/compact` type OpenCode's own `/new` and `/compact`; `/restart`, `/mcp`,

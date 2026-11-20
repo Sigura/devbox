@@ -164,8 +164,13 @@ function todoProgress(input: Record<string, unknown>): string | undefined {
   return `${done}/${todos.length}${what ? ` · ${oneLine(what, 60)}` : ''}`
 }
 
+function lastSentence(said: string): string | undefined {
+  return said ? oneLine(said.split(/(?<=[.!?:])\s+(?=\S)/).filter(Boolean).pop() ?? said, 120) : undefined
+}
+
 // The last thing Claude wrote this turn, from the transcript's tail: what it says it is doing.
 function lastSaid(): string | undefined {
+  if (cli === 'opencode') return lastSentence(oc.said()?.trim() ?? '')
   if (!hookSession) return undefined
   let text: string
   try {
@@ -190,7 +195,7 @@ function lastSaid(): string | undefined {
     if (entry.type === 'user' && typeof entry.message?.content === 'string') return undefined
     if (entry.type !== 'assistant' || !Array.isArray(entry.message?.content)) continue
     const said = entry.message.content.filter((c: any) => c.type === 'text').map((c: any) => c.text).join(' ').trim()
-    if (said) return oneLine(said.split(/(?<=[.!?:])\s+(?=\S)/).filter(Boolean).pop() ?? said, 120)
+    if (said) return lastSentence(said)
   }
   return undefined
 }
@@ -874,6 +879,18 @@ export function startBridge(claudePid: number, cwd: string): void {
   } catch (err) {
     log(`no change summaries, project isn't in a git repo: ${err}`)
   }
+  // OpenCode has no hooks: its server's events come as hook events (opencode.ts). It names the
+  // chat's own tools telegram_reply, where Claude Code has mcp__plugin_telegram_….
+  if (cli === 'opencode' && oc.available()) {
+    void oc.events(d => {
+      if (str(d.tool_name)?.startsWith(`${cfg.name}_`)) return
+      try {
+        onHook(d)
+      } catch (err) {
+        log(`event ${String(d.hook_event_name)} failed: ${err}`)
+      }
+    }, log)
+  }
   const server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -1082,7 +1099,7 @@ export function opencodeHelp(): string | undefined {
     '/mcp — the MCP servers\' state; those that failed are connected again',
     '/po TEXT — a model polishes the text; you send it, or the original, with a button',
     '',
-    'Not supported with OpenCode yet: the status message and approval buttons.',
+    'Not supported with OpenCode yet: approval buttons.',
   ].join('\n')
   return [
     'Messages you send here are typed into the OpenCode session of this topic; it answers with the reply tool.',

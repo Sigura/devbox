@@ -124,3 +124,82 @@ export async function mcp(): Promise<Record<string, string>> {
   }
   return Object.fromEntries(Object.entries(await status()).map(([name, s]) => [name, refused[name] ?? (s.error ? `${s.status}: ${s.error}` : s.status)]))
 }
+
+// The server's event stream as Claude Code's hook events, which chat-core.ts makes the status
+// message from: a tool part running or ended, a prompt, and the session idle again as Stop.
+// Subagents work in child sessions: their tools count, their idle isn't the turn's end.
+export type HookEvent = Record<string, unknown>
+const TOOLS: Record<string, string> = {
+  bash: 'Bash', edit: 'Edit', write: 'Write', read: 'Read', grep: 'Grep', glob: 'Glob',
+  todowrite: 'TodoWrite', webfetch: 'WebFetch', task: 'Task',
+}
+const ENDED: Record<string, string> = { completed: 'PostToolUse', error: 'PostToolUseFailure' }
+const children = new Set<string>()
+const roles = new Map<string, string>()
+const running = new Set<string>()
+let lastText: string | undefined
+
+// What the model wrote last in this turn.
+export function said(): string | undefined {
+  return lastText
+}
+
+function hookEvents(type: string, p: any): HookEvent[] {
+  if (type === 'session.created' || type === 'session.updated') {
+    if (p.info?.parentID) children.add(p.info.id)
+  } else if (type === 'message.updated') {
+    roles.set(p.info.id, p.info.role)
+  } else if (type === 'message.part.updated' && p.part.type === 'tool') {
+    const { callID, state } = p.part
+    const hook = state.status === 'running' ? (running.has(callID) ? undefined : 'PreToolUse') : ENDED[state.status]
+    if (!hook) return []
+    if (hook === 'PreToolUse') running.add(callID)
+    else running.delete(callID)
+    const input = state.input ?? {}
+    return [{
+      hook_event_name: hook, tool_name: TOOLS[p.part.tool] ?? p.part.tool, tool_use_id: callID,
+      tool_input: input.filePath ? { ...input, file_path: input.filePath } : input,
+    }]
+  } else if (type === 'message.part.updated' && p.part.type === 'text' && !children.has(p.sessionID)) {
+    if (roles.get(p.part.messageID) === 'user') {
+      lastText = undefined
+      return [{ hook_event_name: 'UserPromptSubmit', prompt: p.part.text }]
+    }
+    if (p.part.text?.trim()) lastText = p.part.text
+  } else if (type === 'session.error' && !children.has(p.sessionID)) {
+    return [{ hook_event_name: 'Notification', title: 'OpenCode', message: p.error?.data?.message ?? p.error?.name ?? 'error' }]
+  } else if (type === 'session.idle' && !children.has(p.sessionID)) {
+    roles.clear()
+    running.clear()
+    return [{ hook_event_name: 'Stop', last_assistant_message: lastText }]
+  }
+  return []
+}
+
+const RECONNECT_MS = 3000
+
+// Never returns: the stream ends when OpenCode restarts its server, and is opened again.
+export async function events(on: (e: HookEvent) => void, log: (msg: string) => void): Promise<void> {
+  for (;;) {
+    try {
+      const res = await fetch(base + '/event')
+      if (!res.ok || !res.body) throw new Error(`${res.status}`)
+      const decoder = new TextDecoder()
+      let buffered = ''
+      for await (const chunk of res.body) {
+        buffered += decoder.decode(chunk, { stream: true })
+        const frames = buffered.split('\n\n')
+        buffered = frames.pop()!
+        for (const frame of frames) {
+          const data = frame.split('\n').filter(l => l.startsWith('data:')).map(l => l.slice(5)).join('\n')
+          if (!data) continue
+          const e = JSON.parse(data)
+          for (const hook of hookEvents(e.type, e.properties ?? {})) on(hook)
+        }
+      }
+    } catch (err) {
+      log(`OpenCode's event stream: ${err}`)
+    }
+    await new Promise(r => setTimeout(r, RECONNECT_MS))
+  }
+}
