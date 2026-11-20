@@ -11,6 +11,7 @@ import { readFileSync, writeFileSync, readdirSync, rmSync, statSync, realpathSyn
 import { homedir, hostname, tmpdir } from 'os'
 import { execFileSync, spawnSync } from 'child_process'
 import { join } from 'path'
+import * as oc from './opencode.ts'
 
 export type MsgId = number | string
 // data comes back to the server when the button is pressed: `ask:<id>:<action>`, `resume:<session id>`.
@@ -817,6 +818,13 @@ export function askButton(id: string, action: string): void {
 // False when Claude Code takes channel notifications, which is then how the message goes.
 export function typePrompt(content: string, meta: Record<string, string>): boolean {
   if (!checkChannelsRefused()) return false
+  if (cli === 'opencode' && oc.available()) {
+    oc.deliver(typedPrompt(content, meta)).catch(err => {
+      log(`delivering a message to OpenCode failed: ${err}`)
+      if (meta.chat_id) send(meta.chat_id, `⚠️ OpenCode didn't take the message: ${escapeHtml(String(err))}`, 'delivery failure')
+    })
+    return true
+  }
   typedQueue.push(typedPrompt(content, meta))
   flushTyped()
   return true
@@ -841,9 +849,10 @@ export function channelSession(): { pid: number; cwd: string } | undefined {
     return
   }
   if (cli === 'opencode') {
-    // OpenCode has no channels: messages are typed into its pane, like the typed prompts above.
-    if (!process.env.TMUX_PANE) {
-      log('opencode runs outside tmux, not receiving messages')
+    // OpenCode has no channels: messages go to its server (opencode.ts), or are typed into its
+    // pane like the typed prompts above.
+    if (!oc.available() && !process.env.TMUX_PANE) {
+      log('opencode runs without its server and outside tmux, not receiving messages')
       return
     }
     channelsRefused = true
@@ -1000,7 +1009,18 @@ export function sessionStatus(): string[] {
 // mode to --continue / --resume <session_id> when relaunching.
 export async function restart(chat_id: string, mode: 'fresh' | 'continue' | 'resume', sessionId: string | undefined, reply: Reply, command = 'restart'): Promise<void> {
   if (cli === 'opencode') {
-    await reply(opencodeNo(command)!)
+    if (!oc.available()) await reply(opencodeNo(command)!)
+    else await served(`/${command}`, reply, async () => {
+      if (command === 'mcp') {
+        const servers = Object.entries(await oc.mcp()).map(([name, state]) => `${name}: ${state}`)
+        await reply(servers.length ? `OpenCode's MCP servers:\n${servers.join('\n')}` : 'OpenCode has no MCP servers.')
+      } else if (mode === 'resume') await reply(`Switched to the session "${await oc.resumeSession(sessionId!)}".`)
+      else if (mode === 'continue') await reply('OpenCode keeps running, and its conversation with it: nothing to restart. /restart starts a fresh session.')
+      else {
+        await oc.newSession()
+        await reply('Started a fresh OpenCode session.')
+      }
+    })
     return
   }
   if (!process.env.TG_CLAUDE_WRAPPER) {
@@ -1021,8 +1041,17 @@ export async function restart(chat_id: string, mode: 'fresh' | 'continue' | 'res
   process.kill(claudePid, 'SIGTERM')
 }
 
-// OpenCode's TUI has /new and /compact of its own, typed into its pane. What comes from Claude's
-// wrapper, hooks or transcripts has no counterpart yet: those commands say so, and what to do instead.
+// With OpenCode's server the commands are calls of its API (opencode.ts). Without it, its TUI has
+// /new and /compact of its own, typed into its pane, and what comes from Claude's wrapper, hooks or
+// transcripts has no counterpart: those commands say so, and what to do instead.
+async function served(what: string, reply: Reply, run: () => Promise<void>): Promise<void> {
+  try {
+    await run()
+  } catch (err) {
+    await reply(`${what} failed: ${err}`)
+  }
+}
+
 const OPENCODE_TOKENS = 'Its terminal shows the tokens and the context % (devbox attach); opencode stats sums up the cost.'
 const OPENCODE_INSTEAD: Record<string, string> = {
   restart: 'Run devbox restart on the host; /new starts a fresh session.',
@@ -1040,6 +1069,21 @@ export function opencodeNo(command: string): string | undefined {
 
 export function opencodeHelp(): string | undefined {
   if (cli !== 'opencode') return undefined
+  if (oc.available()) return [
+    'Messages you send here go to the OpenCode session of this topic; it answers with the reply tool.',
+    '',
+    '/help — this message',
+    '/status — pairing state',
+    '/restart, /new, /clear — a fresh session',
+    '/resume — pick a recent session of this project to switch to',
+    '/compact — compact the conversation',
+    '/model NAME — the model for messages sent from here (provider/model)',
+    '/cost, /context — cost, tokens and context use of this session',
+    '/mcp — the MCP servers\' state; those that failed are connected again',
+    '/po TEXT — a model polishes the text; you send it, or the original, with a button',
+    '',
+    'Not supported with OpenCode yet: the status message and approval buttons.',
+  ].join('\n')
   return [
     'Messages you send here are typed into the OpenCode session of this topic; it answers with the reply tool.',
     '',
@@ -1064,7 +1108,7 @@ async function opencodeCommand(typed: string, reply: Reply): Promise<void> {
 }
 
 export async function newSession(chat_id: string, reply: Reply): Promise<void> {
-  if (cli === 'opencode') await opencodeCommand('/new', reply)
+  if (cli === 'opencode' && !oc.available()) await opencodeCommand('/new', reply)
   else await restart(chat_id, 'fresh', undefined, reply)
 }
 
@@ -1086,9 +1130,17 @@ function paneText(): string {
 export async function terminalCommand(name: string, text: string, reply: Reply): Promise<void> {
   const spec = TERMINAL_COMMANDS[name]!
   if (cli === 'opencode') {
-    if (name !== 'compact') await reply(opencodeNo(name)!)
-    else if (text.trim()) await reply('OpenCode\'s /compact takes no instructions.')
-    else await opencodeCommand('/compact', reply)
+    const arg = text.trim()
+    if (name === 'compact' && arg) await reply('OpenCode\'s /compact takes no instructions.')
+    else if (!oc.available()) await (name === 'compact' ? opencodeCommand('/compact', reply) : reply(opencodeNo(name)!))
+    else if (name === 'compact') await served('/compact', reply, async () => {
+      await reply('Compacting the OpenCode session…')
+      await reply(await oc.compact() ? 'Compacted.' : 'Nothing to compact: the session has no answer yet.')
+    })
+    else await served(`/${name}`, reply, async () => {
+      const { set, known } = await oc.setModel(arg)
+      await reply(set ? `Messages from here now go to ${set}.` : `${arg ? `No single model is named ${arg}. ` : ''}/model NAME, one of: ${known.join(', ')}`)
+    })
     return
   }
   if (!process.env.TMUX_PANE) {
@@ -1155,7 +1207,21 @@ function sessionTokens(transcript: string): { input: number; output: number; cac
 
 export async function costReport(reply: Reply, command = 'cost'): Promise<void> {
   if (cli === 'opencode') {
-    await reply(opencodeNo(command)!)
+    if (!oc.available()) await reply(opencodeNo(command)!)
+    else await served(`/${command}`, reply, async () => {
+      const u = await oc.usage()
+      if (!u) {
+        await reply('No OpenCode session yet.')
+        return
+      }
+      const t = u.tokens
+      await reply([
+        u.context == null ? 'Context: nothing yet'
+          : `Context: ${u.limit ? `${Math.round(100 * u.context / u.limit)}% (${u.context} of ${u.limit} tokens)` : `${u.context} tokens`}, ${u.model}`,
+        ...(t ? [`This session: ${t.input} input, ${t.output} output, ${t.cache.read} cache read, ${t.cache.write} cache write tokens`] : []),
+        `Cost: $${u.cost.toFixed(2)}`,
+      ].join('\n'))
+    })
     return
   }
   if (!hookSession) {
@@ -1176,7 +1242,8 @@ export async function costReport(reply: Reply, command = 'cost'): Promise<void> 
 }
 
 const RESUME_LIST = 8
-export const SESSION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+// Claude Code's session ids, and OpenCode's (ses_…).
+export const SESSION_ID_RE = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|ses_[0-9A-Za-z]{1,40})$/
 
 // Claude Code appends ai-title and last-prompt rows as the session goes on; the last of each wins.
 function sessionLabels(transcript: string): { title?: string; prompt?: string } {
@@ -1190,7 +1257,14 @@ function sessionLabels(transcript: string): { title?: string; prompt?: string } 
 
 export async function resumeList(reply: Reply): Promise<void> {
   if (cli === 'opencode') {
-    await reply(opencodeNo('resume')!)
+    if (!oc.available()) await reply(opencodeNo('resume')!)
+    else await served('/resume', reply, async () => {
+      const list = await oc.sessions(RESUME_LIST)
+      const now = Date.now()
+      const buttons: Button[][] = list.flatMap((s, i) => s.current ? [] : [[{ label: `${i + 1}. ${oneLine(s.title, 40)}`, data: `resume:${s.id}` }]])
+      const lines = list.map((s, i) => `${i + 1}. <b>${escapeHtml(s.title)}</b> · ${ago(now - s.updated)} ago${s.current ? ' · current' : ''}`)
+      await reply(list.length ? `Recent OpenCode sessions of this project:\n\n${lines.join('\n')}` : 'No OpenCode sessions in this project yet.', { html: true, buttons })
+    })
     return
   }
   const pid = findClaudePid()

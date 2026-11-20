@@ -4,7 +4,8 @@ talks to any provider itself: Anthropic with an API key, OpenAI, DeepSeek, Ollam
 OpenAI-compatible server. A project's container can run it instead of Claude Code.
 
 Status: **step 1 is built** (the agent in the terminal and VS Code); **Telegram is partly there**
-(messages in and replies out, [below](#telegram-today)). Config
+(messages, replies and the commands through OpenCode's server, [below](#telegram-today); the status
+message and approval buttons not yet). Config
 keys and the server API below were checked against OpenCode's docs for 1.19.5, the version the image
 pins. A real session with a model hasn't been tried by the tests.
 
@@ -138,20 +139,35 @@ With Telegram set up (`devbox tg check`), an OpenCode container gets its topic l
 - `devbox up` starts the daemon and names the plugin's folder (`DEVBOX_TG_PLUGIN`); the generated
   config starts the plugin's server as the MCP server `telegram`, so OpenCode has `reply`, `react`
   and `edit_message`.
-- OpenCode has no channels: the server finds `opencode` as its parent and types each message into
-  its tmux pane, as it does for Claude when channels are refused
-  ([typed prompts](../telegram/README.md#channels-blocked-typed-prompts)). A line in the rules
-  tells the model to answer such a prompt with the reply tool.
-- `/new` (and `/clear`) and `/compact` type OpenCode's own `/new` and `/compact` into its pane
-  (`/compact` without instructions: OpenCode's takes none). `/help` lists what works.
-- Missing, since they come from Claude's hooks, transcripts or wrapper: the status message and
-  change list, approval buttons, `/restart`, `/mcp`, `/resume`, `/model`, `/cost`, `/context`. The
-  commands answer that they aren't supported yet and what to do instead (`devbox restart`, or
-  `/sessions` and `/models` in the terminal). Steps 2a and 2 of the plan cover these.
+- OpenCode has no channels. `session.sh` runs its TUI as `opencode --port 4096`, which serves its
+  HTTP API on `127.0.0.1` of the container, and names the address in `DEVBOX_OPENCODE_URL`. The
+  plugin's server finds `opencode` as its parent and posts each message to the session
+  (`/session/:id/prompt_async`), after moving the TUI to it (`/tui/select-session`), so the terminal
+  shows the same conversation. A line in the rules tells the model to answer such a prompt with
+  the reply tool.
+- Which session: the API doesn't say which one the TUI shows. The plugin keeps its own: the one
+  given by `devbox up --resume`/`--continue`, else a new one at the first message; a session
+  someone has worked in at the terminal since then takes over.
+- The commands are calls of the API:
 
-Checked with OpenCode 1.19.5 in a container: MCP servers inherit its environment (`TMUX_PANE`),
-its process is named `opencode`, and its TUI takes a bracketed paste followed by Enter as one
-prompt. Not checked yet: a whole exchange with a real bot and model.
+  | Command | With OpenCode |
+  |---|---|
+  | `/restart`, `/new`, `/clear` | a new session, shown in the TUI (`/restart continue` has nothing to restart) |
+  | `/resume` | the project's recent sessions as buttons; one tap switches to it |
+  | `/compact` | the session's summary (`/session/:id/summarize`); it takes no instructions |
+  | `/model NAME` | the model for messages sent from Telegram (`provider/model`, or the model's name when one provider has it); the TUI keeps its own choice. Without a match it lists the names |
+  | `/cost`, `/context` | the session's cost and tokens, and the context % from the model's limit |
+  | `/mcp` | each MCP server's state, after one try to connect those that failed |
+- Missing, since they come from Claude's hooks: the status message and change list, and approval
+  buttons. Step 2 of the plan covers these.
+- Without the server (an `opencode` started by hand in `devbox sh`, without `DEVBOX_OPENCODE_URL`),
+  messages are typed into its tmux pane as for Claude when channels are refused
+  ([typed prompts](../telegram/README.md#channels-blocked-typed-prompts)); `/new` and `/compact`
+  are typed too, and the other commands answer that they aren't supported.
+
+Checked with OpenCode 1.19.5 in a container: MCP servers inherit its environment, its process is
+named `opencode`, `opencode --port` serves the API beside the TUI, and a message posted to a session
+shows in the TUI once it is moved there. Not checked yet: a whole exchange with a real bot.
 
 ## Why
 - **Open source, any model:** a local model needs no gateway (compare [llm.md](llm.md), where
@@ -176,9 +192,8 @@ prompt. Not checked yet: a whole exchange with a real bot and model.
 | `npm install -g @anthropic-ai/claude-code` in the image | `opencode-ai` in the same image, pinned (`OPENCODE_VERSION`) |
 
 ## The adapter layer
-**1. Launch** (built): `opencode-config.sh` and a branch in `session.sh`. For Telegram it will also
-need `opencode serve` on `127.0.0.1` inside the container (only the container reaches it), and a
-restart loop for `/restart` and `/new`.
+**1. Launch** (built): `opencode-config.sh` and a branch in `session.sh`, which runs the TUI with
+its server (`opencode --port 4096`, on `127.0.0.1` inside the container: only the container reaches it).
 
 **2. Telegram: the "proxy".** Claude Code pushes chat messages into a session with
 `notifications/claude/channel`. With OpenCode, our plugin delivers through the server API
@@ -194,8 +209,9 @@ instead:
 | context %, last line | session info from the API |
 
 The plugin code splits along one seam, **delivery**: `channel` (Claude Code), `typed` (any TUI
-through tmux) or `opencode` (the server API). Keep that in its own file next to `ours.ts`, so the
-patch of the official plugin stays minimal (an invariant).
+through tmux) or `opencode` (the server API). That one is in its own file, `opencode.ts`, which
+`chat-core.ts` calls: `ours.ts`, the patch of the official plugin, has nothing of it (an invariant).
+Built: delivery and the commands. Not yet: the status message and the permission relay from the event stream.
 
 **3. devbox commands:**
 - `devbox inspect` reads `opencode.json`: instructions, MCP servers, model, permissions.
@@ -235,18 +251,16 @@ Rating: 🔴 high (risky, decides success), 🟠 medium (real work, known path),
 
 ## Plan
 1. Done: `AGENT=opencode`, config, launch, login, `inspect`, `doctor`.
-2. Telegram commands without the server API:
-   - a. `/restart`, `/mcp`, `/resume`: a relaunch loop around `opencode` in `session.sh` (as
-     `tg-claude.sh` is for Claude) with `--continue` / `--session ID`, and its session list for the
-     buttons. `/cost`, `/context` from OpenCode's session data. `/model NAME` by a relaunch with `--model`.
+2. Telegram through the server API:
+   - a. Done: messages go to the session through the API of `opencode --port`, and `/restart`,
+     `/new`, `/resume`, `/compact`, `/model`, `/cost`, `/context` and `/mcp` are calls of it.
    - b. Feature request, for Claude Code and OpenCode alike: a restart with a handoff. The agent writes
      a handoff prompt (state, decisions, next steps), the session restarts fresh and gets that prompt
      as its first message. Asked for with a command or a button on the context warning. Its place is
      `chat-core.ts`, beside `restart` and the context warning: it needs the restart file and typed
      prompts, nothing of Telegram's.
-
-   Then Telegram through the server API and events (one PR): run `opencode serve` on `127.0.0.1` and
-   `opencode attach` in tmux, so the plugin and the TUI share sessions.
+   - c. The status message from the server's event stream (tool started and finished, session
+     idle), and permission events as the Allow / Deny buttons.
 3. `--agent` flag and a menu question, `devbox approvals`, a smoke test with a real session (one PR).
 4. OpenCode 2.0: what changed against the pinned 1.19.5 (config, TUI commands, server API, plugin
    events), and the steps to support it.

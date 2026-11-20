@@ -102,6 +102,92 @@ OpenCode's /compact takes no instructions.
 /mcp isn't supported with OpenCode yet. Run devbox restart on the host: OpenCode connects its MCP servers at start.
 /login isn't supported with OpenCode yet. It is a command of Claude Code. Messages you send here are typed into the OpenCode session of this topic; it answers with the reply tool."
 else echo "  skip typed prompts (no tmux)"; fi
+# OpenCode with its server (DEVBOX_OPENCODE_URL, session.sh): messages and commands are calls of its API.
+# A stub of the server records them; nothing is typed, so no pane is needed.
+cat > "$T/ocs.ts" <<TS
+const calls: string[] = []
+let made = 0
+const tokens = { input: 1000, output: 5, reasoning: 0, cache: { read: 500, write: 0 } }
+const stub = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
+  const u = new URL(req.url), body = req.method === 'POST' ? await req.text() : ''
+  calls.push(\`\${req.method} \${u.pathname}\${u.search}\${body && body !== '{}' ? ' ' + body : ''}\`)
+  const at = \`\${req.method} \${u.pathname}\`
+  if (at === 'GET /session') return Response.json(made ? [{ id: 'ses_' + made, title: 'Latest', time: { created: 1, updated: 1 } }, { id: 'ses_0', title: 'Older <b>', time: { created: 1, updated: Date.now() - 7200_000 } }] : [])
+  if (at === 'POST /session') return Response.json({ id: 'ses_' + ++made, time: { created: 1, updated: 1 } })
+  if (/^GET .session.ses_\\w+\$/.test(at)) return Response.json({ id: u.pathname.slice(9), title: 'First', cost: 0.5, tokens, time: { created: 1, updated: 1 } })
+  if (at.endsWith('/message')) return Response.json([{ info: { role: 'user' } }, { info: { role: 'assistant', providerID: 'p', modelID: 'm', tokens } }])
+  if (at === 'GET /config/providers') return Response.json({ providers: [{ id: 'p', models: { m: { limit: { context: 10000 } }, n: {} } }], default: {} })
+  if (at === 'GET /mcp') return Response.json({ gh: { status: 'connected' }, x: { status: 'failed', error: 'boom' } })
+  if (at.endsWith('/prompt_async')) return new Response(null, { status: 204 })
+  return Response.json(true)
+} })
+process.env.DEVBOX_OPENCODE_URL = \`http://127.0.0.1:\${stub.port}/\`
+const { init, channelSession, typePrompt, newSession, terminalCommand, costReport, resumeList, restart, opencodeHelp, SESSION_ID_RE } = await import('$ROOT/telegram/scripts/telegram-patch/chat-core.ts')
+init({} as any, { name: 'telegram', label: 'Telegram', stateDir: '$T', restartFile: '$T/restart' })
+const r = async (t: string, out?: any) => console.log(t.replace(/· \\d+h\\d+m ago · current/, '· current') + (out?.buttons ? ' ' + JSON.stringify(out.buttons) : ''))
+const sent = () => new Promise(f => setTimeout(f, 300))
+console.log('session', channelSession() != null, 'typed', typePrompt('hi', { chat_id: '42' })); await sent()
+await costReport(r); await terminalCommand('model', 'zz', r); await terminalCommand('model', 'n', r)
+typePrompt('again', { chat_id: '42' }); await sent()
+await terminalCommand('compact', '', r); await terminalCommand('compact', 'keep x', r)
+await restart('42', 'fresh', undefined, r); await newSession('42', r); await resumeList(r)
+await restart('42', 'resume', 'ses_1', r); await restart('42', 'continue', undefined, r); await restart('42', 'continue', undefined, r, 'mcp')
+console.log(SESSION_ID_RE.test('ses_e07a38eb3ffef6P0Hz6T8xfHoo'), SESSION_ID_RE.test('ses_x;rm'), opencodeHelp()!.split('\\n')[0])
+console.log(calls.join('\\n'))
+process.exit(0)
+TS
+out="$(cd "$T" && env -u TMUX_PANE bash -c 'exec -a opencode bash -c "bun \"\$1\"; :" sh "$1"' sh "$T/ocs.ts" 2>&1)"
+eq "opencode server: messages and commands through its API" "$out" "$(cat <<'EOT'
+session true typed true
+Context: 15% (1500 of 10000 tokens), p/m
+This session: 1000 input, 5 output, 500 cache read, 0 cache write tokens
+Cost: $0.50
+No single model is named zz. /model NAME, one of: p/m, p/n
+Messages from here now go to p/n.
+Compacting the OpenCode session…
+Compacted.
+OpenCode's /compact takes no instructions.
+Started a fresh OpenCode session.
+Started a fresh OpenCode session.
+Recent OpenCode sessions of this project:
+
+1. <b>Latest</b> · current
+2. <b>Older &lt;b&gt;</b> · 2h0m ago [[{"label":"2. Older <b>","data":"resume:ses_0"}]]
+Switched to the session "First".
+OpenCode keeps running, and its conversation with it: nothing to restart. /restart starts a fresh session.
+OpenCode's MCP servers:
+gh: connected
+x: failed: boom
+true false Messages you send here go to the OpenCode session of this topic; it answers with the reply tool.
+GET /session?roots=true&limit=1
+POST /session
+POST /tui/select-session {"sessionID":"ses_1"}
+POST /session/ses_1/prompt_async {"parts":[{"type":"text","text":"<channel source=\"plugin:telegram:telegram\" chat_id=\"42\">\nhi\n</channel>"}]}
+GET /session?roots=true&limit=1
+GET /session/ses_1
+GET /session/ses_1/message
+GET /config/providers
+GET /config/providers
+GET /config/providers
+GET /session?roots=true&limit=1
+POST /tui/select-session {"sessionID":"ses_1"}
+POST /session/ses_1/prompt_async {"parts":[{"type":"text","text":"<channel source=\"plugin:telegram:telegram\" chat_id=\"42\">\nagain\n</channel>"}],"model":{"providerID":"p","modelID":"n"}}
+GET /session?roots=true&limit=1
+GET /session/ses_1/message
+POST /session/ses_1/summarize {"providerID":"p","modelID":"n"}
+POST /session
+POST /tui/select-session {"sessionID":"ses_2"}
+POST /session
+POST /tui/select-session {"sessionID":"ses_3"}
+GET /session?roots=true&limit=1
+GET /session?roots=true&limit=8
+GET /session/ses_1
+POST /tui/select-session {"sessionID":"ses_1"}
+GET /mcp
+POST /mcp/x/connect
+GET /mcp
+EOT
+)"
 # /po: code, links and paths reach the model as placeholders and come back as written, list markers
 # stay, an answer that lost a placeholder is refused, and the preview's buttons give the text to send.
 cat > "$T/po.ts" <<TS

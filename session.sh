@@ -60,12 +60,14 @@ fi
 
 # AGENT=opencode: OpenCode in window 0 instead of Claude Code, configured by devbox-opencode-config.
 if [ "${DEVBOX_AGENT:-claude}" = opencode ]; then
-  # Telegram messages are typed into OpenCode's pane (chat-core.ts); Claude Code learns this from its channels.
+  # Telegram messages go to OpenCode's server (opencode.ts), which the TUI runs on this port: only
+  # the container reaches it. Claude Code learns where a message comes from by its channels.
   [ "${TG_DAEMON_EXTERNAL:-}" != 1 ] || [ -z "${DEVBOX_TG_PLUGIN:-}" ] \
     || echo '- A prompt inside <channel source="plugin:telegram:telegram" chat_id="..."> comes from the user'"'"'s Telegram chat, and they read only Telegram: answer with the telegram reply tool, passing chat_id back.' >> "$rules"
   OPENCODE_CONFIG_CONTENT="$(DEVBOX_RULES="$([ -s "$rules" ] && echo "$rules" || echo none)" devbox-opencode-config)"; export OPENCODE_CONFIG_CONTENT
-  oc=()
-  case "${DEVBOX_RESUME:-}" in --continue) oc=(--continue) ;; --resume\ *) oc=(--session "${DEVBOX_RESUME#--resume }") ;; esac
+  export DEVBOX_OPENCODE_URL=http://127.0.0.1:4096
+  oc=(--port 4096)
+  case "${DEVBOX_RESUME:-}" in --continue) oc+=(--continue) ;; --resume\ *) oc+=(--session "${DEVBOX_RESUME#--resume }") ;; esac
   tmux new-session -d -s claude -n opencode -c "$DEVBOX_PROJECT" bash -c \
     "${pre}opencode $(printf '%q ' "${oc[@]}"); echo 'opencode stopped; this is a shell'; exec $(printf '%q' "$SHELL") -l"
   while tmux has-session -t claude 2>/dev/null; do sleep 10; done

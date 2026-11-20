@@ -15,14 +15,14 @@ installed() {   # installed() VERSION: the plugin record and its cache folder
 }
 printf 'a\nb\nc\nd\ne\nf\ng\n' > "$K/base.ts"; echo 1.0 > "$K/base.version"
 printf 'a\nB2\nc\nd\ne\nf\ng\n' > "$K/ours.ts"   # devbox's newer patch
-echo core1 > "$K/chat-core.ts"
+echo core1 > "$K/chat-core.ts"; echo oc1 > "$K/opencode.ts"
 
 # Same version, the installed file is our earlier patch (same line changed): ours replaces it.
 installed 1.0; printf 'a\nB1\nc\nd\ne\nf\ng\n' > "$P/cache/telegram/1.0/server.ts"
 bash "$PATCH" apply 2>"$T/a.log" && ok "same version: applied" || fail "same version: $(cat "$T/a.log")"
 eq "same version: ours installed" "$(cat "$P/cache/telegram/1.0/server.ts")" "$(cat "$K/ours.ts")"
 [ ! -f "$K/merged.ts" ] && ok "same version: no conflict file" || fail "same version: no conflict file"
-eq "same version: module beside server.ts" "$(cat "$P/cache/telegram/1.0/chat-core.ts")" core1
+eq "same version: modules beside server.ts" "$(cat "$P/cache/telegram/1.0/chat-core.ts" "$P/cache/telegram/1.0/opencode.ts" | paste -sd' ')" "core1 oc1"
 bash "$PATCH" check 2>/dev/null && ok "check: up to date" || fail "check: up to date"
 
 # A newer module alone: check sees it, apply copies it and leaves server.ts.

@@ -7,7 +7,7 @@ that project's Claude session. The official plugin's `server.ts` is patched
 connect to the daemon, and the hooks in `hooks/telegram_bridge.py` forward tool events and
 questions to Telegram.
 
-The patch is two files. `ours.ts` replaces `server.ts` and holds what is Telegram's: access, topics,
+The patch is two files and a module of the second (`opencode.ts`, [OpenCode's server](#what-ourts-changes)). `ours.ts` replaces `server.ts` and holds what is Telegram's: access, topics,
 the daemon client, the tools, the permission relay and the bot commands. `chat-core.ts` is installed
 beside it and holds what doesn't depend on the chat: the hook bridge, the status message, the change
 list, questions, typed prompts, terminal commands, `/restart` and `/resume`, sessions and context
@@ -184,7 +184,11 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
   Claude's tmux pane instead of sent as `notifications/claude/channel` ([above](#channels-blocked-typed-prompts)).
 - **OpenCode as the parent** (`chat-core.ts`): the CLI among the ancestors may be `opencode`, which
   starts this server as an ordinary MCP server (devbox `AGENT=opencode`). It has no channels, so the
-  session registers without the `--channels` check and its messages are always typed prompts.
+  session registers without the `--channels` check. With its server (`DEVBOX_OPENCODE_URL`, which
+  devbox sets for `opencode --port`), messages are posted to its session and `/restart`, `/new`,
+  `/resume`, `/compact`, `/model`, `/cost`, `/context` and `/mcp` are calls of its API: that is
+  `opencode.ts`, a module beside `chat-core.ts` which only it imports and `tg-patch.sh` installs
+  with it. Without the server its messages are typed prompts,
   `/new`, `/clear` and `/compact` type OpenCode's own `/new` and `/compact`; `/restart`, `/mcp`,
   `/resume`, `/model`, `/cost`, `/context` and the terminal-only ones answer that they aren't
   supported with OpenCode yet and what to do instead; `/help` lists what works (`ours.ts`: `/new`

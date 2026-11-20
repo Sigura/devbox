@@ -133,7 +133,7 @@ DeepSeek's API itself; no Claude login is used. Your code goes to DeepSeek: not 
    ```
 3. `devbox up` (or `devbox restart` when the container exists), then `devbox attach`.
 
-Telegram with OpenCode: messages and replies work, the status message and `/restart` don't yet. Details: [OpenCode](docs/opencode.md#telegram-today).
+Telegram with OpenCode: messages, replies and the commands (`/new`, `/resume`, `/model`, `/cost`, …) work, the status message and approval buttons don't yet. Details: [OpenCode](docs/opencode.md#telegram-today).
 
 ### OpenCode with llm_coder (models on this machine's GPUs)
 [llm_coder](https://github.com/Sigura/llm_coder) serves open coding models (llama.cpp,

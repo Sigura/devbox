@@ -2,8 +2,8 @@
 # Keeps local server.ts changes across telegram plugin updates.
 #   save   record the installed server.ts as ours and the matching upstream as base
 #   check  exit 0 if the installed plugin has our changes, 1 if not
-#   apply  3-way merge ours into the installed server.ts (git merge-file), and copy chat-core.ts,
-#          the module ours imports, beside it (ours alone has no upstream to merge with)
+#   apply  3-way merge ours into the installed server.ts (git merge-file), and copy the modules
+#          ours imports (chat-core.ts, opencode.ts) beside it (ours alone has no upstream to merge with)
 #   hook   SessionStart: apply when clean, otherwise tell the user
 set -euo pipefail
 shopt -s inherit_errexit
@@ -13,7 +13,7 @@ PLUGINS="$CONFIG_DIR/plugins"
 UPSTREAM="$PLUGINS/marketplaces/claude-plugins-official/external_plugins/telegram"
 KEEP="$CONFIG_DIR/scripts/telegram-patch"
 OURS="$KEEP/ours.ts"
-CORE="$KEEP/chat-core.ts"
+MODULES=(chat-core.ts opencode.ts)
 BASE="$KEEP/base.ts"
 BASE_VERSION="$KEEP/base.version"
 
@@ -31,7 +31,6 @@ print(p["version"], p["installPath"])
 INSTALL_VERSION="${record%% *}"
 INSTALL_PATH="${record#* }"
 INSTALLED="$INSTALL_PATH/server.ts"
-INSTALLED_CORE="$INSTALL_PATH/chat-core.ts"
 [ -f "$INSTALLED" ] || fail "$INSTALLED missing"
 
 upstream_version() {
@@ -62,24 +61,33 @@ save() {
 
 saved() {
   [ -f "$OURS" ] && [ -f "$BASE" ] || fail "nothing saved yet, run: $0 save"
-  [ -f "$CORE" ] || fail "$CORE missing (ours.ts imports it): devbox tg setup"
-  merged_or_fail "$OURS" "$CORE"
+  local m
+  for m in "${MODULES[@]}"; do
+    [ -f "$KEEP/$m" ] || fail "$KEEP/$m missing (ours.ts imports it): devbox tg setup"
+  done
+  merged_or_fail "$OURS" "${MODULES[@]/#/$KEEP/}"
 }
 
 check() {
   saved
-  cmp -s "$INSTALLED" "$OURS" && cmp -s "$INSTALLED_CORE" "$CORE"
+  local m
+  cmp -s "$INSTALLED" "$OURS" || return 1
+  for m in "${MODULES[@]}"; do
+    cmp -s "$INSTALL_PATH/$m" "$KEEP/$m" || return 1
+  done
 }
 
 # Prints the conflict count; 0 means the installed plugin now has our changes.
 apply() {
   saved
-  local conflicts
+  local conflicts m
   conflicts="$(apply_server)"
-  if [ "$conflicts" -eq 0 ] && ! cmp -s "$INSTALLED_CORE" "$CORE"; then
-    step "copying chat-core.ts beside server.ts"
-    cp "$CORE" "$INSTALLED_CORE"
-  fi
+  for m in "${MODULES[@]}"; do
+    if [ "$conflicts" -eq 0 ] && ! cmp -s "$INSTALL_PATH/$m" "$KEEP/$m"; then
+      step "copying $m beside server.ts"
+      cp "$KEEP/$m" "$INSTALL_PATH/$m"
+    fi
+  done
   echo "$conflicts"
 }
 
