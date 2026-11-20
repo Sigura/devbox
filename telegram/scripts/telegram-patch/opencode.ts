@@ -202,8 +202,13 @@ export async function events(on: (e: HookEvent) => void, log: (msg: string) => v
         for (const frame of frames) {
           const data = frame.split('\n').filter(l => l.startsWith('data:')).map(l => l.slice(5)).join('\n')
           if (!data) continue
-          const e = JSON.parse(data)
-          for (const hook of hookEvents(e.type, e.properties ?? {})) on(hook)
+          // An event of a shape we don't know is skipped: the stream and the events after it stay.
+          try {
+            const e = JSON.parse(data)
+            for (const hook of hookEvents(e.type, e.properties ?? {})) on(hook)
+          } catch (err) {
+            log(`OpenCode event skipped: ${err}`)
+          }
         }
       }
     } catch (err) {

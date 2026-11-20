@@ -88,9 +88,9 @@ sed -i '/^RO_MOUNTS=/d; /^RW_MOUNTS=/d' .devbox.conf
 # ~/.claude as the project: mounted once, as the host's home, whatever CLAUDE_HOME says.
 (cd "$HOME/.claude" && printf 'GPUS=none\nROLE=none\nCLAUDE_HOME=devbox\n' > .devbox.conf && : > "$STUB_LOG" && "$DEVBOX" up >/dev/null 2>&1) || fail "up in ~/.claude"
 prj="$(grep -- '--name claude ' "$STUB_LOG")"
-has "~/.claude as the project: mounted" "$prj" "-v $HOME/.claude:$HOME/.claude "
-eq "~/.claude as the project: no duplicate mount targets" "$(grep -o -- '-v [^ ]*' <<<"$prj" | awk -F: '{print $2}' | sort | uniq -d)" ""
-has "~/.claude as the project: settings stay read-only" "$prj" "-v $HOME/.claude/settings.json:$HOME/.claude/settings.json:ro"
+has "the Claude folder as the project: mounted" "$prj" "-v $HOME/.claude:$HOME/.claude "
+eq "the Claude folder as the project: no duplicate mount targets" "$(grep -o -- '-v [^ ]*' <<<"$prj" | awk -F: '{print $2}' | sort | uniq -d)" ""
+has "the Claude folder as the project: settings stay read-only" "$prj" "-v $HOME/.claude/settings.json:$HOME/.claude/settings.json:ro"
 rm -f "$HOME/.claude/.devbox.conf"
 
 # session.sh passes the rules file to claude

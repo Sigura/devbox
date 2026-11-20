@@ -114,6 +114,7 @@ const part = (sessionID: string, messageID: string, p: object) => ({ type: 'mess
 const tool = (callID: string, name: string, status: string, input: object) => part('ses_a', 'm2', { type: 'tool', tool: name, callID, state: { status, input } })
 const events = [
   { type: 'server.connected', properties: {} },
+  { type: 'message.updated', properties: {} },
   { type: 'message.updated', properties: { sessionID: 'ses_a', info: { id: 'm1', role: 'user' } } },
   part('ses_a', 'm1', { type: 'text', text: '<channel source="plugin:telegram:telegram" chat_id="42">\\nhi\\n</channel>' }),
   { type: 'message.updated', properties: { sessionID: 'ses_a', info: { id: 'm2', role: 'assistant' } } },
@@ -169,6 +170,7 @@ TS
 git init -q "$T/repo" && git -C "$T/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 out="$(cd "$T" && env -u TMUX_PANE bash -c 'exec -a opencode bash -c "bun \"\$1\"; :" sh "$1"' sh "$T/ocs.ts" 2>&1)"
 eq "opencode server: messages and commands through its API, the turn and permissions from its events" "$out" "$(cat <<'EOT'
+telegram channel: OpenCode event skipped: TypeError: undefined is not an object (evaluating 'p.info.id')
 send 42 🔐 <b>OpenCode asks: edit</b>
 <blockquote expandable><code>a.ts</code></blockquote> [[{"label":"✅ Allow","data":"ask:ID:ok"},{"label":"❌ Deny","data":"ask:ID:other"}]]
 send 42 🔐 <b>OpenCode asks: bash</b>
