@@ -108,7 +108,8 @@ cat > "$T/ocs.ts" <<TS
 const calls: string[] = []
 let made = 0
 const tokens = { input: 1000, output: 5, reasoning: 0, cache: { read: 500, write: 0 } }
-// A turn as OpenCode 1.19.5 reports it: the prompt, a tool, a subagent's session going idle, the chat's own tool, the answer, idle.
+// A turn as OpenCode 1.19.5 reports it: the prompt, tools, a permission answered in the terminal and one
+// left for the chat, a subagent's session going idle, the chat's own tool, the answer, idle.
 const part = (sessionID: string, messageID: string, p: object) => ({ type: 'message.part.updated', properties: { sessionID, part: { messageID, ...p } } })
 const tool = (callID: string, name: string, status: string, input: object) => part('ses_a', 'm2', { type: 'tool', tool: name, callID, state: { status, input } })
 const events = [
@@ -118,6 +119,9 @@ const events = [
   { type: 'message.updated', properties: { sessionID: 'ses_a', info: { id: 'm2', role: 'assistant' } } },
   tool('c1', 'bash', 'pending', {}), tool('c1', 'bash', 'running', { command: 'ls' }), tool('c1', 'bash', 'running', { command: 'ls' }), tool('c1', 'bash', 'completed', { command: 'ls' }),
   tool('c2', 'edit', 'running', { filePath: '/p/a.ts' }), tool('c2', 'edit', 'completed', { filePath: '/p/a.ts' }), tool('c3', 'read', 'running', {}), tool('c3', 'read', 'error', {}),
+  { type: 'permission.asked', properties: { id: 'per_2', sessionID: 'ses_a', permission: 'edit', patterns: ['a.ts'], always: [] } },
+  { type: 'permission.replied', properties: { sessionID: 'ses_a', requestID: 'per_2', reply: 'reject' } },
+  { type: 'permission.asked', properties: { id: 'per_1', sessionID: 'ses_a', permission: 'bash', patterns: ['rm <x>'], always: ['rm *'] } },
   { type: 'session.created', properties: { sessionID: 'ses_b', info: { id: 'ses_b', parentID: 'ses_a' } } },
   { type: 'session.idle', properties: { sessionID: 'ses_b' } },
   tool('c4', 'telegram_react', 'running', {}), tool('c4', 'telegram_react', 'completed', {}),
@@ -139,13 +143,19 @@ const stub = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
   return Response.json(true)
 } })
 process.env.DEVBOX_OPENCODE_URL = \`http://127.0.0.1:\${stub.port}/\`
-const { init, channelSession, startBridge, typePrompt, newSession, terminalCommand, costReport, resumeList, restart, opencodeHelp, SESSION_ID_RE } = await import('$ROOT/telegram/scripts/telegram-patch/chat-core.ts')
-const io = { send: async (c: string, t: string) => { console.log('send', c, t); return 1 }, allowed: () => true, typing: () => {}, isTyping: () => true }
+const { init, channelSession, startBridge, hasAsk, askButton, typePrompt, newSession, terminalCommand, costReport, resumeList, restart, opencodeHelp, SESSION_ID_RE } = await import('$ROOT/telegram/scripts/telegram-patch/chat-core.ts')
+let asked = ''
+const io = { send: async (c: string, t: string, out?: any) => {
+  const buttons = out?.buttons ? JSON.stringify(out.buttons) : ''
+  asked = /ask:([0-9a-f]{8}):o0/.exec(buttons)?.[1] ?? asked
+  console.log('send', c, t, buttons.replace(/ask:[0-9a-f]{8}/g, 'ask:ID')); return t },
+  edit: async (c: string, id: string, t: string) => console.log('edit', t.split('\\n').pop()), allowed: () => true, typing: () => {}, isTyping: () => true }
 init(io as any, { name: 'telegram', label: 'Telegram', stateDir: '$T', restartFile: '$T/restart' })
 const r = async (t: string, out?: any) => console.log(t.replace(/· \\d+h\\d+m ago · current/, '· current') + (out?.buttons ? ' ' + JSON.stringify(out.buttons) : ''))
 const sent = () => new Promise(f => setTimeout(f, 300))
 const session = channelSession()!
 startBridge(session.pid, '$T/repo'); await sent()
+console.log('permission', hasAsk(asked)); askButton(asked, 'o0'); await sent()
 console.log('session', session != null, 'typed', typePrompt('hi', { chat_id: '42' })); await sent()
 await costReport(r); await terminalCommand('model', 'zz', r); await terminalCommand('model', 'n', r)
 typePrompt('again', { chat_id: '42' }); await sent()
@@ -158,10 +168,16 @@ process.exit(0)
 TS
 git init -q "$T/repo" && git -C "$T/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 out="$(cd "$T" && env -u TMUX_PANE bash -c 'exec -a opencode bash -c "bun \"\$1\"; :" sh "$1"' sh "$T/ocs.ts" 2>&1)"
-eq "opencode server: messages and commands through its API, the turn from its events" "$out" "$(cat <<'EOT'
+eq "opencode server: messages and commands through its API, the turn and permissions from its events" "$out" "$(cat <<'EOT'
+send 42 🔐 <b>OpenCode asks: edit</b>
+<blockquote expandable><code>a.ts</code></blockquote> [[{"label":"✅ Allow","data":"ask:ID:ok"},{"label":"❌ Deny","data":"ask:ID:other"}]]
+send 42 🔐 <b>OpenCode asks: bash</b>
+<blockquote expandable><code>rm &lt;x&gt;</code></blockquote> [[{"label":"✅ Allow","data":"ask:ID:ok"},{"label":"❌ Deny","data":"ask:ID:other"}],[{"label":"♾ Always: rm *","data":"ask:ID:o0"}]]
 send 42 ✅ Done in 0:00 · 3 tools · 1 failed · 1 file edited
 No reply was sent to Telegram.
-<blockquote expandable><code>All &lt;done&gt;.</code></blockquote>
+<blockquote expandable><code>All &lt;done&gt;.</code></blockquote> 
+edit ❌ Denied
+permission true
 session true typed true
 Context: 15% (1500 of 10000 tokens), p/m
 This session: 1000 input, 5 output, 500 cache read, 0 cache write tokens
@@ -183,6 +199,7 @@ OpenCode's MCP servers:
 gh: connected
 x: failed: boom
 true false Messages you send here go to the OpenCode session of this topic; it answers with the reply tool.
+POST /permission/per_1/reply {"reply":"always"}
 GET /session?roots=true&limit=1
 POST /session
 POST /tui/select-session {"sessionID":"ses_1"}

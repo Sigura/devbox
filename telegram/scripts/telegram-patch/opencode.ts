@@ -128,6 +128,7 @@ export async function mcp(): Promise<Record<string, string>> {
 // The server's event stream as Claude Code's hook events, which chat-core.ts makes the status
 // message from: a tool part running or ended, a prompt, and the session idle again as Stop.
 // Subagents work in child sessions: their tools count, their idle isn't the turn's end.
+// PermissionAsked and PermissionReplied are OpenCode's own (permission "ask" in its config).
 export type HookEvent = Record<string, unknown>
 const TOOLS: Record<string, string> = {
   bash: 'Bash', edit: 'Edit', write: 'Write', read: 'Read', grep: 'Grep', glob: 'Glob',
@@ -166,6 +167,10 @@ function hookEvents(type: string, p: any): HookEvent[] {
       return [{ hook_event_name: 'UserPromptSubmit', prompt: p.part.text }]
     }
     if (p.part.text?.trim()) lastText = p.part.text
+  } else if (type === 'permission.asked') {
+    return [{ hook_event_name: 'PermissionAsked', id: p.id, permission: p.permission, patterns: p.patterns, always: p.always }]
+  } else if (type === 'permission.replied') {
+    return [{ hook_event_name: 'PermissionReplied', id: p.requestID, reply: p.reply }]
   } else if (type === 'session.error' && !children.has(p.sessionID)) {
     return [{ hook_event_name: 'Notification', title: 'OpenCode', message: p.error?.data?.message ?? p.error?.name ?? 'error' }]
   } else if (type === 'session.idle' && !children.has(p.sessionID)) {
@@ -174,6 +179,10 @@ function hookEvents(type: string, p: any): HookEvent[] {
     return [{ hook_event_name: 'Stop', last_assistant_message: lastText }]
   }
   return []
+}
+
+export async function permissionReply(id: string, reply: 'once' | 'always' | 'reject'): Promise<void> {
+  await api('POST', `/permission/${id}/reply`, { reply })
 }
 
 const RECONNECT_MS = 3000

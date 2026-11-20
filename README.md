@@ -133,7 +133,7 @@ DeepSeek's API itself; no Claude login is used. Your code goes to DeepSeek: not 
    ```
 3. `devbox up` (or `devbox restart` when the container exists), then `devbox attach`.
 
-Telegram with OpenCode: messages, replies and the commands (`/new`, `/resume`, `/model`, `/cost`, …) and the status message work, approval buttons don't yet. Details: [OpenCode](docs/opencode.md#telegram-today).
+Telegram with OpenCode: messages, replies and the commands (`/new`, `/resume`, `/model`, `/cost`, …), the status message and approval buttons work. Details: [OpenCode](docs/opencode.md#telegram-today).
 
 ### OpenCode with llm_coder (models on this machine's GPUs)
 [llm_coder](https://github.com/Sigura/llm_coder) serves open coding models (llama.cpp,
@@ -248,7 +248,7 @@ only; your config files stay unchanged) and `devbox restart`.
 - [Editors](docs/editors.md): VS Code and Cursor, from this machine or another
 - [Network allowlist](docs/network.md) (`FIREWALL`)
 - [Pull requests from the container](docs/gh.md) (`GH_PR`): devbox-gh
-- [OpenCode instead of Claude Code](docs/opencode.md) (`AGENT=opencode`): the open-source agent in your container, Telegram in part; [other agents](docs/agents.md); [notes on building our own](docs/own-agent.md)
+- [OpenCode instead of Claude Code](docs/opencode.md) (`AGENT=opencode`): the open-source agent in your container, with Telegram; [other agents](docs/agents.md); [notes on building our own](docs/own-agent.md)
 - [Another model behind Claude Code](docs/llm.md) (`LLM_URL`): an open model on your GPUs or another provider, with step-by-step instructions; keeping context small
 - [Claude's home in containers](docs/claude-home.md) (`CLAUDE_HOME`)
 - [Project env](docs/env.md): conda or uv, built in a container

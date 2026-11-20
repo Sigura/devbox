@@ -582,6 +582,71 @@ async function onAsk(d: HookEvent, signal: AbortSignal): Promise<object | undefi
   })
 }
 
+// OpenCode asking for a permission (APPROVALS=ask): its event becomes a message with buttons,
+// which share the questions' `ask:<id>:<action>` data. The outcome comes back as an event, also
+// when the answer was given in the terminal.
+type Permission = { request: string; chat_id: string; text: string; msgId?: MsgId; outcome?: string }
+const perms = new Map<string, Permission>()
+const PERMISSION_REPLY: Record<string, 'once' | 'always' | 'reject'> = { ok: 'once', o0: 'always', other: 'reject' }
+const PERMISSION_OUTCOME: Record<string, string> = { once: '✅ Allowed', always: '♾ Always allowed', reject: '❌ Denied' }
+
+function strings(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter(x => typeof x === 'string') : []
+}
+
+// The answer can come before the request's message is sent.
+function showOutcome(p: Permission): void {
+  if (p.msgId == null || p.outcome == null) return
+  void io.edit(p.chat_id, p.msgId, `${p.text}\n\n${p.outcome}`, { html: true }).catch(err => log(`permission outcome edit failed: ${err}`))
+}
+
+function onPermissionAsked(d: HookEvent): void {
+  const request = str(d.id)
+  if (!remoteChat || !request) return
+  const id = randomBytes(4).toString('hex')
+  const always = strings(d.always)
+  const p: Permission = {
+    request, chat_id: remoteChat,
+    text: `🔐 <b>OpenCode asks: ${escapeHtml(str(d.permission) ?? 'permission')}</b>\n${quote(strings(d.patterns).join('\n'))}`,
+  }
+  perms.set(id, p)
+  const b = (label: string, action: string): Button => ({ label, data: `ask:${id}:${action}` })
+  const buttons = [[b('✅ Allow', 'ok'), b('❌ Deny', 'other')], ...(always.length ? [[b(`♾ Always: ${oneLine(always.join(', '), 40)}`, 'o0')]] : [])]
+  io.send(p.chat_id, p.text, { html: true, buttons }).then(
+    msgId => {
+      p.msgId = msgId
+      showOutcome(p)
+    },
+    err => log(`permission request send failed: ${err}`),
+  )
+  if (turn) {
+    turn.waiting = '🔐 Waiting for approval'
+    scheduleStatus(turn)
+  }
+}
+
+function onPermissionReplied(d: HookEvent): void {
+  const found = [...perms].find(([, p]) => p.request === str(d.id))
+  if (!found) return
+  const [id, p] = found
+  perms.delete(id)
+  p.outcome = PERMISSION_OUTCOME[str(d.reply) ?? ''] ?? 'Answered'
+  showOutcome(p)
+  if (turn && !perms.size) {
+    turn.waiting = undefined
+    scheduleStatus(turn)
+  }
+}
+
+function onPermissionButton(p: Permission, action: string): void {
+  const reply = PERMISSION_REPLY[action]
+  if (!reply) return
+  oc.permissionReply(p.request, reply).catch(err => {
+    log(`permission reply failed: ${err}`)
+    send(p.chat_id, `⚠️ OpenCode didn't take the answer: ${escapeHtml(String(err))}`, 'permission reply failure')
+  })
+}
+
 function onToolEvent(d: HookEvent): void {
   const name = str(d.tool_name) ?? '?'
   if (name.startsWith(`mcp__plugin_${cfg.name}_`)) return
@@ -812,12 +877,14 @@ export function answerAskText(chat_id: string, text: string): boolean {
 }
 
 export function hasAsk(id: string): boolean {
-  return asks.has(id)
+  return asks.has(id) || perms.has(id)
 }
 
 export function askButton(id: string, action: string): void {
   const a = asks.get(id)
   if (a) onAskButton(a, action)
+  const p = perms.get(id)
+  if (p) onPermissionButton(p, action)
 }
 
 // False when Claude Code takes channel notifications, which is then how the message goes.
@@ -885,7 +952,9 @@ export function startBridge(claudePid: number, cwd: string): void {
     void oc.events(d => {
       if (str(d.tool_name)?.startsWith(`${cfg.name}_`)) return
       try {
-        onHook(d)
+        if (d.hook_event_name === 'PermissionAsked') onPermissionAsked(d)
+        else if (d.hook_event_name === 'PermissionReplied') onPermissionReplied(d)
+        else onHook(d)
       } catch (err) {
         log(`event ${String(d.hook_event_name)} failed: ${err}`)
       }
@@ -1099,7 +1168,7 @@ export function opencodeHelp(): string | undefined {
     '/mcp — the MCP servers\' state; those that failed are connected again',
     '/po TEXT — a model polishes the text; you send it, or the original, with a button',
     '',
-    'Not supported with OpenCode yet: approval buttons.',
+    'With APPROVALS=ask, OpenCode\'s permission requests come here with Allow / Deny buttons.',
   ].join('\n')
   return [
     'Messages you send here are typed into the OpenCode session of this topic; it answers with the reply tool.',
