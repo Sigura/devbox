@@ -16,7 +16,8 @@ RO_MOUNTS=(
   /mnt/ml2datasets
   "$HOME/ml2cv" "$HOME/ml2txparser" "$HOME/ml2maps2d" "$HOME/ml2idealpositions"
 )
-# Writable: where full-size dataset builds write their output.
+# Writable: where full-size dataset builds write their output. A folder named more than once
+# (here and above, or one devbox mounts itself) is mounted once, writable when any entry is.
 RW_MOUNTS=(
   /data/scratch/perfectsmile
 )

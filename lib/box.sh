@@ -154,8 +154,27 @@ gpu_mismatch() {  # gpu_mismatch WHAT_NOW
 }
 # docker run -d of up, job and serve. A container that failed to start is removed (devbox up would
 # otherwise only try it again).
+# Docker refuses two mounts at one path (Duplicate mount point): a folder named twice in the
+# settings, or one that devbox mounts by itself. One -v stays in a, where the first was and with its
+# source, and it is writable when any of them was. Paths inside one another are not duplicates.
+mounts_once() {
+  local -A at=(); local -a out=(); local i dst mode first
+  for ((i = 0; i < ${#a[@]}; i++)); do
+    if [ "${a[i]}" != -v ] || ((i + 1 == ${#a[@]})); then out+=("${a[i]}"); continue; fi
+    i=$((i + 1)); IFS=: read -r _ dst mode <<<"${a[i]}"
+    first="${at[$dst]:-}"
+    if [ -n "$first" ]; then
+      [ "$mode" = ro ] || out[first]="${out[first]%:ro}"
+      continue
+    fi
+    out+=(-v "${a[i]}"); at[$dst]=$((${#out[@]} - 1))
+  done
+  a=("${out[@]}")
+}
+
 run_box() {  # run_box NAME docker-run-args...
-  local err; err="$(docker "${@:2}" 2>&1 >/dev/null)" && return 0
+  local -a a=("${@:2}"); mounts_once
+  local err; err="$(docker "${a[@]}" 2>&1 >/dev/null)" && return 0
   echo "$err" >&2
   ! docker inspect "$1" >/dev/null 2>&1 || docker rm -f "$1" >/dev/null
   [[ $err != *"not a shared or slave mount"* ]] || die "the live mounts (/mnt/devbox) need a shared mount: $PROPAGATION_FIX"

@@ -75,6 +75,16 @@ has "host mode: your ~/.claude" "$prj" "-v $HOME/.claude:$HOME/.claude "
 eq "host mode: no login env-file" "$(grep -c -- '--env-file' <<<"$prj" || true)" 0
 eq "host mode: no duplicate mount targets" "$(grep -o -- '-v [^ ]*' <<<"$prj" | awk -F: '{print $2}' | sort | uniq -d)" ""
 sed -i '/^CLAUDE_HOME=/d' .devbox.conf
+# A folder named twice is mounted once, writable when any of its entries is: read-only and writable,
+# twice read-only, and the project itself as a read-only folder.
+mkdir -p "$T/both" "$T/data2"
+printf 'RO_MOUNTS=(%s %s %s %s)\nRW_MOUNTS=(%s)\n' "$T/both" "$T/data2" "$T/data2" "$PWD" "$T/both" >> .devbox.conf
+: > "$STUB_LOG"; "$DEVBOX" up >/dev/null; prj="$(grep -- '--name proj ' "$STUB_LOG")"
+eq "mounted twice: no duplicate mount targets" "$(grep -o -- '-v [^ ]*' <<<"$prj" | awk -F: '{print $2}' | sort | uniq -d)" ""
+has "mounted twice: writable wins" "$prj" "-v $T/both:$T/both "
+has "mounted twice: read-only stays read-only" "$prj" "-v $T/data2:$T/data2:ro "
+has "mounted twice: the project stays writable" "$prj" "-v $PWD:$PWD "
+sed -i '/^RO_MOUNTS=/d; /^RW_MOUNTS=/d' .devbox.conf
 
 # session.sh passes the rules file to claude
 grep -qF -- '--append-system-prompt \"\$(cat $rules)\"' "$ROOT/session.sh" && ok "session appends rules" || fail "session appends rules"
