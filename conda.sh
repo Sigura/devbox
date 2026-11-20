@@ -25,13 +25,16 @@ save_stamp() {
 
 miniforge() {
   [ ! -x "$root/bin/conda" ] || return 0
-  local a json url sum f
+  local a rel tag url sum f
   a="$(uname -m)"
   echo "devbox-conda: installing Miniforge into $root (the project's conda volume)"
-  json="$(curl -fsSL https://api.github.com/repos/conda-forge/miniforge/releases/latest)"
-  read -r url sum < <(jq -r --arg n "Miniforge3-Linux-$a.sh" \
-    '[.assets[] | select(.name == $n)][0] // {} | "\(.browser_download_url // "") \(.digest // "" | ltrimstr("sha256:"))"' <<<"$json")
-  [ -n "$url" ] && [ -n "$sum" ] || { echo "devbox-conda: no Miniforge3-Linux-$a.sh with a sha256 digest in the latest release" >&2; return 1; }
+  # The latest release's tag from github.com's redirect, not api.github.com: the API's anonymous
+  # limit (60 an hour per IP) runs out on shared addresses, and no token belongs in the container.
+  rel=https://github.com/conda-forge/miniforge/releases
+  tag="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$rel/latest")"; tag="${tag##*/}"
+  url="$rel/download/$tag/Miniforge3-$tag-Linux-$a.sh"
+  sum="$(curl -fsSL "$url.sha256" | cut -d' ' -f1)"
+  [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || { echo "devbox-conda: no sha256 for Miniforge3-$tag-Linux-$a.sh in the latest release" >&2; return 1; }
   f="$(mktemp --suffix=.sh)"
   curl -fsSL "$url" -o "$f"
   echo "$sum  $f" | sha256sum -c -

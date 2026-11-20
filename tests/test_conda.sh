@@ -121,8 +121,11 @@ cat > "$C/bin/curl" <<EOF
 #!/usr/bin/env bash
 echo "curl \$*" >> "\$CLOG"
 case "\$*" in
-  *api.github.com*) printf '{"assets":[{"name":"Miniforge3-Linux-%s.sh","digest":"sha256:'"\${STUB_SUM:-$sum}"'","browser_download_url":"https://example/Miniforge3.sh"}]}' "\$(uname -m)" ;;
-  *) cp "$C/installer.sh" "\${*: -1}" ;;
+  *api.github.com*) exit 22 ;;
+  *releases/latest) printf 'https://github.com/conda-forge/miniforge/releases/tag/1.2.3-0' ;;
+  *"/download/1.2.3-0/Miniforge3-1.2.3-0-Linux-\$(uname -m).sh.sha256") echo "\${STUB_SUM:-$sum}  ./Miniforge3-1.2.3-0-Linux-\$(uname -m).sh" ;;
+  *"/download/1.2.3-0/Miniforge3-1.2.3-0-Linux-\$(uname -m).sh -o "*) cp "$C/installer.sh" "\${*: -1}" ;;
+  *) exit 22 ;;
 esac
 EOF
 chmod +x "$C/bin/curl"
@@ -137,12 +140,12 @@ has "install: requirements" "$(cat "$CLOG")" "pip install -r requirements.txt"
 has "install: the project itself" "$(cat "$CLOG")" "pip install -e ."
 has "install: hashes for doctor" "$(cat "$cproj/.devbox/conda-env.sha256")" "requirements.txt"
 : > "$CLOG"; out="$(dc install)" || fail "conda.sh install again: $out"
-eq "install again: nothing to do" "$(grep -c 'conda \|api.github' "$CLOG" || true)" 0
+eq "install again: nothing to do" "$(grep -c 'conda \|curl ' "$CLOG" || true)" 0
 echo pandas >> "$cproj/requirements.txt"
 : > "$CLOG"; out="$(dc update)" || fail "conda.sh update: $out"
 has "update: env updated" "$(cat "$CLOG")" "conda env update -p $C/root/envs/p3 -f environment.yml --prune"
 (cd "$cproj" && sha256sum -c --quiet .devbox/conda-env.sha256 >/dev/null 2>&1) && ok "update: hashes renewed" || fail "update: hashes renewed"
 rm -rf "$C/root"/*
-out="$(STUB_SUM=0000 dc install)" && fail "bad digest: installed anyway" || ok "bad digest: refused"
+out="$(STUB_SUM=$(printf '0%.0s' {1..64}) dc install)" && fail "bad digest: installed anyway" || ok "bad digest: refused"
 [ ! -e "$C/root/bin/conda" ] && ok "bad digest: nothing installed" || fail "bad digest: nothing installed"
 done_
