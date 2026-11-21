@@ -19,7 +19,7 @@ same flags, one line each.
 | Build the image now | — (`-y`: yes; `up` builds it anyway) | yes | — |
 | Claude login for containers (`now` = sign in with the account they should use, apart from the host's, the default; `later` = `/login` on first attach, the default when they are logged in already; `token` keeps Telegram channels off) | `--login now\|later\|token` | yes | `devbox login --account` / `devbox login` |
 | Set up Telegram | `--telegram yes\|no` | yes | `devbox tg setup` |
-| Kind of project: `ml` gets conda and a project env, installed by the container (writable for Claude); a role in `ROLE_TEMPLATES` also gets its agent template in an empty folder | `--role ml\|none\|…` | only with `ROLE_TEMPLATES` set, in an empty folder (default `ml`); other roles get no conda and skip the samples question | `ROLE`, project |
+| Kind of project: `ml` gets conda and a project env, installed by the container (writable for Claude); a role in `ROLE_TEMPLATES` also gets its agent template in an empty folder | `--role ml\|web\|none\|…` | only with `ROLE_TEMPLATES` set, in an empty folder (default `ml`, or `web` for a folder with a `package.json` and no Python env files); other roles get no conda, `web` gets devbox's rules for a Node project and skip the samples question | `ROLE`, project |
 | Folders next to the project, hidden ones too, not credentials or history (read-only) | `--siblings all\|none\|ml2cv,weights` (`all`: only the git repos) | yes | `RO_MOUNTS`, project |
 | Data folders (read-only) | `--data DIR` (repeatable) | no menu: flag only | `RO_MOUNTS`, project |
 | Another read-only folder | `--data DIR` | no | `RO_MOUNTS`, project |

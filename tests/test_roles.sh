@@ -113,6 +113,25 @@ mkdir -p "$T/noclaude"
 has "no claude/: says so" "$("$DEVBOX" template "$T/noclaude" 2>&1 || true)" "has no claude/ folder"
 has "template needs a source" "$("$DEVBOX" template 2>&1 || true)" "template NAME|DIR|GIT_URL"
 
+# No role in the settings: a Node project (package.json, no Python env files) is web, with no conda and
+# devbox's rules for it; Python's files beside it keep ml. --role=NAME is --role NAME, and attach
+# takes up's options for the up it does first.
+web() { mkdir -p "$T/$1"; cd "$T/$1" || exit 1; git init -q; echo '{}' > package.json; }
+web w1; : > "$STUB_LOG"; "$DEVBOX" up >/dev/null 2>&1 </dev/null || fail "up w1"
+has "package.json: role web" "$(grep -- '--name w1 ' "$STUB_LOG")" "--label devbox.role=web "
+has "web: the container is told its role" "$(grep -- '--name w1 ' "$STUB_LOG")" "-e DEVBOX_ROLE=web "
+eq "web: no conda" "$(grep -- '--name w1 ' "$STUB_LOG" | grep -c DEVBOX_CONDA || true)" 0
+has "web: shown in the settings" "$("$DEVBOX" config)" 'ROLE="web"'
+grep -q 'COPY roles/ /etc/devbox/roles/' "$ROOT/Dockerfile" && grep -qF '/etc/devbox/roles/$role.md' "$ROOT/session.sh" && [ -s "$ROOT/roles/web.md" ] \
+  && ok "web: its rules are in the image and appended to Claude's" || fail "web: its rules are in the image and appended to Claude's"
+web w2; touch requirements.txt; : > "$STUB_LOG"; "$DEVBOX" up >/dev/null 2>&1 </dev/null || fail "up w2"
+has "package.json beside requirements.txt: ml" "$(grep -- '--name w2 ' "$STUB_LOG")" "--label devbox.role=ml "
+web w3; : > "$STUB_LOG"; "$DEVBOX" up --role=ml >/dev/null 2>&1 </dev/null || fail "up w3 --role=ml"
+has "--role=ml: the flag wins, in one word too" "$(grep -- '--name w3 ' "$STUB_LOG")" "--label devbox.role=ml "
+proj w4; : > "$STUB_LOG"; "$DEVBOX" attach --role=web >/dev/null 2>&1 </dev/null || true
+has "attach --role=web: the up behind it takes the role" "$(grep -- '--name w4 ' "$STUB_LOG")" "--label devbox.role=web "
+has "attach: an unknown option is refused, as by up" "$("$DEVBOX" attach --rolle web 2>&1 </dev/null || true)" "unknown option --rolle"
+
 cd "$T/p8" || exit 1
 has "--role needs a value" "$("$DEVBOX" up --role 2>&1 </dev/null)" "--role needs a role: ml none"
 has "config shows ROLE" "$("$DEVBOX" config)" 'ROLE="ml"'

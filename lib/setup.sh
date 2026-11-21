@@ -23,6 +23,7 @@ declare -A ANS=()
 parse_opts() {
   while [ $# -gt 0 ]; do
     case "$1" in
+      --[a-z]*=*)        set -- "${1%%=*}" "${1#*=}" "${@:2}"; continue ;;
       --continue)        RESUME=--continue ;;
       --resume)          val "$1" "${2:-}" "a session ID"; RESUME="--resume $2"; shift ;;
       --samples)         val "$1" "${2:-}" "DIR[:N]"; SAMPLES+=("$2"); shift ;;

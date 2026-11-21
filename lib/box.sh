@@ -8,8 +8,9 @@ running() { [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = 
 in_project() {
   case "$PROJECT" in "$HOME"|/) die "$PROJECT is not a project folder: cd to the project first (cd ~/<project>); devbox ls lists the containers and their folders" ;; esac
 }
-need() {   # attach, sh, run…: a stopped or missing container is started first
+need() {   # attach, sh, run…: a stopped or missing container is started first; attach's options are up's
   in_project
+  if [ $# -gt 0 ]; then "$SELF" ${SESSION:+-s "$SESSION"} up "$@" >&2 || exit 1; return 0; fi
   running && return 0
   echo "devbox: $NAME is not running; starting it" >&2
   "$SELF" ${SESSION:+-s "$SESSION"} up >&2 || exit 1
@@ -623,6 +624,7 @@ up() {
   login_note
   llm_args
   git_signing_note
+  a+=(-e DEVBOX_ROLE="$ROLE")
   case "$CLAUDE_RULES" in
     default) ;;
     none) a+=(-e DEVBOX_RULES=none) ;;

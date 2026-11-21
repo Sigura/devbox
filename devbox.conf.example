@@ -73,7 +73,8 @@ ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com
 #                               # you send it to Claude with a button (telegram/README.md); TG_POLISH_MODEL: its model name
 # GIT_SIGNING=off               # your git config signs commits: turn signing off in containers only
 #                               # (keys never enter them); default host = your config as is
-# ROLE=none                     # no env built without asking (default ml; --role on up)
+# ROLE=none                     # no env built without asking (--role on up). No ROLE line: ml, or web (no conda, rules for
+#                               # a Node project) in a folder with a package.json and no Python env files
 # ROLE_TEMPLATES+=( "ml=git@github.com:smile2impress/ml2danlapko-agent-template.git" )   # role → template (repo or folder), added on an empty folder's first `up`; none by default
 # BASH_MAX_OUTPUT=30000         # command output Claude reads inline, in characters (default 10000; empty: Claude Code's own)
 # CLAUDE_RULES=none             # drop devbox-rules.md, or CLAUDE_RULES=/path/to/rules.md

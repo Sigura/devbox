@@ -77,6 +77,7 @@ RUN if id -u ubuntu >/dev/null 2>&1; then userdel -r ubuntu || true; fi
 
 COPY entrypoint.sh session.sh firewall.sh telegram/scripts/tg-claude.sh /usr/local/bin/
 COPY devbox-rules.md /etc/devbox/CLAUDE.md
+COPY roles/ /etc/devbox/roles/
 # The host CLI's help text and docs, so Claude can name the devbox command the user should run.
 COPY docs/ /usr/local/share/devbox/docs/
 COPY devbox /tmp/devbox

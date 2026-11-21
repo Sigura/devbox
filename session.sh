@@ -26,6 +26,9 @@ args+=(${DEVBOX_CLAUDE_ARGS:-} $resume)
 # Read when window 0 starts Claude, after the conda install below may have added to it.
 rules="${DEVBOX_RULES:-/etc/devbox/CLAUDE.md}"
 if [ "$rules" != none ] && [ -f "$rules" ]; then cp "$rules" /tmp/devbox-rules.md; else : > /tmp/devbox-rules.md; fi
+# The role's own rules (roles/ROLE.md of devbox, e.g. web) follow them.
+role="${DEVBOX_ROLE:-}"
+[ "$rules" = none ] || [[ ! $role =~ ^[a-z0-9_-]+$ ]] || [ ! -f "/etc/devbox/roles/$role.md" ] || cat "/etc/devbox/roles/$role.md" >> /tmp/devbox-rules.md
 rules=/tmp/devbox-rules.md
 # ROLE=ml: conda and the project env, installed on the first start by devbox-conda in window 0 before
 # Claude, so attach shows it. A failed install doesn't stop Claude: it is told, and can fix it.

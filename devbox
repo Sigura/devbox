@@ -71,7 +71,8 @@
 #       --env-file FILE                         secrets as KEY=value, passed to the containers
 #       --allow-domains 'HOST HOST'             extra hosts for the network allowlist
 #       --ide project|all|none|ID,ID            editor extensions; default those for the project's languages
-#   devbox [-s NAME] attach                         attach to tmux (detach: C-b d); starts a stopped container
+#   devbox [-s NAME] attach [up's options]          attach to tmux (detach: C-b d); starts a stopped container.
+#                                                   With options it runs up with them first (attach --role web)
 #   devbox [-s NAME] sh                             login shell (LOGIN_SHELL) with conda env
 #   devbox [-s NAME] run -- CMD...                  long job in a new tmux window, log in .devbox/logs
 #   devbox [-s NAME] install [--keep] PKG...        apt-get install as root into the running container; gone
@@ -426,12 +427,24 @@ GIT_SIGNING=host         # host: your git config as is (signed commits fail in c
                          # off: commit.gpgsign/tag.gpgSign false in containers only
 DOTFILES=()              # your shell/editor config, read-only at the same path: paths relative to ~ (or absolute),
                          # e.g. (.bashrc .inputrc .tmux.conf .oh-my-zsh); missing ones are skipped
-ROLE=ml                  # kind of project: ml gets conda and a project env in a docker volume (--role overrides); none
+ROLE=""                  # kind of project: ml gets conda and a project env in a docker volume (--role overrides); none
+                         # and any other role get no conda; web also gets devbox's rules for a Node project (roles/web.md).
+                         # Empty: ml, or web in a folder with a package.json and no Python env files
 ROLE_TEMPLATES=()        # ROLE=template (git URL or folder): an empty folder of that role gets it on its first `up`.
                          # Its claude/ goes to .claude/, templates/settings.json to .claude/settings.json.
                          # None by default; devbox template adds one to any project
 # shellcheck disable=SC1090
 for f in "$GLOBAL_CONF" "$PROJECT/.devbox.conf"; do [ -f "$f" ] && . "$f"; done
+# The role of a project whose settings name none: web for a Node project without Python's files, else ml.
+role_default() {
+  local f
+  [ -f "$PROJECT/package.json" ] || { echo ml; return 0; }
+  for f in environment.yml environment.yaml requirements-dev.txt requirements.txt pyproject.toml setup.py; do
+    [ ! -f "$PROJECT/$f" ] || { echo ml; return 0; }
+  done
+  echo web
+}
+[ -n "$ROLE" ] || ROLE="$(role_default)"
 # LLM_PROVIDER: its file gives the servers and the default models; what the project set itself stays.
 LLM_DIR="$HOME/.config/devbox/llm"
 LLM_PROVIDER="${DEVBOX_LLM_USE-$LLM_PROVIDER}"   # devbox llm use without --keep: this start only
@@ -647,7 +660,7 @@ case "$cmd" in
            if [ "$cache" = 1 ]; then prune --cache; else prune; fi ;;
   stop)    docker stop "$NAME" >/dev/null && echo "devbox: stopped $NAME (devbox up to start)" ;;
   up)      up ;;
-  attach)  need   # a container just started gets its tmux session in a moment
+  attach)  need "$@"   # a container just started gets its tmux session in a moment
            for _ in $(seq 30); do ux "$NAME" tmux has-session -t claude 2>/dev/null && break; sleep 1; done
            ux "$NAME" tmux has-session -t claude 2>/dev/null \
              || die "no tmux session in $NAME after 30 s: devbox logs shows why; devbox restart starts it again (Claude continues)"
