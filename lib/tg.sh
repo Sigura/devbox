@@ -10,13 +10,61 @@ tg_running() { [ "$(docker inspect -f '{{.State.Running}}' "$TG_NAME" 2>/dev/nul
 # TG_POLISH_MODELS: /po's engine runs in the daemon's container (telegram/scripts/tg-polish.sh). Its env
 # is kept in TG_POLISH_HOME on the host, made by the container's first start.
 TG_POLISH_HOME="$HOME/.devbox/tg-polish"
-tg_polish_dir() { local d="${TG_POLISH_MODELS/#\~/$HOME}"; [ -n "$d" ] && [ -d "$d" ] && readlink -f "$d"; }
-# tg up|restart --polish on|off: saved as devbox up --polish saves it, and used by this run.
-tg_polish_opt() {  # tg_polish_opt up|restart [--polish on|off]
-  [ $# -gt 1 ] || return 0
-  { [ "$2" = --polish ] && [ $# -le 3 ]; } || die "tg $1 [--polish on|off]"
-  local v; v="$(pick_word "$2" "${3:-}" on=on off=off)" || exit 1
-  [ "$v" = "$TG_POLISH" ] || { conf_put TG_POLISH "TG_POLISH=$v"; exec "$SELF" tg "$1"; }
+# TG_VOICE: the weights devbox downloads itself (telegram/scripts/polish/weights.tsv): Whisper, and /po's
+# model too when TG_POLISH is on and names neither a folder nor an endpoint.
+TG_MODELS_HOME="$HOME/.devbox/tg-models"
+tg_own_polish() { [ "$TG_VOICE" = on ] && [ "$TG_POLISH" = on ] && [ -z "$TG_POLISH_MODELS$TG_POLISH_URL" ]; }
+tg_polish_dir() {
+  if tg_own_polish; then echo "$TG_MODELS_HOME"; return 0; fi
+  local d="${TG_POLISH_MODELS/#\~/$HOME}"; [ -n "$d" ] && [ -d "$d" ] && readlink -f "$d"
+}
+# tg up|restart --polish on|off --voice on|off: saved as devbox up saves them, and used by this run.
+tg_opts() {  # tg_opts up|restart [--polish on|off] [--voice on|off]
+  local cmd="$1" key v saved=0; shift
+  while [ $# -gt 0 ]; do
+    case "$1" in --polish) key=TG_POLISH ;; --voice) key=TG_VOICE ;; *) die "tg $cmd [--polish on|off] [--voice on|off]" ;; esac
+    v="$(pick_word "$1" "${2:-}" on=on off=off)" || exit 1
+    [ "$v" = "${!key}" ] || { conf_put "$key" "$key=$v"; saved=1; }
+    shift; [ $# -eq 0 ] || shift
+  done
+  [ "$saved" = 0 ] || exec "$SELF" tg "$cmd"
+}
+
+# Whether the daemon's container was made with this TG_VOICE (one from before the setting has no label).
+tg_voice_made() { local l; l="$(label "$TG_NAME" devbox.tg.voice)"; [ "$([ "$l" = on ] && echo on || echo off)" = "$TG_VOICE" ]; }
+# The largest card, in MiB, among the GPUs the engine gets (TG_POLISH_GPUS as docker takes it); 0 without one.
+tg_card_mb() {
+  local cards
+  { [ "$1" != none ] && cards="$(nvidia-smi --query-gpu=index,memory.total --format=csv,noheader,nounits 2>/dev/null)"; } || { echo 0; return 0; }
+  awk -F'[, ]+' -v pick="$1" '
+    BEGIN { gsub(/"/, "", pick); if (sub(/^device=/, "", pick)) { n = split(pick, p, ","); for (i = 1; i <= n; i++) want[p[i]] = 1 } }
+    { if ($2 > all) all = $2; if (($1 in want) && $2 > mine) mine = $2 }
+    END { print (mine ? mine : all) + 0 }' <<<"$cards"
+}
+# tg_weights KIND MB: KIND's weights for a machine whose largest card has MB, from the manifest into
+# TG_MODELS_HOME. A file of the manifest's size is taken as checked: its SHA-256 was, before it got its name.
+tg_weights() {
+  local man="${DEVBOX_TG_WEIGHTS:-$DEVBOX_DIR/telegram/scripts/polish/weights.tsv}" name kind n repo rev file sum bytes f try
+  name="$(awk -v k="$1" -v mb="$2" '$1 == k && $3 <= mb && $3 >= best { best = $3; n = $2 } END { print n }' "$man")"
+  [ -n "$name" ] || die "tg: no $1 weights for this machine in $man"
+  while read -r kind n _ repo rev file sum bytes; do
+    [ "$kind" = "$1" ] && [ "$n" = "$name" ] || continue
+    f="$TG_MODELS_HOME/$name/$file"
+    [ ! -f "$f" ] || [ "$(stat -c %s "$f")" != "$bytes" ] || continue
+    mkdir -p "$TG_MODELS_HOME/$name"
+    [ "$(df -B1 --output=avail "$TG_MODELS_HOME" | tail -1)" -gt "$bytes" ] || die "tg: $name/$file needs $(( (bytes + 1048575) / 1048576 )) MB, more than is free in $TG_MODELS_HOME"
+    echo "devbox: tg: downloading $name/$file ($(( (bytes + 1048575) / 1048576 )) MB) from huggingface.co/$repo" >&2
+    # Each try is a curl of its own that continues the file: curl's --retry starts a stalled download over.
+    for try in 1 2 3 4 5 6; do
+      [ ! -f "$f.part" ] || [ "$(stat -c %s "$f.part")" != "$bytes" ] || break
+      [ "$try" != 6 ] || die "tg: $name/$file didn't download; devbox tg up continues it"
+      [ ! -f "$f.part" ] || [ "$(stat -c %s "$f.part")" -lt "$bytes" ] || rm -f "$f.part"
+      curl -fL --speed-limit 10240 --speed-time 30 -C - --progress-bar -o "$f.part" "https://huggingface.co/$repo/resolve/$rev/$file" >&2 || sleep 2
+    done
+    echo "$sum  $f.part" | sha256sum -c --status - \
+      || { rm -f "$f.part"; die "tg: $name/$file: its SHA-256 isn't the one in $man, so it is deleted; devbox tg up downloads it again"; }
+    mv "$f.part" "$f"
+  done < "$man"
 }
 
 # The single getUpdates poller for this bot. It only needs the bot's state dir (socket, topics,
@@ -24,26 +72,38 @@ tg_polish_opt() {  # tg_polish_opt up|restart [--polish on|off]
 tg_up() {
   [ -f "$TG_DAEMON_TS" ] || die "tg: $TG_DAEMON_TS missing — devbox tg setup"
   [ -f "$TG_STATE/.env" ] || die "tg: $TG_STATE/.env missing — devbox tg setup"
-  local models gpus; models="$(tg_polish_dir || true)"
+  local models gpus mb voice=""; models="$(tg_polish_dir || true)"
+  [ "$TG_VOICE" != on ] || voice="$TG_MODELS_HOME"
   [ -z "$TG_POLISH_MODELS" ] || [ -n "$models" ] || echo "devbox: TG_POLISH_MODELS: no folder $TG_POLISH_MODELS, so /po has no engine" >&2
   if docker inspect "$TG_NAME" >/dev/null 2>&1; then
     [ "$(label "$TG_NAME" devbox.tg.polish)" = "$models" ] \
       || echo "devbox: $TG_NAME was made with other /po settings (TG_POLISH_MODELS): devbox tg restart applies them" >&2
+    tg_voice_made || echo "devbox: $TG_NAME was made with another TG_VOICE: devbox tg restart applies TG_VOICE=$TG_VOICE" >&2
     tg_running || docker start "$TG_NAME" >/dev/null; return 0
   fi
   need_image
   local a=(run -d --init --name "$TG_NAME" --hostname "$TG_NAME" --restart unless-stopped
-    --label devbox.tg=1 --label devbox.tg.state="$TG_STATE" --label devbox.tg.polish="$models"
+    --label devbox.tg=1 --label devbox.tg.state="$TG_STATE" --label devbox.tg.polish="$models" --label devbox.tg.voice="$TG_VOICE"
     --security-opt no-new-privileges --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add CHOWN --cap-add KILL
     -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)"
     -e TELEGRAM_STATE_DIR="$TG_STATE"
     -v "$TG_STATE:$TG_STATE" -v "$HOME/.claude/scripts:$HOME/.claude/scripts:ro")
   # With the engine the container holds a model: no 512 MB limit (a CPU tier loads it into RAM), the GPUs.
-  if [ -n "$models" ]; then
+  if [ -n "$models$voice" ]; then
     gpus="$(gpus_value TG_POLISH_GPUS "$TG_POLISH_GPUS")" || exit 1
+    if [ -n "$voice" ]; then
+      mb="$(tg_card_mb "$gpus")"
+      tg_weights voice "$mb"
+      ! tg_own_polish || tg_weights polish "$mb"
+    fi
     mkdir -p "$TG_POLISH_HOME"; chmod 700 "$TG_POLISH_HOME"
-    a+=(--pids-limit 1024 -e TG_POLISH_MODELS="$models" -e TG_POLISH_HOME="$TG_POLISH_HOME"
-      -v "$models:$models:ro" -v "$TG_POLISH_HOME:$TG_POLISH_HOME")
+    a+=(--pids-limit 1024)
+    [ -z "$models" ] || a+=(-e TG_POLISH_MODELS="$models")
+    a+=(-e TG_POLISH_HOME="$TG_POLISH_HOME")
+    [ -z "$models" ] || a+=(-v "$models:$models:ro")
+    a+=(-v "$TG_POLISH_HOME:$TG_POLISH_HOME")
+    [ -z "$voice" ] || a+=(-e TG_VOICE_MODELS="$voice")
+    [ -z "$voice" ] || [ "$voice" = "$models" ] || a+=(-v "$voice:$voice:ro")
     [ "$gpus" = none ] || a+=(--gpus "$gpus" -e NVIDIA_DRIVER_CAPABILITIES=compute,utility)
   else rm -f "$TG_STATE/polish.sock"; a+=(--memory 512m --pids-limit 256); fi
   # The Telegram containers keep the IP allowlist in proxy mode too (they only need api.telegram.org).
@@ -112,20 +172,24 @@ plugin_path() {
   fi
 }
 
-# /po's engine (TG_POLISH_MODELS): the folder, the container made with it, the env and the socket.
+# /po's engine (TG_POLISH_MODELS) and voice's (TG_VOICE), one process: the folder, the container made with
+# the settings, the env and the socket.
 tg_polish_check() {
-  [ -n "$TG_POLISH_MODELS" ] || return 0
-  local models env="$DEVBOX_DIR/telegram/scripts/polish/environment.yml"
+  [ -n "$TG_POLISH_MODELS" ] || [ "$TG_VOICE" = on ] || return 0
+  local models env="$DEVBOX_DIR/telegram/scripts/polish/environment.yml" what=/po
   models="$(tg_polish_dir || true)"
-  [ -n "$models" ] || { d_fail "/po: TG_POLISH_MODELS: no folder $TG_POLISH_MODELS, so the Telegram container starts without the engine"; return 0; }
-  if tg_running && [ "$(label "$TG_NAME" devbox.tg.polish)" != "$models" ]; then
+  [ -z "$TG_POLISH_MODELS" ] || [ -n "$models" ] || { d_fail "/po: TG_POLISH_MODELS: no folder $TG_POLISH_MODELS, so the Telegram container starts without the engine"; [ "$TG_VOICE" = on ] || return 0; }
+  [ "$TG_VOICE" != on ] || { what=voice; models="$TG_MODELS_HOME"; }
+  if tg_running && [ "$what" = voice ] && ! tg_voice_made; then
+    d_note "voice: $TG_NAME was made without it: devbox tg restart downloads the weights and starts the engine with TG_VOICE=on"
+  elif tg_running && [ "$what" = /po ] && [ "$(label "$TG_NAME" devbox.tg.polish)" != "$models" ]; then
     d_note "/po: $TG_NAME was made with other /po settings: devbox tg restart applies TG_POLISH_MODELS"
-  elif [ -S "$TG_STATE/polish.sock" ]; then d_ok "/po: the engine runs in $TG_NAME (models: $models; loaded on the first /po, freed after an idle hour)"
+  elif [ -S "$TG_STATE/polish.sock" ]; then d_ok "$what: the engine runs in $TG_NAME (models: $models; loaded on the first ${what/voice/voice message}, freed after an idle hour)"
   elif [ ! -f "$TG_POLISH_HOME/.devbox/conda-env.sha256" ]; then
-    d_note "/po: the engine's env isn't in $TG_POLISH_HOME yet: the Telegram container installs it when it starts (about 1 GB; devbox tg logs shows it, or why it failed)"
-  else d_note "/po: the engine isn't running in $TG_NAME: devbox tg logs says why (lines of tg-polish); devbox tg restart starts it again"; fi
+    d_note "$what: the engine's env isn't in $TG_POLISH_HOME yet: the Telegram container installs it when it starts (3.4 GB on disk; devbox tg logs shows it, or why it failed)"
+  else d_note "$what: the engine isn't running in $TG_NAME: devbox tg logs says why (lines of tg-polish); devbox tg restart starts it again"; fi
   [ ! -f "$TG_POLISH_HOME/environment.yml" ] || cmp -s "$env" "$TG_POLISH_HOME/environment.yml" \
-    || d_note "/po: the engine's env in $TG_POLISH_HOME was made from an older environment.yml: rm -rf $TG_POLISH_HOME, then devbox tg restart makes it again"
+    || d_note "$what: the engine's env in $TG_POLISH_HOME was made from an older environment.yml: rm -rf $TG_POLISH_HOME, then devbox tg restart makes it again"
 }
 
 tg_check() {

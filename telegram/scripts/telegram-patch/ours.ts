@@ -27,7 +27,7 @@ import { join, extname, sep } from 'path'
 import {
   init, channelSession, startBridge, stopBridge, inbound, replied, waitingFor, answerAskText, hasAsk, askButton, typePrompt,
   restart, newSession, opencodeNo, opencodeHelp, terminalCommand, costReport, resumeList, sessionStatus, TERMINAL_COMMANDS, TERMINAL_ONLY, SESSION_ID_RE,
-  polishPreview, polishChoice, COPY_MAX, escapeHtml, quote, str, ago, type Button, type Out, type Reply,
+  polishPreview, polishChoice, voiceOn, voicePreview, COPY_MAX, escapeHtml, quote, str, ago, type Button, type Out, type Reply,
 } from './chat-core.ts'
 
 const STATE_DIR = process.env.TELEGRAM_STATE_DIR
@@ -1190,6 +1190,15 @@ bot.on('message:document', async ctx => {
   }, readText)
 })
 
+// TG_VOICE: the message's audio as text (chat-core's voicePreview), downloaded once the gate let the sender in.
+function hear(ctx: Context, file: { file_id: string; file_size?: number }): (() => Promise<string | undefined>) | undefined {
+  if (!voiceOn()) return undefined
+  return () => voicePreview(
+    String(ctx.chat!.id), file.file_size, async () => (await fetchTelegramFile(file.file_id)).buf,
+    ctx.message?.caption ?? '', replier(ctx),
+  )
+}
+
 bot.on('message:voice', async ctx => {
   const voice = ctx.message.voice
   const text = ctx.message.caption ?? '(voice message)'
@@ -1198,7 +1207,7 @@ bot.on('message:voice', async ctx => {
     file_id: voice.file_id,
     size: voice.file_size,
     mime: voice.mime_type,
-  })
+  }, undefined, hear(ctx, voice))
 })
 
 bot.on('message:audio', async ctx => {
@@ -1211,7 +1220,7 @@ bot.on('message:audio', async ctx => {
     size: audio.file_size,
     mime: audio.mime_type,
     name,
-  })
+  }, undefined, hear(ctx, audio))
 })
 
 bot.on('message:video', async ctx => {
@@ -1232,7 +1241,7 @@ bot.on('message:video_note', async ctx => {
     kind: 'video_note',
     file_id: vn.file_id,
     size: vn.file_size,
-  })
+  }, undefined, hear(ctx, vn))
 })
 
 bot.on('message:sticker', async ctx => {
@@ -1266,6 +1275,7 @@ async function handleInbound(
   downloadImage: (() => Promise<string | undefined>) | undefined,
   attachment?: AttachmentMeta,
   readText?: () => Promise<string | undefined>,
+  hear?: () => Promise<string | undefined>,
 ): Promise<void> {
   const result = gate(ctx)
 
@@ -1283,6 +1293,14 @@ async function handleInbound(
   const from = ctx.from!
   const chat_id = String(ctx.chat!.id)
   const msgId = ctx.message?.message_id
+
+  // Before the intercepts below, so that a spoken answer to a question of Claude's is one too.
+  const heard = hear ? await hear() : undefined
+  if (heard === '') return
+  if (heard) {
+    text = heard
+    attachment = undefined
+  }
 
   // Permission-reply intercept: if this looks like "yes xxxxx" for a
   // pending permission request, emit the structured event instead of

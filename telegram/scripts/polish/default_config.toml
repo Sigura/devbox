@@ -1,12 +1,14 @@
-# /po's engine in the Telegram container: burnish's defaults. Your changes go in polish.toml in the
-# bot's state folder (same keys; tables merge, lists replace).
+# /po's and voice's engine in the Telegram container: burnish's defaults. Your changes go in polish.toml
+# in the bot's state folder (same keys; tables merge, lists replace).
 [engine]
-# Empty means TG_POLISH_MODELS, the folder devbox mounts read-only.
+# Empty means TG_POLISH_MODELS, the folder devbox mounts read-only: yours, or devbox's own
+# (~/.devbox/tg-models, filled by devbox tg up from weights.tsv) with TG_VOICE=on.
 models_dir = ""
 n_ctx = 8192
 
 # The weights of NAME are models_dir/NAME (with - for : and /), the file matching `file`. `repo` is
-# where burnish got them (Hugging Face); nothing is downloaded here.
+# where burnish got them (Hugging Face); nothing is downloaded here. A tier whose model isn't in
+# models_dir is passed over.
 [models."qwen3:14b"]
 repo = "Qwen/Qwen3-14B-GGUF"
 file = "*Q4_K_M*.gguf"
@@ -47,33 +49,59 @@ cache_seconds = 30
 # (all if unset). The model goes on the first one with room for the highest tier, never split across GPUs.
 gpus = []
 
-# Checked from the highest threshold down.
+# Checked from the highest threshold down. min_free_vram_mb is what the model took after a /po on an
+# RTX 3090 Ti (gemma4:26b-a4b 14596 MiB, gemma4:12b 7542 MiB, gemma3:4b 3120 MiB), plus about 1 GiB: other
+# processes on the card grow after they start.
 # `options` go to llama_cpp.Llama. `keep_alive_seconds` is the idle time before the model unloads.
 # type_k/type_v = 8 is a Q8_0 KV cache, about half the VRAM of f16; a quantized V cache needs flash_attn.
+# swa_full = false: Gemma's sliding-window layers get a cache of their window, not of n_ctx (0.7 GB less
+# for gemma3:4b, 1.1 GB for gemma4:12b, the same output: /po sends one prompt and reuses no context).
 [[selection.gpu_tiers]]
-min_free_vram_mb = 16384
+min_free_vram_mb = 15600
 model = "gemma4:26b-a4b-imat"
 candidates = ["gemma4:26b-a4b-imat", "gemma4:26b-a4b", "gemma4:12b"]
 keep_alive_seconds = 3600
-options = { n_gpu_layers = -1, flash_attn = true, type_k = 8, type_v = 8 }
+options = { n_gpu_layers = -1, flash_attn = true, type_k = 8, type_v = 8, swa_full = false }
+
+# The same model as Google quantized it, which devbox downloads (weights.tsv).
+[[selection.gpu_tiers]]
+min_free_vram_mb = 15600
+model = "gemma4:26b-a4b"
+candidates = ["gemma4:26b-a4b", "gemma4:12b"]
+keep_alive_seconds = 3600
+options = { n_gpu_layers = -1, flash_attn = true, type_k = 8, type_v = 8, swa_full = false }
 
 [[selection.gpu_tiers]]
-min_free_vram_mb = 12288
+min_free_vram_mb = 8600
 model = "gemma4:12b"
 candidates = ["qwen3:14b", "gemma3:12b", "gemma4:12b"]
 keep_alive_seconds = 3600
-options = { n_gpu_layers = -1, flash_attn = true, type_k = 8, type_v = 8 }
+options = { n_gpu_layers = -1, flash_attn = true, type_k = 8, type_v = 8, swa_full = false }
 
 [[selection.gpu_tiers]]
-min_free_vram_mb = 6144
+min_free_vram_mb = 4200
 model = "gemma3:4b"
 candidates = ["gemma3:4b", "qwen3:8b"]
 keep_alive_seconds = 3600
-options = { n_gpu_layers = -1, flash_attn = true, type_k = 8, type_v = 8 }
+options = { n_gpu_layers = -1, flash_attn = true, type_k = 8, type_v = 8, swa_full = false }
 
 # On hybrid CPUs, n_threads set to the number of performance cores may be faster than the default.
 [selection.cpu]
 model = "gemma3:4b"
 candidates = ["gemma3:4b", "phi4-mini"]
 keep_alive_seconds = 3600
-options = { n_gpu_layers = 0, flash_attn = true, type_k = 8, type_v = 8 }
+options = { n_gpu_layers = 0, flash_attn = true, type_k = 8, type_v = 8, swa_full = false }
+
+# Voice messages (TG_VOICE=on): faster-whisper, English only. The weights of NAME are the CTranslate2
+# folder models_dir/NAME. The GPU model goes on a GPU with min_free_vram_mb free, beside /po's model:
+# with voice on, a [[selection.gpu_tiers]] tier needs its own min_free_vram_mb and this one together.
+# distil-large-v3 took 2269 MiB (float16, RTX 3090 Ti). Without such a GPU the CPU model runs (the GPU model on the CPU where only that one was downloaded).
+[voice]
+# Empty means TG_VOICE_MODELS, devbox's folder of downloaded weights.
+models_dir = ""
+gpu_model = "whisper-distil-large-v3"
+gpu_compute_type = "float16"
+min_free_vram_mb = 2800
+cpu_model = "whisper-small.en"
+cpu_compute_type = "int8"
+keep_alive_seconds = 3600

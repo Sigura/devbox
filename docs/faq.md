@@ -173,13 +173,27 @@ in Claude lists them (and pending pairings, groups). Strangers' messages are dro
 ([telegram/README.md](../telegram/README.md)). `devbox tg logs` shows its `tg-polish` lines:
 - *`/po has no model` and doctor says nothing of `/po`*: it is off by default. `devbox up --polish on`
   (or `TG_POLISH=on` in `.devbox.conf`), then `devbox tg restart`.
-- *`the engine's env isn't in ~/.devbox/tg-polish yet`*: the container's first start downloads it
-  (about 1 GB); `/po` works once the log says `serving on …/polish.sock`.
+- *`the engine's env isn't in ~/.devbox/tg-polish yet`*: the container's first start makes it
+  (3.4 GB on disk); `/po` works once the log says `serving on …/polish.sock`.
 - *`devbox-tg was made with other /po settings`*: the container is shared and made once:
   `devbox tg restart`.
 - *`Model … is not in …`* as `/po`'s answer: the weights of the chosen tier aren't in the folder
   under the name `default_config.toml` expects; a `polish.toml` in the bot's state folder names yours.
 - *`made from an older environment.yml`*: `rm -rf ~/.devbox/tg-polish`, then `devbox tg restart`.
+
+*A voice message reaches Claude as an attachment, or `🎙 voice, not transcribed`.* Voice as text is
+`TG_VOICE=on` ([telegram/README.md](../telegram/README.md)); `devbox doctor` has a `voice:` line:
+- *no `voice:` line, and no `🎙` answer in the chat*: it is off by default. `devbox up --voice on`,
+  then `devbox tg restart`, and `devbox restart` for a session that was already running.
+- *`voice: devbox-tg was made without it`*: `devbox tg restart` downloads the weights and starts the
+  engine.
+- *`devbox tg up` stops at `didn't download`*: run it again, it continues the file. *`its SHA-256
+  isn't the one in …/weights.tsv`*: the file is deleted and the next `devbox tg up` downloads it again.
+- *`voice: the engine's env isn't in ~/.devbox/tg-polish yet`*, *`the engine isn't running`*,
+  *`made from an older environment.yml`* (an env from before voice has no Whisper: `No module named
+  'faster_whisper'`): as for `/po` above.
+- *`⚠️ whisper-… ran on the CPU`*: no GPU of the Telegram container had room for Whisper; the text is
+  right but came slower.
 
 ## Model servers
 

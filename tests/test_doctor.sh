@@ -150,6 +150,9 @@ has "tg polish: env not made yet" "$("$DEVBOX" tg check 2>&1 || true)" "/po: the
 sed -i "s|^TG_POLISH_MODELS=.*|TG_POLISH_MODELS=$T/nope|" .devbox.conf
 has "tg polish: a missing folder" "$("$DEVBOX" tg check 2>&1 || true)" "FAIL /po: TG_POLISH_MODELS: no folder $T/nope"
 sed -i '/^TG_POLISH/d' .devbox.conf
+echo TG_VOICE=on >> .devbox.conf
+has "tg voice: env not made yet" "$("$DEVBOX" tg check 2>&1 || true)" "voice: the engine's env isn't in $HOME/.devbox/tg-polish yet"
+sed -i '/^TG_VOICE/d' .devbox.conf
 # Topics off: the bot works as one conversation, so it's a note, not a failure.
 cp "$T/bin/curl" "$T/curl.bak"
 printf '#!/bin/sh\necho %s\n' "'{\"ok\":true,\"result\":{\"username\":\"testbot\",\"has_topics_enabled\":false}}'" > "$T/bin/curl"

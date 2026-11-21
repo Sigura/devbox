@@ -1,11 +1,11 @@
 import gc
 import threading
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, BinaryIO, Callable
 
 from polish.log import logger
 
-from polish.config import EngineConfig
+from polish.config import EngineConfig, VoiceConfig
 from polish.models import ModelError, ModelStore
 from polish.selector import Selection, query_gpu_free_mb
 
@@ -55,7 +55,71 @@ def supports_gpu_offload() -> bool:
     return bool(llama_supports_gpu_offload())
 
 
-class LlamaEngine:
+class _Engine:
+    """One model in memory at a time: loaded on the first request, freed by a timer after it idled."""
+
+    def __init__(self, timer_factory: Callable[..., Any], gpu_free_mb: Callable[[int], int | None]):
+        self.timer_factory = timer_factory
+        self.gpu_free_mb = gpu_free_mb
+        # llama.cpp contexts aren't thread-safe, and the server handles requests on a thread pool.
+        self._lock = threading.RLock()
+        self._model: Any = None
+        self._key: tuple | None = None
+        self._timer: Any = None
+        self._vram: tuple[int, int] | None = None
+
+    def vram_mb(self, gpu: int) -> int:
+        loaded = self._vram
+        return loaded[1] if loaded and loaded[0] == gpu else 0
+
+    def _ensure_loaded(self, selection: Selection) -> Any:
+        key = (selection.model, selection.gpu, tuple(sorted(selection.options.items())))
+        if key == self._key:
+            return self._model
+        self.unload()
+        logger.info("loading {} on GPU {} with {}", selection.model, selection.gpu, selection.options)
+        # nvidia-smi's PIDs don't match ours inside a container, so our VRAM is measured as the drop in free memory.
+        before = self.gpu_free_mb(selection.gpu) if selection.gpu is not None else None
+        try:
+            self._model = self._load(selection)
+        except EngineError:
+            raise
+        except (ValueError, RuntimeError, OSError, ImportError) as e:
+            raise EngineError(f"Could not load {selection.model}: {e}") from e
+        self._key = key
+        if selection.gpu is not None:
+            after = self.gpu_free_mb(selection.gpu)
+            if before is None or after is None:
+                logger.warning("could not measure the VRAM {} uses on GPU {}", selection.model, selection.gpu)
+            else:
+                self._vram = (selection.gpu, max(0, before - after))
+                logger.info("{} uses {} MiB on GPU {}", selection.model, self._vram[1], selection.gpu)
+        return self._model
+
+    def _cancel_timer(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+
+    def _start_timer(self, seconds: float) -> None:
+        self._timer = self.timer_factory(seconds, self.unload)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def unload(self) -> None:
+        with self._lock:
+            self._cancel_timer()
+            if self._model is None:
+                return
+            logger.info("unloading {}", self._key[0])
+            self._close(self._model)
+            self._model = None
+            self._key = None
+            self._vram = None
+            gc.collect()
+
+
+class LlamaEngine(_Engine):
     def __init__(
         self,
         cfg: EngineConfig,
@@ -64,17 +128,10 @@ class LlamaEngine:
         timer_factory: Callable[..., Any] = threading.Timer,
         gpu_free_mb: Callable[[int], int | None] = query_gpu_free_mb,
     ):
+        super().__init__(timer_factory, gpu_free_mb)
         self.cfg = cfg
         self.store = store
         self.factory = factory
-        self.timer_factory = timer_factory
-        self.gpu_free_mb = gpu_free_mb
-        # llama.cpp contexts aren't thread-safe, and the server handles requests on a thread pool.
-        self._lock = threading.RLock()
-        self._llama: Any = None
-        self._key: tuple | None = None
-        self._timer: Any = None
-        self._vram: tuple[int, int] | None = None
 
     def supports_gpu(self) -> bool:
         return supports_gpu_offload()
@@ -88,39 +145,17 @@ class LlamaEngine:
     def installed(self) -> set[str]:
         return {name for name in self.store.sources if self.is_pulled(name)}
 
-    def vram_mb(self, gpu: int) -> int:
-        loaded = self._vram
-        return loaded[1] if loaded and loaded[0] == gpu else 0
-
-    def _ensure_loaded(self, selection: Selection) -> Any:
-        key = (selection.model, selection.gpu, tuple(sorted(selection.options.items())))
-        if key == self._key:
-            return self._llama
-        self.unload()
+    def _load(self, selection: Selection) -> Any:
         try:
             path = self.store.path(selection.model)
         except ModelError as e:
             raise EngineError(str(e)) from e
         if path is None:
             raise EngineError(f"Model {selection.model} is not in {self.store.models_dir}")
-        logger.info("loading {} on GPU {} with {}", selection.model, selection.gpu, selection.options)
-        # nvidia-smi's PIDs don't match ours inside a container, so our VRAM is measured as the drop in free memory.
-        before = self.gpu_free_mb(selection.gpu) if selection.gpu is not None else None
-        try:
-            self._llama = self.factory(
-                model_path=str(path), n_ctx=self.cfg.n_ctx, seed=0, verbose=False, **selection.options
-            )
-        except (ValueError, RuntimeError, OSError) as e:
-            raise EngineError(f"Could not load {selection.model}: {e}") from e
-        self._key = key
-        if selection.gpu is not None:
-            after = self.gpu_free_mb(selection.gpu)
-            if before is None or after is None:
-                logger.warning("could not measure the VRAM {} uses on GPU {}", selection.model, selection.gpu)
-            else:
-                self._vram = (selection.gpu, max(0, before - after))
-                logger.info("{} uses {} MiB on GPU {}", selection.model, self._vram[1], selection.gpu)
-        return self._llama
+        return self.factory(model_path=str(path), n_ctx=self.cfg.n_ctx, seed=0, verbose=False, **selection.options)
+
+    def _close(self, llama: Any) -> None:
+        llama.close()
 
     def chat(self, selection: Selection, system: str, user: str, max_tokens: int) -> Reply:
         if selection.model.startswith("qwen3"):
@@ -146,24 +181,45 @@ class LlamaEngine:
         choice = response["choices"][0]
         return Reply(choice["message"]["content"] or "", choice["finish_reason"] == "length")
 
-    def _cancel_timer(self) -> None:
-        if self._timer is not None:
-            self._timer.cancel()
-            self._timer = None
 
-    def _start_timer(self, seconds: float) -> None:
-        self._timer = self.timer_factory(seconds, self.unload)
-        self._timer.daemon = True
-        self._timer.start()
+def _create_whisper(path: str, **kwargs) -> Any:
+    from faster_whisper import WhisperModel
 
-    def unload(self) -> None:
+    return WhisperModel(path, local_files_only=True, **kwargs)
+
+
+class WhisperEngine(_Engine):
+    def __init__(
+        self,
+        cfg: VoiceConfig,
+        factory: Callable[..., Any] = _create_whisper,
+        timer_factory: Callable[..., Any] = threading.Timer,
+        gpu_free_mb: Callable[[int], int | None] = query_gpu_free_mb,
+    ):
+        super().__init__(timer_factory, gpu_free_mb)
+        self.cfg = cfg
+        self.factory = factory
+
+    def is_pulled(self, model: str) -> bool:
+        return (self.cfg.models_dir / model / "model.bin").is_file()
+
+    def _load(self, selection: Selection) -> Any:
+        if not self.is_pulled(selection.model):
+            raise EngineError(f"Model {selection.model} is not in {self.cfg.models_dir}")
+        return self.factory(str(self.cfg.models_dir / selection.model), **selection.options)
+
+    def _close(self, whisper: Any) -> None:
+        pass
+
+    def transcribe(self, selection: Selection, audio: BinaryIO) -> str:
         with self._lock:
             self._cancel_timer()
-            if self._llama is None:
-                return
-            logger.info("unloading {}", self._key[0])
-            self._llama.close()
-            self._llama = None
-            self._key = None
-            self._vram = None
-            gc.collect()
+            whisper = self._ensure_loaded(selection)
+            try:
+                # Without the VAD Whisper writes sentences of its own over silence and noise.
+                segments, _ = whisper.transcribe(audio, language="en", vad_filter=True, condition_on_previous_text=False)
+                return " ".join(segment.text.strip() for segment in segments).strip()
+            except (ValueError, RuntimeError, OSError) as e:
+                raise EngineError(f"Transcription with {selection.model} failed: {e}") from e
+            finally:
+                self._start_timer(selection.keep_alive_seconds)

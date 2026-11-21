@@ -8,8 +8,19 @@ DEFAULTS = Path(__file__).with_name("default_config.toml")
 
 @dataclass(frozen=True)
 class EngineConfig:
-    models_dir: Path
+    models_dir: Path | None
     n_ctx: int
+
+
+@dataclass(frozen=True)
+class VoiceConfig:
+    models_dir: Path | None
+    gpu_model: str
+    gpu_compute_type: str
+    min_free_vram_mb: int
+    cpu_model: str
+    cpu_compute_type: str
+    keep_alive_seconds: float
 
 
 @dataclass(frozen=True)
@@ -40,6 +51,7 @@ class Config:
     engine: EngineConfig
     models: dict[str, ModelSource]
     selection: SelectionConfig
+    voice: VoiceConfig
 
     def all_models(self) -> list[str]:
         tiers = (*self.selection.gpu_tiers, self.selection.cpu)
@@ -61,6 +73,11 @@ def _tier(raw: dict) -> Tier:
     return Tier(**{**raw, "candidates": tuple(raw.get("candidates", ()))})
 
 
+def _dir(configured: str, env: str) -> Path | None:
+    value = configured or os.environ.get(env, "")
+    return Path(value).expanduser() if value else None
+
+
 def _build(raw: dict) -> Config:
     selection = raw["selection"]
     engine = raw["engine"]
@@ -68,7 +85,7 @@ def _build(raw: dict) -> Config:
     tiers = sorted((_tier(t) for t in selection["gpu_tiers"]), key=lambda t: -t.min_free_vram_mb)
     cfg = Config(
         engine=EngineConfig(
-            models_dir=Path(engine["models_dir"] or os.environ.get("TG_POLISH_MODELS", "")).expanduser(),
+            models_dir=_dir(engine["models_dir"], "TG_POLISH_MODELS"),
             n_ctx=engine["n_ctx"],
         ),
         models=models,
@@ -78,6 +95,7 @@ def _build(raw: dict) -> Config:
             cpu=_tier(selection["cpu"]),
             gpus=tuple(selection["gpus"]),
         ),
+        voice=VoiceConfig(**{**raw["voice"], "models_dir": _dir(raw["voice"]["models_dir"], "TG_VOICE_MODELS")}),
     )
     unknown = set(cfg.all_models()) - set(models)
     if unknown:

@@ -1,7 +1,16 @@
 # /po's engine: llama.cpp built for CUDA 12 and its Python binding, from conda-forge (nothing compiles).
+# Voice: faster-whisper from PyPI (conda-forge has neither it nor CTranslate2), whose GPU build loads
+# the env's cuBLAS (llama.cpp's) and cuDNN 9.
 channels:
   - conda-forge
 dependencies:
   - python=3.12
   - llama-cpp-python=0.3.36
   - llama.cpp=11266=cuda12*
+  - cudnn=9.*
+  - pip
+  - pip:
+      - faster-whisper==1.2.1
+      - ctranslate2==4.9.0
+      # faster-whisper 1.2.1 opens audio with an argument that later PyAV releases dropped.
+      - av==17.1.0

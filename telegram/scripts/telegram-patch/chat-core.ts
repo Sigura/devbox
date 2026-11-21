@@ -1518,7 +1518,9 @@ export async function polish(text: string, warn?: (warning: string) => void): Pr
 const POLISHED_KEPT = 20
 const polished = new Map<string, { original: string; text: string }>()
 
-export async function polishPreview(chat_id: string, text: string, reply: Reply): Promise<void> {
+// heard: the text is a voice message's transcript (with what to say first about its transcription),
+// which a failed polish must not lose: the preview then offers it as it was heard.
+export async function polishPreview(chat_id: string, text: string, reply: Reply, heard?: string): Promise<void> {
   if (!polishModel()) {
     await reply("/po has no model: the Telegram container's engine isn't running (TG_POLISH_MODELS; devbox doctor tells why) and TG_POLISH_URL isn't set.")
     return
@@ -1528,16 +1530,20 @@ export async function polishPreview(chat_id: string, text: string, reply: Reply)
     return
   }
   let out: string
-  let warning = ''
+  let warning = heard ?? ''
   io.typing(chat_id, true)
   const slow = setTimeout(() => {
     void reply('⏳ /po: the model is loading its weights (the first request after it idled); the answer follows.').catch(() => {})
   }, POLISH_SLOW_MS)
   try {
-    out = await polish(text, w => { warning = `⚠️ ${escapeHtml(w)}\n` })
+    out = await polish(text, w => { warning += `⚠️ ${escapeHtml(w)}\n` })
   } catch (err) {
-    await reply(`/po: ${err instanceof Error ? err.message : err}`)
-    return
+    if (heard == null) {
+      await reply(`/po: ${err instanceof Error ? err.message : err}`)
+      return
+    }
+    warning += `⚠️ /po: ${escapeHtml(String(err instanceof Error ? err.message : err))}\n`
+    out = text
   } finally {
     clearTimeout(slow)
     io.typing(chat_id, false)
@@ -1546,7 +1552,8 @@ export async function polishPreview(chat_id: string, text: string, reply: Reply)
   polished.set(id, { original: text, text: out })
   if (polished.size > POLISHED_KEPT) polished.delete(polished.keys().next().value!)
   const same = out === text
-  await reply(`${warning}${same ? '✨ Nothing to change:' : '✨ Polished:'}\n${quote(out)}`, {
+  const title = heard == null ? (same ? '✨ Nothing to change:' : '✨ Polished:') : same ? '🎙 Heard:' : '🎙 Heard, polished:'
+  await reply(`${warning}${title}\n${quote(out)}`, {
     html: true,
     buttons: [
       [
@@ -1565,4 +1572,62 @@ export function polishChoice(id: string, action: string): string | undefined {
   if (!p) return undefined
   polished.delete(id)
   return action === 'send' ? p.text : action === 'orig' ? p.original : ''
+}
+
+// Voice (TG_VOICE=on): the engine of the Telegram daemon's container (polish/server.py, Whisper) turns a
+// voice message, audio file or video note into text at the socket /po uses.
+export const voiceOn = (): boolean => process.env.TG_VOICE === 'on'
+const VOICE_MAX_BYTES = 20 * 1024 * 1024   // what Telegram lets a bot download
+
+export async function transcribe(audio: Uint8Array, warn?: (warning: string) => void): Promise<string> {
+  const res = await fetch('http://polish/v1/audio/transcriptions', {
+    unix: polishSocket(),
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: audio,
+    signal: AbortSignal.timeout(POLISH_TIMEOUT_MS),
+  })
+  if (!res.ok) throw new Error(`the engine answered ${res.status}: ${(await res.text()).slice(0, 300)}`)
+  const body = (await res.json()) as { text: string; warning?: string | null }
+  if (body.warning) warn?.(body.warning)
+  return body.text.trim()
+}
+
+// What a voice message becomes: its text to send to Claude now (echoed to the user with a Copy button),
+// '' when nothing is to be sent (no speech, or TG_POLISH is on: the user sends the polished text with
+// /po's buttons), undefined when it couldn't be transcribed and goes to Claude as the attachment it is.
+export async function voicePreview(
+  chat_id: string, size: number | undefined, download: () => Promise<Uint8Array>, caption: string, reply: Reply,
+): Promise<string | undefined> {
+  let heard: string
+  let warning = ''
+  io.typing(chat_id, true)
+  const slow = setTimeout(() => {
+    void reply('⏳ voice: Whisper is loading its weights (the first message after it idled); the text follows.').catch(() => {})
+  }, POLISH_SLOW_MS)
+  try {
+    if ((size ?? 0) > VOICE_MAX_BYTES) throw new Error('the file is over 20 MB, more than a bot may download')
+    if (!existsSync(polishSocket())) throw new Error("the Telegram container's engine isn't running (devbox doctor tells why)")
+    heard = await transcribe(await download(), w => { warning = `⚠️ ${escapeHtml(w)}\n` })
+  } catch (err) {
+    await reply(`🎙 voice, not transcribed: ${err instanceof Error ? err.message : err}. Claude gets it as an attachment.`)
+    return undefined
+  } finally {
+    clearTimeout(slow)
+    io.typing(chat_id, false)
+  }
+  if (!heard) {
+    await reply('🎙 voice: no speech heard, so nothing is sent to Claude.')
+    return ''
+  }
+  const text = caption ? `${caption}\n\n${heard}` : heard
+  if (process.env.TG_VOICE_POLISH === 'on' && polishModel()) {
+    await polishPreview(chat_id, text, reply, warning)
+    return ''
+  }
+  await reply(`${warning}🎙 Heard, sent to Claude:\n${quote(text)}`, {
+    html: true,
+    ...(text.length <= COPY_MAX ? { buttons: [[{ label: '📋 Copy', data: '', copy: text }]] } : {}),
+  })
+  return text
 }

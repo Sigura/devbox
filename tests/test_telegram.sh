@@ -306,7 +306,7 @@ seconds, unload = timers[-1]
 unload()
 print(seconds, log[-1])
 # The GPUs fill up: the CPU tier's model, and /po is told.
-free.update({0: 3000, 1: 5000, 2: 4000}); selector.invalidate()
+free.update({0: 3000, 1: 4000, 2: 3500}); selector.invalidate()
 po()
 print(log[-2])
 PY
@@ -317,10 +317,123 @@ load gu-q4_0_dn-q4_0.gguf gpu layers -1 on 1
 <text> helo [[P0]] world </text>
 <text> helo [[P0]] world </text>
 3600 closed
-warning: gemma3:4b ran on the CPU: no GPU has room for a GPU model (the most free one: 5000 MiB)
+warning: gemma3:4b ran on the CPU: no GPU has room for a GPU model (the most free one: 4000 MiB)
 Hello, `x` world.
 load gemma-3-4b-it-Q4_K_M.gguf gpu layers 0 on None'
+  # Voice at the same socket, here with a fake Whisper: the GPU's model where a card has room for it, the
+  # CPU's with a warning where none has; and a /po tier leaves that room beside its model.
+  mkdir -p "$T/eng/voice/whisper-distil-large-v3" "$T/eng/voice/whisper-small.en"
+  touch "$T/eng/voice/whisper-distil-large-v3/model.bin" "$T/eng/voice/whisper-small.en/model.bin"
+  cat > "$T/hear.ts" <<TS
+import { init, transcribe, type ChatIO } from '$ROOT/telegram/scripts/telegram-patch/chat-core.ts'
+init({ typing() {} } as unknown as ChatIO, { name: 'telegram', label: 'Telegram', stateDir: '$T/eng', restartFile: '$T/restart' })
+console.log(await transcribe(new TextEncoder().encode('ogg bytes'), w => console.log('warning: ' + w)).catch(e => 'refused: ' + e.message))
+TS
+  cat > "$T/voice.py" <<PY
+import subprocess, sys, threading
+from pathlib import Path
+from types import SimpleNamespace
+sys.path.insert(0, "$ROOT/telegram/scripts")
+from polish.config import load_config
+from polish.engine import WhisperEngine
+from polish.selector import ModelSelector
+from polish.server import serve
+
+log = []
+class Whisper:
+    def __init__(self, path, **kw): log.append(f"load {Path(path).name} {kw}")
+    def transcribe(self, audio, **kw):
+        log.append(f"{audio.read().decode()} {kw['language']}")
+        return iter([SimpleNamespace(text=" Fix the test,"), SimpleNamespace(text=" please. ")]), None
+class Timer:
+    def __init__(self, seconds, fn): pass
+    def start(self): pass
+    def cancel(self): pass
+
+cfg = load_config(Path("$T/eng/polish.toml"))
+whisper = WhisperEngine(cfg.voice, factory=Whisper, timer_factory=Timer, gpu_free_mb=lambda gpu: 20000)
+free = {0: 2000, 1: 20000}
+selector = ModelSelector(cfg.selection, whisper.vram_mb, free_vram_mb=lambda: dict(free), reserved_mb=cfg.voice.min_free_vram_mb)
+server = serve(None, selector, Path("$T/eng/polish.sock"), whisper)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+hear = lambda: print(subprocess.run(["bun", "$T/hear.ts"], capture_output=True, text=True).stdout.strip())
+hear(); hear()
+free.update({0: 2000, 1: 2000})
+hear()
+print(*log, sep="\\n")
+free.update({1: 15600 + cfg.voice.min_free_vram_mb - 1})
+print(selector.select().model)
+free.update({1: 15600 + cfg.voice.min_free_vram_mb})
+selector.invalidate(); print(selector.select().model)
+PY
+  eq "voice: the container's engine at its socket: Whisper on the GPU with room, loaded once; on the CPU with a warning; /po leaves its room" "$(TG_VOICE_MODELS="$T/eng/voice" python3 -B "$T/voice.py" 2>&1 | grep -v ' tg-polish [a-z]*: ')" \
+"Fix the test, please.
+Fix the test, please.
+warning: whisper-small.en ran on the CPU: no GPU has room for a GPU model (the most free one: 2000 MiB)
+Fix the test, please.
+load whisper-distil-large-v3 {'device': 'cuda', 'device_index': 1, 'compute_type': 'float16'}
+ogg bytes en
+ogg bytes en
+load whisper-small.en {'device': 'cpu', 'compute_type': 'int8'}
+ogg bytes en
+gemma4:12b
+gemma4:26b-a4b-imat"
+  # The weights devbox downloads (weights.tsv) are the models the tiers name, on cards that hold them.
+  eq "voice: the manifest's models are the config's, and fit their cards" "$(python3 -B - <<PY 2>&1
+import sys
+from pathlib import Path
+sys.path.insert(0, "$ROOT/telegram/scripts")
+from polish.config import load_config
+cfg = load_config(Path("/nonexistent"))
+rows = [l.split() for l in Path("$ROOT/telegram/scripts/polish/weights.tsv").read_text().splitlines() if l and not l.startswith("#")]
+tiers = {t.model.replace(":", "-"): t.min_free_vram_mb + cfg.voice.min_free_vram_mb for t in cfg.selection.gpu_tiers}
+need = {**tiers, cfg.voice.gpu_model: cfg.voice.min_free_vram_mb, cfg.voice.cpu_model: 0, cfg.selection.cpu.model.replace(":", "-"): 0}
+for kind, name, card, repo, rev, file, sha, size in rows:
+    if name not in need: print(name, "is in no tier")
+    elif int(card) and int(card) < need[name]: print(name, "needs", need[name], "MiB, more than a card of", card)
+    if len(rev) != 40 or len(sha) != 64 or not size.isdigit(): print(name, file, "isn't pinned")
+print(sorted({(r[0], r[1]) for r in rows}))
+PY
+)" "[('polish', 'gemma3-4b'), ('polish', 'gemma4-12b'), ('polish', 'gemma4-26b-a4b'), ('voice', 'whisper-distil-large-v3'), ('voice', 'whisper-small.en')]"
 else echo "  skip /po engine (python3 older than 3.11)"; fi
+# A voice message with TG_VOICE: its text goes to Claude and back to the user with a Copy button; with
+# TG_POLISH it is polished and waits for /po's buttons, as heard when the polish fails; silence sends
+# nothing; and without the engine Claude gets the attachment.
+cat > "$T/voice.ts" <<TS
+import { init, voicePreview, polishChoice, type ChatIO } from '$ROOT/telegram/scripts/telegram-patch/chat-core.ts'
+import { mkdirSync } from 'fs'
+mkdirSync('$T/vs', { recursive: true })
+let heard = 'fix the test pls', polished = 'Fix the test, please.', said: any[] = []
+const engine = Bun.serve({ unix: '$T/vs/polish.sock', async fetch(req) {
+  if (req.url.endsWith('/audio/transcriptions')) return Response.json({ text: heard && heard + ' ' + (await req.arrayBuffer()).byteLength, warning: null })
+  return polished ? Response.json({ choices: [{ message: { content: polished }, finish_reason: 'stop' }] }) : new Response('no model', { status: 503 })
+} })
+init({ typing() {} } as unknown as ChatIO, { name: 'telegram', label: 'Telegram', stateDir: '$T/vs', restartFile: '$T/restart' })
+delete process.env.TG_POLISH_URL
+const audio = async () => new Uint8Array(3)
+const reply = async (t: string, o: any) => { said.push(t.replace(/<[^>]+>/g, '') + ' [' + (o?.buttons ?? []).flat().map((b: any) => b.copy ?? b.data.split(':')[1]).join() + ']') }
+const show = (r: unknown) => { console.log(JSON.stringify(r), said.join(' | ').replace(/\n/g, ' ')); said = [] }
+show(await voicePreview('1', 3, audio, '', reply))
+show(await voicePreview('1', 3, audio, 'About CI:', reply))
+process.env.TG_VOICE_POLISH = 'on'
+show(await voicePreview('1', 3, audio, '', reply))
+polished = ''
+show(await voicePreview('1', 3, audio, '', reply))
+heard = ''
+show(await voicePreview('1', 3, audio, '', reply))
+show(await voicePreview('1', 21 * 1024 * 1024, audio, '', reply))
+engine.stop(true)
+init({ typing() {} } as unknown as ChatIO, { name: 'telegram', label: 'Telegram', stateDir: '$T/none', restartFile: '$T/restart' })
+show(await voicePreview('1', 3, audio, '', reply))
+TS
+eq "voice: text to Claude with Copy; polished behind /po's buttons; silence; no engine" "$(bun "$T/voice.ts" 2>&1)" \
+'"fix the test pls 3" 🎙 Heard, sent to Claude: fix the test pls 3 [fix the test pls 3]
+"About CI:\n\nfix the test pls 3" 🎙 Heard, sent to Claude: About CI:  fix the test pls 3 [About CI:  fix the test pls 3]
+"" 🎙 Heard, polished: Fix the test, please. [send,orig,drop,Fix the test, please.]
+"" ⚠️ /po: the model answered 503: no model 🎙 Heard: fix the test pls 3 [send,drop,fix the test pls 3]
+"" 🎙 voice: no speech heard, so nothing is sent to Claude. []
+undefined 🎙 voice, not transcribed: the file is over 20 MB, more than a bot may download. Claude gets it as an attachment. []
+undefined 🎙 voice, not transcribed: the Telegram container'"'"'s engine isn'"'"'t running (devbox doctor tells why). Claude gets it as an attachment. []'
 # devbox mounts the bot's .env and access.json read-only (PROTECT_HOST): the token still loads when
 # chmod fails, and the allowlist is read but never written, with pairing downgraded to allowlist.
 OURS="$ROOT/telegram/scripts/telegram-patch/ours.ts"

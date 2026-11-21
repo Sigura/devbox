@@ -69,6 +69,10 @@ ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com
 #                               # TG_POLISH_GPUS=device=0 picks its GPU. Set it in ~/.config/devbox/default.conf
 # TG_POLISH=on                  # Telegram's /po, with the settings around (devbox up --polish on writes it). Off by default:
 #                               # the Telegram container gets no engine (no env download, no model loaded), the plugin no endpoint
+# TG_VOICE=on                   # Telegram voice messages, audio files and video notes reach Claude as text (Whisper, English;
+#                               # devbox up --voice on writes it). devbox tg up downloads the weights into ~/.devbox/tg-models:
+#                               # Whisper, and with TG_POLISH=on and no TG_POLISH_MODELS/TG_POLISH_URL the /po model for
+#                               # this machine's GPU; the text is then polished and you send it with a button (telegram/README.md)
 # TG_POLISH_URL=http://llm-local:8080/v1   # Telegram's /po TEXT: this OpenAI-compatible model polishes the text and
 #                               # you send it to Claude with a button (telegram/README.md); TG_POLISH_MODEL: its model name
 # GIT_SIGNING=off               # your git config signs commits: turn signing off in containers only

@@ -6,7 +6,7 @@ from typing import Callable
 
 from polish.log import logger
 
-from polish.config import SelectionConfig, Tier
+from polish.config import SelectionConfig, Tier, VoiceConfig
 
 # GPUs are matched to nvidia-smi indices, which follow PCI order; CUDA's default order is fastest-first.
 os.environ.setdefault("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
@@ -79,9 +79,14 @@ class ModelSelector:
         loaded_vram_mb: Callable[[int], int],
         free_vram_mb: Callable[[], dict[int, int] | None] = query_free_vram_mb,
         clock: Callable[[], float] = time.monotonic,
+        installed: Callable[[str], bool] = lambda model: True,
+        reserved_mb: int = 0,
     ):
         self.cfg = cfg
         self.loaded_vram_mb = loaded_vram_mb
+        self.installed = installed
+        # VRAM a tier leaves free on its GPU: the voice model's, which loaded_vram_mb then counts too.
+        self.reserved_mb = reserved_mb
         self.free_vram_mb = free_vram_mb
         self.clock = clock
         self.visible = cuda_visible_gpus()
@@ -91,15 +96,16 @@ class ModelSelector:
         self._cached: Selection | None = None
         self._expires = 0.0
 
-    def available_gpus(self) -> list[tuple[int, int, int]] | None:
+    def available_gpus(self, loaded_vram_mb: Callable[[int], int] | None = None) -> list[tuple[int, int, int]] | None:
         """(nvidia-smi index, CUDA position, VRAM we could use there) in order of preference."""
         free = self.free_vram_mb()
         if free is None:
             return None
+        reusable = loaded_vram_mb or self.loaded_vram_mb
         # VRAM held by our own loaded model is reusable. Without counting it, that model pushes
         # the next request into a lower tier and the two tiers keep swapping.
         gpus = [
-            (gpu, position, free[gpu] + self.loaded_vram_mb(gpu))
+            (gpu, position, free[gpu] + reusable(gpu))
             for gpu, position in candidate_gpus(free, self.visible, self.cfg.gpus)
         ]
         # Not burnish's order (the first GPU with room): without [selection] gpus, the GPU with the
@@ -110,7 +116,7 @@ class ModelSelector:
 
     def fit(self, tier: Tier, gpus: list[tuple[int, int, int]]) -> Selection | None:
         for gpu, position, available in gpus:
-            if available >= tier.min_free_vram_mb:
+            if available >= tier.min_free_vram_mb + self.reserved_mb:
                 return selection_from_tier(tier, True, available, gpu, position)
         return None
 
@@ -119,7 +125,7 @@ class ModelSelector:
         if gpus is None:
             return selection_from_tier(self.cfg.cpu, False)
         for tier in self.cfg.gpu_tiers:
-            chosen = self.fit(tier, gpus)
+            chosen = self.fit(tier, gpus) if self.installed(tier.model) else None
             if chosen:
                 return chosen
         if gpus:
@@ -142,3 +148,15 @@ class ModelSelector:
 
     def invalidate(self) -> None:
         self._cached = None
+
+    def voice(self, cfg: VoiceConfig, loaded_vram_mb: Callable[[int], int], installed: Callable[[str], bool]) -> Selection:
+        gpus = self.available_gpus(loaded_vram_mb)
+        if installed(cfg.gpu_model):
+            for gpu, position, available in gpus or []:
+                if available >= cfg.min_free_vram_mb:
+                    options = {"device": "cuda", "device_index": position, "compute_type": cfg.gpu_compute_type}
+                    return Selection(cfg.gpu_model, cfg.keep_alive_seconds, True, available, options, gpu)
+        model = cfg.cpu_model if installed(cfg.cpu_model) else cfg.gpu_model
+        best = max((available for _, _, available in gpus or []), default=None)
+        options = {"device": "cpu", "compute_type": cfg.cpu_compute_type}
+        return Selection(model, cfg.keep_alive_seconds, False, best, options, gpus_busy=bool(gpus))

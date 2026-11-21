@@ -61,6 +61,8 @@
 #      project (.devbox.conf):
 #       --polish on|off                         Telegram's /po (TG_POLISH; default off: no engine, env or
 #                                               model for it)
+#       --voice on|off                          Telegram voice messages reach Claude as text (TG_VOICE;
+#                                               default off; on: Whisper's weights are downloaded)
 #       --role ml|none|NAME                     kind of project (default ml): ml gets conda and a project
 #                                               env, writable by Claude; other roles get no conda and no
 #                                               samples questions; a role in ROLE_TEMPLATES also gets its template
@@ -154,6 +156,7 @@
 #         devbox tg up|down|restart|status|logs   the daemon container (`up` starts it on demand)
 #         devbox tg up|restart --polish on|off    the same, with /po turned on or off from now on (TG_POLISH
 #                                      in .devbox.conf; off by default)
+#         devbox tg up|restart --voice on|off     the same for voice messages as text (TG_VOICE)
 #           in Telegram: a topic per project folder, opened when its Claude starts; /restart, /new,
 #           /resume there; Claude's questions and tool events arrive in it; a finished job posts there.
 #           Settings (.devbox.conf): TG_BOT=NAME a bot of its own for this project (then tg setup in
@@ -414,7 +417,7 @@ LLM_CONFIG_DIR=""        # provider file: a folder of OpenCode agents, commands 
                          # read-only at its own path (OPENCODE_CONFIG_DIR; devbox's permissions and MCP still win)
 LLM_TOOLS_DIR=""         # provider file: a folder of commands, read-only at its own path and on PATH there
 TG_POLISH=off            # on: Telegram's /po, with the next settings. off: none, whatever they say: no engine in the
-                         # Telegram container (its env of about 1 GB isn't downloaded, no model is loaded), no
+                         # Telegram container (its env of 3.4 GB isn't made, no model is loaded), no
                          # endpoint for the plugin
 TG_POLISH_URL=""         # Telegram's /po: the OpenAI-compatible endpoint of the model that polishes a message before
                          # it goes to Claude, e.g. http://llm-local:8080/v1 (telegram/README.md). Empty: no /po
@@ -423,6 +426,11 @@ TG_POLISH_MODELS=""      # /po without a model server: a folder of GGUF weights 
                          # ~/.local/share/burnish/models) for the engine in the Telegram daemon's container, which loads
                          # a model on the first /po and frees it after an idle hour. For the machine's default.conf
 TG_POLISH_GPUS=all       # the GPUs of that engine: all, none, a count or device=0,1
+TG_VOICE=off             # on: a voice message, audio file or video note in Telegram is transcribed (Whisper, English) by
+                         # the engine in the Telegram container and reaches Claude as text; with TG_POLISH=on it is
+                         # polished and you send it with a button. devbox tg up downloads the weights into
+                         # ~/.devbox/tg-models: Whisper, and /po's model for this machine's GPU when TG_POLISH is on
+                         # without TG_POLISH_MODELS or TG_POLISH_URL (telegram/README.md)
 GIT_SIGNING=host         # host: your git config as is (signed commits fail in containers: no keys there);
                          # off: commit.gpgsign/tag.gpgSign false in containers only
 DOTFILES=()              # your shell/editor config, read-only at the same path: paths relative to ~ (or absolute),
@@ -473,6 +481,7 @@ case "$GIT_SIGNING" in host|off) ;; *) die "GIT_SIGNING must be host or off" ;; 
 case "$GH_FORCE_PUSH" in on|off) ;; *) die "GH_FORCE_PUSH must be on or off" ;; esac
 case "$JOB_MCP" in auto|off|restart|on) ;; *) die "JOB_MCP must be auto, off, restart or on" ;; esac
 case "$TG_POLISH" in on) ;; off) TG_POLISH_MODELS="" TG_POLISH_URL="" ;; *) die "TG_POLISH must be on or off" ;; esac
+case "$TG_VOICE" in on|off) ;; *) die "TG_VOICE must be on or off" ;; esac
 apt_names() { local x; for x in "$@"; do [[ $x =~ ^[a-z0-9][a-z0-9+.:=~-]*$ ]] || die "$x isn't an apt package name (APT_PACKAGES, devbox install)"; done; }
 apt_names ${APT_PACKAGES[@]+"${APT_PACKAGES[@]}"}
 [ -n "$BASE" ] || BASE="$(. /etc/os-release; echo "${ID}:${VERSION_ID}")"
@@ -595,12 +604,12 @@ case "$cmd" in
                  echo "devbox: tg: patch applied to the plugin (a running container loads it after devbox restart)"
                fi ;;
       check)   tg_check ;;
-      up)      tg_polish_opt "$@"; tg_up ;;
+      up)      tg_opts "$@"; tg_up ;;
       down)    docker rm -f "$TG_NAME" >/dev/null && echo "devbox: removed $TG_NAME" ;;
-      restart) tg_polish_opt "$@"; docker rm -f "$TG_NAME" >/dev/null 2>&1 || true; tg_up ;;
+      restart) tg_opts "$@"; docker rm -f "$TG_NAME" >/dev/null 2>&1 || true; tg_up ;;
       status)  docker ps -a --filter label=devbox.tg=1 --format 'table {{.Names}}\t{{.Status}}\t{{.Label "devbox.tg.state"}}' ;;
       logs)    follow_logs "$TG_NAME" ;;
-      *)       die "tg setup|check|up [--polish on|off]|down|restart [--polish on|off]|status|logs|install" ;;
+      *)       die "tg setup|check|up [--polish on|off] [--voice on|off]|down|restart [--polish on|off] [--voice on|off]|status|logs|install" ;;
     esac ;;
   net)
     case "${1:-status}" in

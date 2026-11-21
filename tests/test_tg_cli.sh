@@ -225,6 +225,53 @@ sed -i "s|^TG_POLISH_MODELS=.*|TG_POLISH_MODELS=$T/nope|" .devbox.conf
 has "polish: a missing folder is said" "$out" "TG_POLISH_MODELS: no folder $T/nope"
 has "polish: a missing folder still starts the daemon" "$tg" "--memory 512m "
 sed -i '/^TG_POLISH/d' .devbox.conf
+# TG_VOICE: devbox tg up downloads the manifest's weights for this machine's largest card into
+# ~/.devbox/tg-models, each file checked against its SHA-256, and the engine gets the folder read-only.
+# /po's model comes with them when TG_POLISH is on and names neither a folder nor an endpoint.
+mkdir -p "$T/vbin"; m="$HOME/.devbox/tg-models"
+sum() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
+cat > "$T/weights.tsv" <<EOF
+# KIND NAME MIN_CARD_MB REPO REVISION FILE SHA256 BYTES
+voice whisper-small 0 org/small rev1 model.bin $(sum small) 5
+voice whisper-large 4000 org/large rev2 model.bin $(sum large) 5
+voice whisper-large 4000 org/large rev2 config.json $(sum large) 5
+polish tiny 0 org/tiny rev3 tiny.gguf $(sum gguf) 4
+polish big 11000 org/big rev4 big.gguf $(sum gguf) 4
+EOF
+cat > "$T/vbin/curl" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "curl $*" >> "$STUB_LOG"
+while [ $# -gt 1 ]; do [ "$1" != -o ] || out="$2"; shift; done
+case "$1" in */org/small/*) printf small ;; */org/large/*) printf large ;; *) printf gguf ;; esac > "$out"
+STUB
+printf '#!/usr/bin/env bash\nprintf "0, 24564\\n1, 8192\\n"\n' > "$T/vbin/nvidia-smi"; chmod +x "$T/vbin/"*
+voice() { : > "$STUB_LOG"; out="$(PATH="$T/vbin:$PATH" DEVBOX_TG_WEIGHTS="$T/weights.tsv" "$DEVBOX" tg restart "$@" 2>&1)"; tg="$(grep -- '--name devbox-tg ' "$STUB_LOG" || true)"; }
+voice --voice on
+has "voice on by flag: saved in the project" "$out" "saved TG_VOICE=on in $PWD/.devbox.conf"
+eq "voice: the GPU machine's Whisper, every file of it" "$(cd "$m" && echo */*)" "whisper-large/config.json whisper-large/model.bin"
+has "voice: from the pinned commit" "$(cat "$STUB_LOG")" "https://huggingface.co/org/large/resolve/rev2/model.bin"
+has "voice: the engine, its weights read-only" "$tg" "-e TG_POLISH_HOME=$ph -v $ph:$ph -e TG_VOICE_MODELS=$m -v $m:$m:ro --gpus all "
+has "voice: labelled" "$tg" "--label devbox.tg.voice=on "
+eq "voice: no /po model without TG_POLISH" "$(grep -c -- '-e TG_POLISH_MODELS' <<<"$tg" || true)" 0
+voice
+eq "voice: weights that are there aren't downloaded again" "$(grep -c '^curl' "$STUB_LOG" || true)" 0
+echo TG_POLISH=on >> .devbox.conf; voice
+eq "voice + /po: the model for a 24 GB card" "$(cd "$m" && echo big/* tiny*)" "big/big.gguf tiny*"
+has "voice + /po: one folder for both, mounted once" "$tg" "-e TG_POLISH_MODELS=$m -e TG_POLISH_HOME=$ph -v $m:$m:ro -v $ph:$ph -e TG_VOICE_MODELS=$m --gpus"
+echo TG_POLISH_GPUS=device=1 >> .devbox.conf; voice
+eq "voice + /po: the model for the engine's own card" "$(cd "$m" && echo tiny/*)" "tiny/tiny.gguf"
+sed -i 's/^TG_POLISH_GPUS=.*/TG_POLISH_GPUS=none/' .devbox.conf; voice
+eq "voice: without a GPU, the CPU's Whisper" "$(cd "$m" && echo whisper-small/*)" "whisper-small/model.bin"
+: > "$STUB_LOG"; PATH="$T/vbin:$PATH" DEVBOX_TG_WEIGHTS="$T/weights.tsv" "$DEVBOX" up >/dev/null 2>&1
+has "voice: the plugin is told, and whether to polish" "$(grep -- ' run ' "$STUB_LOG" | grep -v -- '--name devbox-tg ' || true)" "-e TG_VOICE=on -e TG_VOICE_POLISH=on "
+rm -rf "$m"; sed -i "s/$(sum small)/$(sum other)/" "$T/weights.tsv"; voice || true
+has "voice: a file with another SHA-256 is refused" "$out" "whisper-small/model.bin: its SHA-256 isn't the one in $T/weights.tsv"
+eq "voice: and deleted" "$(ls "$m/whisper-small")" ""
+eq "voice: and the daemon isn't started" "$tg" ""
+: > "$STUB_LOG"; "$DEVBOX" tg restart --voice off --polish off >/dev/null 2>&1; tg="$(grep -- '--name devbox-tg ' "$STUB_LOG" || true)"
+has "voice off by flag: the small daemon" "$tg" "--memory 512m --pids-limit 256 "
+has "voice: the flag takes on or off" "$("$DEVBOX" tg restart --voice 2>&1 || true)" "--voice takes on|off"
+sed -i '/^TG_/d' .devbox.conf
 : > "$STUB_LOG"; "$DEVBOX" up >/dev/null 2>&1
 eq "llm: none by default" "$(grep -c ANTHROPIC_BASE_URL "$STUB_LOG" || true)" 0
 

@@ -95,8 +95,10 @@ A bot with topics off still works, as one conversation in its plain chat:
   then `devbox up` says the project has no Telegram.
 
 ## `/po`'s engine in the daemon's container (`TG_POLISH_MODELS`)
-`scripts/polish/` is burnish's engine, copied: `engine.py` and `selector.py` as they are (imports
-aside), `config.py`, `models.py` and `default_config.toml` cut down to what the engine reads (no
+`scripts/polish/` is burnish's engine, copied: `engine.py` and `selector.py` as they were (imports
+aside) until voice: `engine.py` now also holds `WhisperEngine`, on a base class shared with
+`LlamaEngine`, and `selector.py` passes over tiers whose model isn't in the folder and leaves room
+for Whisper; `config.py`, `models.py` and `default_config.toml` cut down to what the engine reads (no
 downloads, no LanguageTool, no DeepSeek). `server.py` is ours: the chat-completions call of `/po` on a
 Unix socket, `polish.sock` in the bot's state folder, which every session's container already mounts.
 No port, no firewall opening, and nothing of burnish or another project runs.
@@ -111,7 +113,8 @@ then `devbox tg restart` (the daemon's container is shared by all projects and m
 
 - **Weights:** `MODELS/NAME/FILE.gguf`, `NAME` and `FILE` as in `scripts/polish/default_config.toml`
   (`gemma4:26b-a4b-imat` → `gemma4-26b-a4b-imat/gu-q4_0_dn-q4_0.gguf`). The folder is mounted
-  read-only; devbox downloads no model. Other models, tiers or `keep_alive_seconds`: a `polish.toml`
+  read-only; devbox downloads no model into it (with `TG_VOICE=on` and no `TG_POLISH_MODELS` it
+  downloads one into its own folder: [voice](#voice-messages-as-text-tg_voice)). Other models, tiers or `keep_alive_seconds`: a `polish.toml`
   in the bot's state folder (`~/.claude/channels/telegram/`), same keys; tables merge, lists replace.
 - **Which model:** the GPU with the most free VRAM (from `nvidia-smi`) gets the highest tier it has
   room for; a GPU that already holds the model keeps it. This differs from burnish, which takes the
@@ -121,13 +124,56 @@ then `devbox tg restart` (the daemon's container is shared by all projects and m
   CUDA context of a few hundred MB on each GPU it sees: `TG_POLISH_GPUS` narrows that.
 - **llama.cpp:** a conda env with conda-forge's CUDA 12 build and `llama-cpp-python`
   (`scripts/polish/environment.yml`; nothing compiles). The container's first start makes it in
-  `~/.devbox/tg-polish` on the host, a download of about 1 GB (2.7 GB on disk) that `devbox tg logs` shows, and every
+  `~/.devbox/tg-polish` on the host, 3.4 GB on disk that `devbox tg logs` shows, and every
   later start uses that copy. It is never remade unasked: when `environment.yml` changes,
   `devbox doctor` says so; `rm -rf ~/.devbox/tg-polish` and `devbox tg restart` make it again.
 - **The container** then has the GPUs and no 512 MB memory limit; without `TG_POLISH_MODELS` it is
   as small as before. An NVIDIA GPU with a CUDA 12 driver is assumed.
 - `devbox doctor` (and `devbox tg check`) says whether the engine runs, is still being installed,
   or the container was made with other settings.
+
+## Voice messages as text (`TG_VOICE`)
+A voice message, an audio file or a video note becomes text before Claude sees it: the plugin
+downloads it from Telegram (`ours.ts`) and posts it to `/v1/audio/transcriptions` at `polish.sock`
+(`chat-core.ts`), where the engine above runs [faster-whisper](https://github.com/SYSTRAN/faster-whisper)
+(`WhisperEngine` in `scripts/polish/engine.py`). English only. Nothing of burnish or text2audio runs.
+
+```bash
+devbox up --voice on           # or TG_VOICE=on in .devbox.conf; off by default
+devbox tg restart              # downloads the weights, starts the engine
+```
+
+- **In the chat:** the text goes to Claude as your message, and comes back to you as
+  `🎙 Heard, sent to Claude:` with 📋 Copy (up to 256 characters; a longer text copies on a tap), to
+  paste, edit and send yourself. A caption stays in front of it. With `TG_POLISH=on` nothing is sent
+  yet: the text is polished and shown as `/po` shows it, with ✅ Send, ↩️ Original (as heard),
+  ✖️ Cancel and 📋 Copy; when the polish fails, the text as heard gets the buttons. Silence sends
+  nothing. A file over 20 MB (more than a bot may download) or a stopped engine is said in the chat,
+  and Claude gets the attachment as without `TG_VOICE`.
+- **Weights:** `devbox tg up` (so `devbox up` too, when it starts the daemon) downloads them with
+  `curl` on the host into `~/.devbox/tg-models`, from huggingface.co at the commits pinned in
+  `scripts/polish/weights.tsv`, and checks each file's SHA-256 before it gets its name; a file of
+  the manifest's size isn't downloaded or hashed again. The machine gets what its largest GPU (of
+  `TG_POLISH_GPUS`) holds: `distil-large-v3` (1.5 GB) with a GPU, `small.en` (0.5 GB) without one.
+- **`/po`'s model too**, when `TG_POLISH=on` names neither `TG_POLISH_MODELS` nor `TG_POLISH_URL`:
+
+  | largest GPU | `/po`'s model | download | VRAM after a `/po` | with Whisper beside it |
+  |---|---|---|---|---|
+  | 24 GB | `gemma4:26b-a4b` (Google's QAT q4_0) | 14.4 GB | 14596 MiB | 16865 MiB |
+  | 12 or 16 GB | `gemma4:12b` (Google's QAT q4_0) | 7.0 GB | 7542 MiB | 9811 MiB |
+  | smaller, or none | `gemma3:4b` (Q4_K_M) | 2.5 GB | 3120 MiB | 5389 MiB (on a GPU of 8 GB) |
+
+  (measured on an RTX 3090 Ti, `n_ctx` 8192; distil-large-v3 alone takes 2269 MiB). The tiers'
+  `min_free_vram_mb` in `default_config.toml` are these plus about 1 GiB, since other processes on
+  a card grow after they start.
+  The engine then reads its models from `~/.devbox/tg-models`, and a tier whose model isn't there
+  is passed over.
+- **Which GPU:** Whisper goes on the GPU with the most free VRAM that has `[voice] min_free_vram_mb`
+  free, else on the CPU (`⚠️ … ran on the CPU` before the text). A `/po` tier needs its own
+  `min_free_vram_mb` and Whisper's together, so both fit one card. Both are freed after an idle hour.
+- **The env** gets faster-whisper and CTranslate2 from PyPI and cuDNN from conda-forge
+  (the env is then 3.4 GB on disk). An env made before voice has none of them: `devbox doctor` says it is older, and how
+  to remake it.
 
 ## Job notices (posting from outside Claude)
 When a `devbox job` ends, `devbox` posts its exit code, run time and last log lines to the
@@ -256,6 +302,10 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
   the first start too), `devbox tg restart --polish on` does for the daemon's container alone. It
   is off by default: the Telegram container then starts without the engine, so its env isn't
   downloaded and no model is loaded, and `/po` says it has no model.
+- **Voice messages as text** (`TG_VOICE`; `chat-core.ts`: `transcribe`, `voicePreview`, and
+  `polishPreview` taking a transcript; `ours.ts`: `hear`, passed to `handleInbound` by the voice,
+  audio and video-note handlers and run after the gate, as `readText` is). See
+  [its section](#voice-messages-as-text-tg_voice).
 
 `tests/test_telegram.sh` covers the daemon change. It also showed that the original starts a
 second poller next to a live daemon in another container.

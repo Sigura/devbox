@@ -420,6 +420,7 @@ wizard_project() {
     [ -z "$domains" ] || printf 'ALLOW_DOMAINS=%q\n' "$domains"
     [ -z "$ide" ] || printf 'IDE_EXTENSIONS=%q\n' "$ide"
     [ "${ANS[polish]:-$TG_POLISH}" != on ] || echo "TG_POLISH=on"
+    [ "${ANS[voice]:-$TG_VOICE}" != on ] || echo "TG_VOICE=on"
   )"
   w_say "Settings for $(basename "$PROJECT"):"; sed 's/^/    /' <<<"$out" >&2
   if w_asks && ! w_yn "Write them to .devbox.conf?" Y; then w_note "nothing written"; return 1; fi

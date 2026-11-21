@@ -383,6 +383,7 @@ llm_args() {
     llm_endpoint "$TG_POLISH_URL" TG_POLISH_URL
     a+=(-e TG_POLISH_URL="$TG_POLISH_URL" -e TG_POLISH_MODEL="$TG_POLISH_MODEL")
   fi
+  [ "$TG_VOICE" != on ] || a+=(-e TG_VOICE=on -e TG_VOICE_POLISH="$TG_POLISH")
   llm_allow
 }
 llm_allow() {
