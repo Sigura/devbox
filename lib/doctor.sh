@@ -366,7 +366,7 @@ doctor() {
     d_note "WSL2: $PROJECT is on a Windows drive: slow, and file modes (chmod 600) don't hold; clone into ~ instead"
   fi
   for m in "${RO_MOUNTS[@]}" "${RW_MOUNTS[@]}"; do
-    [ -e "$m" ] || d_fail "mount $m missing (RO_MOUNTS/RW_MOUNTS in .devbox.conf): devbox up stops on it"
+    [ -e "$m" ] || d_note "mount $m missing (RO_MOUNTS/RW_MOUNTS in .devbox.conf): devbox up starts without it, a job stops on it"
   done
   [ -z "$ENV_FILE" ] || [ -f "$ENV_FILE" ] || d_fail "ENV_FILE $ENV_FILE missing: devbox up stops on it"
   if [ "$GPUS" != none ]; then

@@ -85,6 +85,15 @@ has "mounted twice: writable wins" "$prj" "-v $T/both:$T/both "
 has "mounted twice: read-only stays read-only" "$prj" "-v $T/data2:$T/data2:ro "
 has "mounted twice: the project stays writable" "$prj" "-v $PWD:$PWD "
 sed -i '/^RO_MOUNTS=/d; /^RW_MOUNTS=/d' .devbox.conf
+# A folder that isn't there: a warning, the container starts without it and with the others.
+printf 'RO_MOUNTS=(%s %s)\nRW_MOUNTS=(%s)\n' "$T/gone" "$T/data2" "$T/gone-rw" >> .devbox.conf
+: > "$STUB_LOG"; rc=0; out="$("$DEVBOX" up 2>&1 >/dev/null)" || rc=$?; prj="$(grep -- '--name proj ' "$STUB_LOG")"
+eq "missing mount: up goes on" "$rc" 0
+has "missing mount: a warning" "$out" "devbox: warning: no $T/gone (RO_MOUNTS/RW_MOUNTS in .devbox.conf): not mounted"
+has "missing mount: the writable one too" "$out" "devbox: warning: no $T/gone-rw "
+eq "missing mount: not mounted" "$(grep -c -- "-v $T/gone" <<<"$prj" || true)" 0
+has "missing mount: the others are" "$prj" "-v $T/data2:$T/data2:ro "
+sed -i '/^RO_MOUNTS=/d; /^RW_MOUNTS=/d' .devbox.conf
 # ~/.claude as the project: mounted once, as the host's home, whatever CLAUDE_HOME says.
 (cd "$HOME/.claude" && printf 'GPUS=none\nROLE=none\nCLAUDE_HOME=devbox\n' > .devbox.conf && : > "$STUB_LOG" && "$DEVBOX" up >/dev/null 2>&1) || fail "up in ~/.claude"
 prj="$(grep -- '--name claude ' "$STUB_LOG")"

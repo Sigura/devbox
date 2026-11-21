@@ -299,6 +299,13 @@ itself. devbox says so before the one `sudo` call. sudo shows nothing while you 
 read none. Check with `sudo true` alone: if that fails too, it's the machine's sudo, not devbox.
 Without sudo, add the folder to `RO_MOUNTS`/`RW_MOUNTS` in `.devbox.conf` and `devbox restart` instead.
 
+*`devbox: warning: no DIR (RO_MOUNTS/RW_MOUNTS in .devbox.conf): not mounted`.* A folder of the
+project's mounts isn't on this machine now (a disk that's away, a folder that moved). `devbox up`
+and `attach` start Claude's container without it; `devbox doctor` shows `mount DIR missing`. Bring the
+folder back and `devbox restart`, or take it out of `.devbox.conf`. A job or a service still stops on
+it (`missing DIR`): a full run without its data is wasted. A folder typed as `--data DIR` or
+`--rw DIR` must exist.
+
 *`client version 1.52 is too new. Maximum supported API version is 1.41`.* The laptop's Docker is
 newer than the workstation's can handle; upgrade the workstation's
 ([Docker versions](docker-versions.md)). A common cause: after an

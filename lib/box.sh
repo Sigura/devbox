@@ -192,6 +192,14 @@ run_box() {  # run_box NAME docker-run-args...
 # jobs, services): your user, the project and data at the same paths, conda, GPU, limits, firewall,
 # secrets. $1 = claude | job (conda read-only); $2 = the container's name, which is also its identity
 # at the proxy.
+# A folder of RO_MOUNTS/RW_MOUNTS that isn't there (a disk that's away): Claude's container starts without it,
+# a job or a service stops, since a full run without its data is wasted.
+mount_there() {  # mount_there KIND DIR
+  [ -e "$2" ] && return 0
+  [ "$1" = claude ] || die "missing $2"
+  echo "devbox: warning: no $2 (RO_MOUNTS/RW_MOUNTS in .devbox.conf): not mounted; devbox restart once it is there" >&2
+  return 1
+}
 box_args() {
   local kind="$1" m
   a+=(--init --label devbox.project="$PROJECT"
@@ -223,8 +231,8 @@ box_args() {
   # Signing keys never enter a container; GIT_SIGNING=off turns signing off there (git's env config).
   [ "$GIT_SIGNING" = off ] && a+=(-e GIT_CONFIG_COUNT=2 -e GIT_CONFIG_KEY_0=commit.gpgsign -e GIT_CONFIG_VALUE_0=false
     -e GIT_CONFIG_KEY_1=tag.gpgSign -e GIT_CONFIG_VALUE_1=false)
-  for m in "${RO_MOUNTS[@]}"; do [ -e "$m" ] || die "missing $m"; a+=(-v "$m:$m:ro"); done
-  for m in "${RW_MOUNTS[@]}"; do [ -e "$m" ] || die "missing $m"; a+=(-v "$m:$m"); done
+  for m in "${RO_MOUNTS[@]}"; do mount_there "$kind" "$m" && a+=(-v "$m:$m:ro"); done
+  for m in "${RW_MOUNTS[@]}"; do mount_there "$kind" "$m" && a+=(-v "$m:$m"); done
   if [ "$PROTECT_HOST" = 1 ]; then
     # Files the container could edit that later execute on the host outside the sandbox. devbox
     # sources .devbox.conf, so it must exist before the mount, or the container could create it.

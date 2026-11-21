@@ -213,7 +213,7 @@ GPUS=all
 FIREWALL=proxy
 EOF
 out="$("$DEVBOX" doctor 2>&1 || true)"
-has "mount missing" "$out" "FAIL mount $T/gone missing"
+has "mount missing: a note, not a failure" "$out" "--   mount $T/gone missing"
 has "env file missing" "$out" "FAIL ENV_FILE $T/secrets.env missing"
 has "no GPU" "$out" "FAIL GPUs: GPUS=all but nvidia-smi finds none"
 has "proxy not running" "$out" "FIREWALL=proxy, devbox-proxy not running: devbox up starts it"
