@@ -41,3 +41,24 @@ ROLE_TEMPLATES+=( "ml=git@github.com:smile2impress/ml2danlapko-agent-template.gi
   screenshots sent to the user. A `roles/NAME.md` in devbox does the same for a role `NAME`; ports,
   apt packages and allowed domains stay in the project's `.devbox.conf`. The samples question comes only with `--data`,
   whatever the role.
+
+## A web project: role `web`
+For a TypeScript/Node project (a site, an API, a frontend):
+```bash
+cd ~/my-site
+devbox up --role web    # or ROLE=web in .devbox.conf; not needed when the folder has a package.json and no Python env files
+```
+- **No conda, no project env:** the first start doesn't install Miniforge. Node (22), `npm` and
+  `npx` are in the image, pnpm and yarn come through `corepack` (`corepack pnpm install`).
+  `node_modules` is the project's own, in its folder.
+- **The dev server in your browser:** list its port in `.devbox.conf`, `PORTS=(127.0.0.1:3000:3000)`,
+  and `devbox restart`. Claude starts servers in the background, bound to `0.0.0.0`, so the
+  forwarded port reaches them. A server that should outlive the session: `devbox serve`.
+- **The registry and other hosts** the install needs go in `ALLOW_DOMAINS` when one is blocked
+  ([Network](network.md)); system packages in `APT_PACKAGES`.
+- **What Claude is told** (`roles/web.md`, after `devbox-rules.md`): use the package manager the
+  lockfile names; run the project's own test and typecheck scripts, else `npx vitest run` and
+  `npx tsc --noEmit`; check the UI with the project's Playwright and headless Chromium, and send you
+  the screenshot (in Telegram when the session has it). The project's `CLAUDE.md` takes precedence.
+- **Changing an existing container's role:** `devbox restart --role web` (or `devbox attach --role
+  web` for a stopped one) makes it again with the role; without `--role` it keeps the one it has.

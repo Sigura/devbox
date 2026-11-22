@@ -162,6 +162,28 @@ OpenAI-compatible) from this machine's GPUs. devbox only consumes its API: nothi
 `devbox llm` shows the providers and whether each server answers; `devbox llm off` goes back to
 Claude Code. Details: [this machine's models for any project](docs/opencode.md#this-machines-models-for-any-project-llm_provider).
 
+### A web project (Node, TypeScript): role `web`
+A folder with a `package.json` and none of Python's env files gets the role `web` on its own; `--role web`
+says it anyway. No conda is installed: Node 22, `npm` and (through `corepack`) pnpm or yarn come with
+the image, and Claude gets rules for such a project (the lockfile's package manager, servers on
+`0.0.0.0` in the background, UI checks as Playwright screenshots sent to you).
+```bash
+cd ~/my-site
+devbox up --role web    # or devbox attach --role web: up with these options, then tmux
+```
+`PORTS=(127.0.0.1:3000:3000)` in `.devbox.conf` brings the dev server to the host's browser.
+Details: [Roles](docs/roles.md#a-web-project-role-web).
+
+## Voice messages in Telegram
+Speak to Claude instead of typing: with `TG_VOICE=on` a voice message, an audio file or a video note in
+the project's topic is transcribed on this machine (Whisper, English) and reaches Claude as text. You
+get the text back with 📋 Copy; with `/po` on it is polished first and you send it with a button.
+```bash
+devbox up --voice on    # saved as TG_VOICE=on; off by default
+devbox tg restart       # downloads the weights (0.5 to 1.5 GB), starts the engine
+```
+What it needs and how it looks in the chat: [Voice messages](docs/voice.md).
+
 ## Commands
 | Per project (run in the project, or `devbox -n <container> …` from anywhere) | |
 |---|---|
@@ -249,12 +271,13 @@ only; your config files stay unchanged) and `devbox restart`.
 - [Editors](docs/editors.md): VS Code and Cursor, from this machine or another
 - [Network allowlist](docs/network.md) (`FIREWALL`)
 - [Pull requests from the container](docs/gh.md) (`GH_PR`): devbox-gh
+- [Voice messages in Telegram](docs/voice.md) (`TG_VOICE`): speak to Claude, it gets text
 - [OpenCode instead of Claude Code](docs/opencode.md) (`AGENT=opencode`): the open-source agent in your container, with Telegram; [other agents](docs/agents.md); [notes on building our own](docs/own-agent.md)
 - [Another model behind Claude Code](docs/llm.md) (`LLM_URL`): an open model on your GPUs or another provider, with step-by-step instructions; keeping context small
 - [Claude's home in containers](docs/claude-home.md) (`CLAUDE_HOME`)
 - [Project env](docs/env.md): conda or uv, built in a container
 - [Jobs, samples and patient data](docs/jobs.md)
-- [Roles](docs/roles.md): agent templates for new projects
+- [Roles](docs/roles.md): agent templates for new projects; `ml` (conda) and `web` (Node)
 - [Docker versions](docs/docker-versions.md): workstation and laptop
 - [Windows and WSL2](docs/wsl.md)
 - [FAQ](docs/faq.md): symptoms from real setups, why they happen and the fix
