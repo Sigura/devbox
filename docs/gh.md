@@ -41,7 +41,7 @@ The host never runs git in the project folder: the container can write all of `.
 takes its settings (`core.sshCommand`, the remote) from there, through a `.git/commondir` or a
 `.git` swapped in too. The server pushes from its own bare copy of the repo,
 `~/.devbox/gh-mirror/<container>.git`, made on the first call with origin as the project's
-`.git/config` says at `devbox up`, and never repointed. The bridge sends a branch's new commits
+`.git/config` says then (read as a file, at each call), and never repointed. The bridge sends a branch's new commits
 to it as a git bundle (data, nothing in it runs), and `fetch` sends origin's branches back the
 same way. Delete the copy when it gets in the way (the origin changed, say); the next call makes
 it again.
@@ -58,7 +58,11 @@ on GitHub too. More in [the design doc](design.md#4-security-model-and-what-you-
 - `GH_PR=on needs gh on the host …, so … has no PR tools`: the container starts without devbox-gh;
   install `gh` (and `gh auth login`) and `devbox restart`, or set `GH_PR=off` to stop the message.
 - `GH_PR=on, but … was made without devbox-gh`: the container predates the setting: `devbox restart`.
-- A tool says `origin is not a GitHub repo`: devbox-gh works with GitHub remotes only.
+- A tool says `origin is not a GitHub repo: '…' (read from …/.git/config)`: devbox-gh works with
+  GitHub remotes only, and the message shows the origin it read (`''`: none). A project made with
+  `git init` gets one with `git remote add origin git@github.com:OWNER/REPO.git`, before or after
+  `devbox up`: the next call reads it, no restart. (A devbox from before this was fixed read the
+  origin once, at `devbox up`: update it, then `devbox restart`.)
 - A tool says `the project's origin is now …`: origin changed since devbox-gh's copy was made.
   On the host: `rm -rf ~/.devbox/gh-mirror/<container>.git`; the next call makes it again.
 - `push` says `this container's devbox-gh-mcp is older than the host's devbox`: the image

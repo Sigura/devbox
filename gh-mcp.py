@@ -1,10 +1,10 @@
 #!/usr/bin/python3
 """Pull requests for one project, from inside its devbox container, without credentials in it.
 
-  gh-mcp.py serve --project DIR --sock PATH --mirror GITDIR --origin URL [--branches 'feat/* fix/* claude/*']
+  gh-mcp.py serve --project DIR --sock PATH --mirror GITDIR [--branches 'feat/* fix/* claude/*']
                   [--force on|off]
                      on the host: an MCP server on a unix socket that runs git push and gh with
-                     your own login, for URL's repo only
+                     your own login, for the repo of DIR's origin only
   gh-mcp.py serve-jobs --project DIR --sock PATH --devbox DEVBOX [--session NAME] [--mode restart|on]
                      on the host: devbox-jobs, the project's `devbox job`s as MCP tools (JOB_MCP)
   gh-mcp.py bridge [--name devbox-jobs] PATH
@@ -19,7 +19,8 @@ lease on the remote branch as the container last fetched it; there is no merge, 
 The host never runs git in DIR: the container can write all of DIR/.git, and git takes its config
 (core.sshCommand, the remote, ...) from there, via a .git/commondir or a .git it swapped in, too.
 The server keeps its own bare repo (--mirror, outside anything mounted into the container) with
-origin = --origin. The bridge sends a pushed branch's new commits as a git bundle, which the server
+origin as DIR/.git/config, read as a file, had it when the repo was made; a call after it
+changed is refused, the repo is never repointed. The bridge sends a pushed branch's new commits as a git bundle, which the server
 reads as data and pushes from the mirror; fetch sends origin's branches back the same way.
 """
 import argparse
@@ -56,10 +57,12 @@ def run(args, project, stdin=None, timeout=120):
     return p.stdout
 
 
-def github_repo(url):
+def github_repo(url, where):
     m = re.match(r"^(?:git@github\.com:|ssh://git@github\.com/|https://github\.com/)([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", url)
     if not m:
-        raise ToolError(f"origin is not a GitHub repo: {url}")
+        raise ToolError(f"origin is not a GitHub repo: {url!r} (read from {where}): devbox-gh works with GitHub "
+                        "remotes only. Set one in the project (git remote add origin URL, or git remote set-url "
+                        "origin URL), then call again")
     return f"{m.group(1)}/{m.group(2)}"
 
 
@@ -86,12 +89,12 @@ def sha(v, what="sha"):
 class Project:
     name = "devbox-gh"
 
-    def __init__(self, path, branches, mirror, origin, log=print, force=True):
+    def __init__(self, path, branches, mirror, log=print, force=True):
         self.path = path
         self.force = force
         self.patterns = branches.split()
         self.mirror = mirror
-        self.origin = origin
+        self.config = os.path.join(path, ".git", "config")
         self.log = log
         self._default = {}
         self.tools = TOOLS
@@ -106,22 +109,31 @@ class Project:
         self.ensure_mirror()
         return run(["gh", *args], self.mirror, **kw)
 
+    def origin(self):
+        """origin as the project's .git/config says now, read as a file: the container writes .git, and git
+        run in the project would take its settings from there."""
+        p = subprocess.run(["git", "config", "-f", self.config, "--get", "remote.origin.url"], cwd="/",
+                           capture_output=True, text=True)
+        return p.stdout.strip() if p.returncode == 0 else ""
+
     def ensure_mirror(self):
         if os.path.isdir(self.mirror):
             return
-        github_repo(self.origin)
+        origin = self.origin()
+        github_repo(origin, self.config)
         tmp = f"{self.mirror}.new-{os.getpid()}"
         run(["git", "init", "-q", "--bare", tmp], "/")
-        run(["git", "-C", tmp, "remote", "add", "origin", self.origin], "/")
+        run(["git", "-C", tmp, "remote", "add", "origin", origin], "/")
         os.rename(tmp, self.mirror)
-        self.log(f"mirror {self.mirror} for {self.origin}")
+        self.log(f"mirror {self.mirror} for {origin}")
 
     def repo(self):
         url = self.git("config", "--get", "remote.origin.url").strip()
-        if self.origin and url != self.origin:
-            raise ToolError(f"the project's origin is now {self.origin}, devbox-gh's copy pushes to {url}: "
-                            f"ask the user to remove {self.mirror} on the host, then devbox restart")
-        return github_repo(url)
+        origin = self.origin()
+        if origin and url != origin:
+            raise ToolError(f"the project's origin is now {origin}, devbox-gh's copy pushes to {url}: "
+                            f"ask the user to remove {self.mirror} on the host, then call again")
+        return github_repo(url, self.mirror)
 
     def has(self, rev):
         return subprocess.run(["git", "cat-file", "-e", rev], cwd=self.mirror, capture_output=True).returncode == 0
@@ -512,7 +524,7 @@ def serve(args):
         project = Jobs(os.path.realpath(args.project), args.devbox, args.session, args.mode, log)
         what = f"jobs: {args.mode}"
     else:
-        project = Project(os.path.realpath(args.project), args.branches, os.path.realpath(args.mirror), args.origin,
+        project = Project(os.path.realpath(args.project), args.branches, os.path.realpath(args.mirror),
                           log, force=args.force == "on")
         what = f"pushes to: {args.branches}, forced: {args.force}"
 
@@ -756,6 +768,7 @@ def main():
     p.add_argument("--project", required=True)
     p.add_argument("--sock", required=True)
     p.add_argument("--mirror", required=True)
+    # Unused: a watchdog started by an older devbox still passes it when it restarts the server.
     p.add_argument("--origin", default="")
     p.add_argument("--branches", default="feat/* fix/* claude/*")
     p.add_argument("--force", choices=["on", "off"], default="on")

@@ -21,12 +21,11 @@ gh_up() {
     return 0
   fi
   gh_running "$NAME" && return 0
-  local origin; origin="$(gh_origin)" || origin=""
   mkdir -p "$d" "$(dirname "$(gh_mirror "$NAME")")" "$PROJECT/.devbox/logs"; chmod 700 "$d"
   # A watchdog loop starts the server again if it dies; the bridge in the container reconnects.
-  (cd "$PROJECT" || exit; setsid bash -c 'while :; do python3 -I "$0" serve --project "$1" --sock "$2" --branches "$3" --mirror "$4" --origin "$5" --force "$6"
+  (cd "$PROJECT" || exit; setsid bash -c 'while :; do python3 -I "$0" serve --project "$1" --sock "$2" --branches "$3" --mirror "$4" --force "$5"
     echo "$(date -Is) devbox-gh exited ($?), starting it again"; sleep 2; done' \
-    "$DEVBOX_DIR/gh-mcp.py" "$PROJECT" "$d/sock" "$GH_PUSH_BRANCHES" "$(gh_mirror "$NAME")" "$origin" "$GH_FORCE_PUSH" </dev/null >>"$PROJECT/.devbox/logs/gh.log" 2>&1 & echo $! > "$d/pid")
+    "$DEVBOX_DIR/gh-mcp.py" "$PROJECT" "$d/sock" "$GH_PUSH_BRANCHES" "$(gh_mirror "$NAME")" "$GH_FORCE_PUSH" </dev/null >>"$PROJECT/.devbox/logs/gh.log" 2>&1 & echo $! > "$d/pid")
   local _; for _ in $(seq 20); do gh_running "$NAME" && return 0; sleep 0.1; done
   echo "devbox: devbox-gh didn't start: $PROJECT/.devbox/logs/gh.log" >&2
 }

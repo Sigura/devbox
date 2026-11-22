@@ -34,8 +34,7 @@ chmod +x "$T/bin/gh"; export PATH="$T/bin:$PATH"
 
 sock="$T/s/sock"
 mirror="$T/mirror/r.git"; mkdir -p "$T/mirror"
-python3 -I "$GHMCP" serve --project "$p" --sock "$sock" --branches 'feat/* fix/*' --mirror "$mirror" \
-  --origin https://github.com/o/r.git >"$T/serve.log" 2>&1 &
+python3 -I "$GHMCP" serve --project "$p" --sock "$sock" --branches 'feat/* fix/*' --mirror "$mirror" >"$T/serve.log" 2>&1 &
 srv=$!; trap 'kill $srv 2>/dev/null; rm -rf "$T"' EXIT
 for _ in $(seq 50); do python3 -I "$GHMCP" ping "$sock" && break; sleep 0.1; done
 python3 -I "$GHMCP" ping "$sock" && ok "server answers ping" || fail "server answers ping"
@@ -145,15 +144,23 @@ eq "rerun_ci: other commits' runs left alone" "$(grep -c 'run rerun 12' "$GH_LOG
 has "unknown tool" "$(mcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"merge","arguments":{}}}')" "unknown tool merge"
 has "calls logged without bodies" "$(cat "$p/../serve.log")" 'update_pr {"number": 7}: ok'
 
-# Not a GitHub origin: every tool refuses. Another origin than the mirror's: refused, never repointed.
-other() {   # other ORIGIN MIRROR TOOL: one call to a second server
-  local s2="$T/s/sock2" pid rc; python3 -I "$GHMCP" serve --project "$p" --sock "$s2" --mirror "$2" --origin "$1" >>"$T/serve.log" 2>&1 &
-  pid=$!; for _ in $(seq 50); do python3 -I "$GHMCP" ping "$s2" && break; sleep 0.1; done
-  sock="$s2" call "$3" '{}'; kill "$pid"; wait "$pid" 2>/dev/null || rc=$?; rm -f "$s2"
-}
-has "non-GitHub origin refused" "$(other "$T/origin.git" "$T/mirror/x.git" list_prs)" "ERROR: origin is not a GitHub repo"
-has "a changed origin refused" "$(other https://github.com/o/new.git "$mirror" list_prs)" "ERROR: the project's origin is now https://github.com/o/new.git"
-eq "the mirror keeps its origin" "$(git --git-dir="$mirror" config remote.origin.url)" https://github.com/o/r.git
+# The origin is the project's .git/config's at each call. None at devbox up (git init, the remote added
+# later) or not GitHub's: every tool refuses, until it is one. Another than the mirror's: refused, never repointed.
+git init -q "$T/late"; s3="$T/s/sock3"
+python3 -I "$GHMCP" serve --project "$T/late" --sock "$s3" --mirror "$T/mirror/late.git" >>"$T/serve.log" 2>&1 &
+late=$!; for _ in $(seq 50); do python3 -I "$GHMCP" ping "$s3" && break; sleep 0.1; done
+has "no origin: the error says what it read, and where" "$(sock="$s3" call list_prs '{}')" \
+  "ERROR: origin is not a GitHub repo: '' (read from $T/late/.git/config)"
+git -C "$T/late" remote add origin "$T/origin.git"
+has "non-GitHub origin refused" "$(sock="$s3" call list_prs '{}')" \
+  "ERROR: origin is not a GitHub repo: '$T/origin.git' (read from $T/late/.git/config)"
+git -C "$T/late" remote set-url origin https://github.com/o/r.git
+case "$(sock="$s3" call list_prs '{}')" in ERROR*) fail "origin added after up: the next call works" ;; *) ok "origin added after up: the next call works" ;; esac
+eq "origin added after up: the mirror gets it" "$(git --git-dir="$T/mirror/late.git" config remote.origin.url)" https://github.com/o/r.git
+git -C "$T/late" remote set-url origin https://github.com/o/new.git
+has "a changed origin refused" "$(sock="$s3" call list_prs '{}')" "ERROR: the project's origin is now https://github.com/o/new.git"
+eq "the mirror keeps its origin" "$(git --git-dir="$T/mirror/late.git" config remote.origin.url)" https://github.com/o/r.git
+kill "$late"; wait "$late" 2>/dev/null || true
 
 has "bridge without a server" "$(python3 -I "$GHMCP" bridge "$T/s/none" </dev/null 2>&1 || true)" "no server on $T/s/none"
 
@@ -189,8 +196,8 @@ run="$(grep -- '--name box ' "$STUB_LOG" || true)"
 has "up: socket path for Claude" "$run" "DEVBOX_GH_SOCK=$d/sock"
 has "up: only the socket's folder mounted" "$run" "-v $d:$d "
 python3 -I "$GHMCP" ping "$d/sock" && ok "up: server running" || fail "up: server running"
-has "up: its repo copy outside what's mounted, origin from the project" "$(pgrep -af -- "--sock $d/sock" | grep -v bash)" \
-  "--mirror $HOME/.devbox/gh-mirror/box.git --origin https://github.com/o/r.git --force on"
+has "up: its repo copy outside what's mounted" "$(pgrep -af -- "--sock $d/sock" | grep -v bash)" \
+  "--mirror $HOME/.devbox/gh-mirror/box.git --force on"
 eq "up: folder yours only" "$(stat -c %a "$d")" 700
 pid="$(cat "$d/pid")"
 pkill -f -- "--sock $d/sock"
