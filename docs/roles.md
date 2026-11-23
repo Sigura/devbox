@@ -50,7 +50,9 @@ devbox up --role web    # or ROLE=web in .devbox.conf; not needed when the folde
 ```
 - **No conda, no project env:** the first start doesn't install Miniforge. Node (22), `npm` and
   `npx` are in the image, pnpm and yarn come through `corepack` (`corepack pnpm install`).
-  `node_modules` is the project's own, in its folder.
+  `node_modules` is the project's own, in its folder. pnpm's store and npm's cache go with the
+  container unless `PACKAGE_CACHE` is set, which keeps them for all projects and for offline
+  installs ([package-cache.md](package-cache.md)).
 - **The dev server in your browser:** list its port in `.devbox.conf`, `PORTS=(127.0.0.1:3000:3000)`,
   and `devbox restart`. Claude starts servers in the background, bound to `0.0.0.0`, so the
   forwarded port reaches them. A server that should outlive the session: `devbox serve`.

@@ -16,6 +16,8 @@ where they say otherwise, follow them.
   tool is there) only when the user asks.
 - Dependencies: put lasting ones in the project's files (`requirements.txt`, `environment.yaml`, `pyproject.toml`).
   With conda (`$DEVBOX_CONDA_ENV` set) you may install into the env; `devbox-conda update` syncs it with the files.
+  With `$DEVBOX_OFFLINE` set there is no network: conda, pip, uv and pnpm install from the package cache
+  (`$DEVBOX_PACKAGE_CACHE`) only. When it lacks a package, say which one; don't look for another source.
   System (apt) packages can't be installed here: ask the user for `devbox install --keep PKG`, which
   keeps them in the project's image.
 - Git: commit on a feature branch when asked. Don't push with git: the container has no push

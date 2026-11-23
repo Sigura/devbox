@@ -184,7 +184,7 @@ Escape vectors that remain, and the mitigation for each:
 7. **Resource limits.** `--memory`, `--cpus` and `--pids-limit` keep a runaway script from freezing the workstation.
 
 Other things worth adding:
-- **Caches**: the named volume `devbox-cache-<user>` → `~/.cache` (pip, torch hub, huggingface) survives container restarts. Mount big model caches ro from the host if they're already there.
+- **Caches**: the named volume `devbox-cache-<user>` → `~/.cache` (pip, torch hub, huggingface) survives container restarts. Mount big model caches ro from the host if they're already there. `PACKAGE_CACHE=DIR` moves the package managers' downloads (conda, pip, uv, pnpm, npm) and the built images into one host folder shared by all projects, from which builds and installs also work offline (`OFFLINE`): [package-cache.md](package-cache.md).
 - **git-lfs** is in the image, and `~/.gitconfig` and `~/.config/git/config` are mounted ro for identity.
   Signing keys (gpg, ssh) never come in, so with `commit.gpgsign=true` commits in a container fail; `devbox up`
   says so, and `GIT_SIGNING=off` turns signing off in containers through git's `GIT_CONFIG_COUNT` env,

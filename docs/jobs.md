@@ -1,6 +1,7 @@
 # Jobs
 `devbox job -- CMD` starts `<name>-job-<date>-<time>`: the same image, env, mounts, GPUs, firewall
-and secrets as Claude's container, but no Claude, no `~/.claude`, no ports and the env read-only.
+and secrets as Claude's container, but no Claude, no `~/.claude`, no ports and the env read-only
+(the package cache too, with `PACKAGE_CACHE`: [package-cache.md](package-cache.md)).
 With role `ml`, a job (or service) refuses to start until Claude's container has installed conda on
 its first start ([Project env](env.md)).
 The output goes to `.devbox/logs/<job>.log` (same path inside and out).
