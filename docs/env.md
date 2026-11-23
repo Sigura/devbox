@@ -21,7 +21,8 @@ conda: the image's `python3` and [uv](https://docs.astral.sh/uv/).
   the first install has finished.
 - **If the install fails:** Claude starts anyway and is told about the failure and the log, so it
   can fix it. `devbox-conda install` tries again and only does what is missing.
-- Package caches (conda, pip, uv) are on the `devbox-cache-<you>` volume.
+- Package caches (conda, pip, uv) are on the `devbox-cache-<you>` volume, or in one folder for all
+  projects that also works offline: `PACKAGE_CACHE` ([package-cache.md](package-cache.md)).
 - The volume stays when containers go (`down`, `restart`, `upgrade`). `devbox reset` removes it, and
   the next start installs again.
 

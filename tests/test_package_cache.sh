@@ -1,0 +1,197 @@
+#!/usr/bin/env bash
+# PACKAGE_CACHE and OFFLINE: the folder in the containers (writable for Claude, read-only for jobs, its
+# docker/ read-only for all), the tools' env vars, the image saved after a build and loaded instead of one,
+# offline by setting and by probe, devbox cache, and conda.sh's installer and offline path. Stub docker.
+. "$(dirname "$0")/lib.sh"
+echo "test_package_cache"
+
+mkdir -p "$T/bin" "$HOME/.config/devbox"
+export STUB_LOG="$T/docker.log" STUB_IMG="$T/image" STUB_VOLS="$T/vols"   # STUB_IMG: the image's devbox.inputs, when there is one
+mkdir -p "$STUB_VOLS"
+cat > "$T/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "docker $*" >> "$STUB_LOG"
+case "$1 ${2:-}" in
+  "image inspect") [ -f "$STUB_IMG" ] || exit 1; [[ ${*: -1} != devbox-claude-*:* ]] || exit 1   # a project's image: never there
+    case "$*" in *devbox.inputs*) cat "$STUB_IMG" ;; *'{{.Id}}'*) echo sha:base ;; esac ;;
+  "build "*) for x in "$@"; do [[ $x != devbox.inputs=* ]] || echo "${x#devbox.inputs=}" > "$STUB_IMG"; done ;;
+  "save -o") echo "tar of $4" > "$3" ;;
+  "load -i") echo "${STUB_LOADS:-loaded}" > "$STUB_IMG" ;;
+  "inspect "*) exit 1 ;;
+  "volume inspect") [ -e "$STUB_VOLS/$3" ] || exit 1 ;;
+  "volume create") touch "$STUB_VOLS/${*: -1}" ;;
+esac
+exit 0
+STUB
+chmod +x "$T/bin/docker"; export PATH="$T/bin:$PATH"
+C="$T/cache"; mkdir -p "$C"
+conf() { printf '%s\n' GPUS=none ROLE=none GH_PR=off "$@" > "$HOME/.config/devbox/default.conf"; }
+mkdir -p "$T/p"; cd "$T/p" || exit 1; git init -q; touch README.md
+run_line() { grep -- "--name p " "$STUB_LOG" | tail -1; }
+job_line() { grep -- '--label devbox.job=1' "$STUB_LOG" | tail -1; }
+inputs="$(cd "$ROOT" && bash -c '. lib/fleet.sh; DEVBOX_DIR=$PWD; image_inputs')"
+echo "$inputs" > "$STUB_IMG"
+
+# No PACKAGE_CACHE: as before.
+conf ""
+: > "$STUB_LOG"; "$DEVBOX" up -y </dev/null >/dev/null 2>&1 || fail "up without a cache"
+has "no cache: conda's packages on the cache volume" "$(run_line)" "-e CONDA_PKGS_DIRS=$HOME/.cache/conda/pkgs "
+eq "no cache: no offline" "$(run_line | grep -c DEVBOX_OFFLINE || true)" 0
+has "OFFLINE=on needs a cache" "$(conf OFFLINE=on; "$DEVBOX" config 2>&1 || true)" "OFFLINE=on needs PACKAGE_CACHE=DIR"
+
+# Claude's container: the folder writable, its docker/ read-only, each tool's cache in it.
+conf "PACKAGE_CACHE=$C" "OFFLINE=off"
+: > "$STUB_LOG"; out="$("$DEVBOX" up </dev/null 2>&1)" || fail "up with a cache: $out"
+l="$(run_line)"
+has "Claude: the folder, writable" "$l" "-v $C:$C "
+has "Claude: its images read-only" "$l" "-v $C/docker:$C/docker:ro "
+for v in "CONDA_PKGS_DIRS=$C/conda/pkgs" "PIP_CACHE_DIR=$C/pip/cache" "UV_CACHE_DIR=$C/uv" "pnpm_config_store_dir=$C/pnpm" \
+         "npm_config_cache=$C/npm" "COREPACK_HOME=$C/corepack" "BUN_INSTALL_CACHE_DIR=$C/bun" "DEVBOX_PACKAGE_CACHE=$C"; do
+  has "Claude: $v" "$l" "-e $v "
+done
+eq "Claude: conda's packages only there" "$(grep -o 'CONDA_PKGS_DIRS=' <<<"$l" | wc -l)" 1
+[ -d "$C/conda/pkgs" ] && [ -d "$C/pip/wheels" ] && [ -d "$C/docker" ] && ok "folders made" || fail "folders made"
+eq "OFFLINE=off: not offline" "$(grep -c DEVBOX_OFFLINE <<<"$l" || true)" 0
+"$DEVBOX" down >/dev/null 2>&1 || true
+
+# A job: read-only, the tools' own places.
+: > "$STUB_LOG"; "$DEVBOX" job -- true >/dev/null 2>&1 || fail "job with a cache"
+l="$(job_line)"
+has "job: read-only" "$l" "-v $C:$C:ro "
+has "job: conda's packages on the cache volume" "$l" "-e CONDA_PKGS_DIRS=$HOME/.cache/conda/pkgs "
+eq "job: no tool caches in it" "$(grep -c 'UV_CACHE_DIR' <<<"$l" || true)" 0
+
+# OFFLINE=on: the tools told so, in Claude's container and in jobs.
+conf "PACKAGE_CACHE=$C" "OFFLINE=on"
+: > "$STUB_LOG"; "$DEVBOX" up </dev/null >/dev/null 2>&1 || fail "up offline"
+l="$(run_line)"
+for v in DEVBOX_OFFLINE=1 CONDA_OFFLINE=1 UV_OFFLINE=1 PIP_NO_INDEX=1 "PIP_FIND_LINKS=$C/pip/wheels" pnpm_config_offline=true \
+         npm_config_offline=true COREPACK_ENABLE_NETWORK=0; do
+  has "offline: $v" "$l" "-e $v"
+done
+: > "$STUB_LOG"; "$DEVBOX" job -- true >/dev/null 2>&1 || fail "job offline"
+has "offline: jobs too" "$(job_line)" "-e PIP_FIND_LINKS=$C/pip/wheels"
+
+# OFFLINE=auto: by whether the probe answers.
+conf "PACKAGE_CACHE=$C" "OFFLINE_PROBE=127.0.0.1:1"
+: > "$STUB_LOG"; out="$("$DEVBOX" up </dev/null 2>&1)" || fail "up, no answer: $out"
+has "auto: no answer, said" "$out" "no answer from 127.0.0.1:1: working offline, from $C"
+has "auto: no answer, offline" "$(run_line)" "-e DEVBOX_OFFLINE=1"
+python3 -c 'import socket, sys, time
+s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(); print(s.getsockname()[1], flush=True); time.sleep(60)' > "$T/port" &
+srv=$!; for _ in $(seq 50); do [ -s "$T/port" ] && break; sleep 0.1; done
+conf "PACKAGE_CACHE=$C" "OFFLINE_PROBE=127.0.0.1:$(cat "$T/port")"
+: > "$STUB_LOG"; "$DEVBOX" up </dev/null >/dev/null 2>&1 || fail "up, an answer"
+eq "auto: an answer, online" "$(run_line | grep -c DEVBOX_OFFLINE || true)" 0
+kill "$srv" 2>/dev/null || true
+
+# The folder away: a warning, the container without it.
+conf "PACKAGE_CACHE=$T/away"
+: > "$STUB_LOG"; out="$("$DEVBOX" up </dev/null 2>&1)" || fail "up, folder away: $out"
+has "folder away: warned" "$out" "warning: no $T/away (PACKAGE_CACHE): no package cache"
+eq "folder away: not mounted" "$(run_line | grep -c "$T/away" || true)" 0
+has "folder away: doctor" "$("$DEVBOX" doctor 2>&1 || true)" "package cache $T/away missing (PACKAGE_CACHE)"
+
+# devbox build saves the image for this checkout's files; an earlier one goes.
+conf "PACKAGE_CACHE=$C" "OFFLINE=off"
+touch "$C/docker/devbox-claude-0123456789abcdef.tar" "$C/docker/devbox-claude-other_0123456789ab.tar"
+: > "$STUB_LOG"; out="$("$DEVBOX" build 2>&1)" || fail "build: $out"
+tar="$C/docker/devbox-claude-$inputs.tar"
+[ -f "$tar" ] && ok "build: image saved" || fail "build: image saved: $(ls "$C/docker")"
+[ ! -e "$C/docker/devbox-claude-0123456789abcdef.tar" ] && ok "build: the earlier one gone" || fail "build: the earlier one gone"
+[ -e "$C/docker/devbox-claude-other_0123456789ab.tar" ] && ok "build: a project's image stays" || fail "build: a project's image stays"
+has "build: logged" "$(cat "$C/installs.log")" "image devbox-claude:latest saved as devbox-claude-$inputs.tar"
+
+# No image here, one in the cache: loaded, not built.
+rm -f "$STUB_IMG"
+: > "$STUB_LOG"; out="$(STUB_LOADS="$inputs" "$DEVBOX" up </dev/null 2>&1)" || fail "up, image in the cache: $out"
+has "image in the cache: loaded" "$(cat "$STUB_LOG")" "docker load -i $tar"
+eq "image in the cache: not built" "$(grep -c '^docker build' "$STUB_LOG" || true)" 0
+# Offline with another checkout's image only: it runs, with a warning. With none: stops, says why.
+conf "PACKAGE_CACHE=$C" "OFFLINE=on"
+rm -f "$STUB_IMG"; mv "$tar" "$C/docker/devbox-claude-fedcba9876543210.tar"
+: > "$STUB_LOG"; out="$("$DEVBOX" up </dev/null 2>&1)" || fail "up offline, another image: $out"
+has "offline: another checkout's image loaded" "$(cat "$STUB_LOG")" "docker load -i $C/docker/devbox-claude-fedcba9876543210.tar"
+has "offline: said" "$out" "offline: that image was built from other files"
+eq "offline: nothing built" "$(grep -c '^docker build' "$STUB_LOG" || true)" 0
+rm -f "$STUB_IMG" "$C/docker"/devbox-claude-*.tar
+out="$("$DEVBOX" up </dev/null 2>&1)" && fail "offline, no image: started anyway" || ok "offline, no image: stops"
+has "offline, no image: why" "$out" "offline, and no image in $C/docker"
+echo "$inputs" > "$STUB_IMG"
+
+# A project's APT_PACKAGES image: saved when built, loaded when missing, not built offline.
+conf "PACKAGE_CACHE=$C" "OFFLINE=off"
+echo 'APT_PACKAGES=(ffmpeg)' > .devbox.conf
+: > "$STUB_LOG"; "$DEVBOX" up </dev/null >/dev/null 2>&1 || fail "up with APT_PACKAGES"
+dtar="$(ls "$C/docker"/devbox-claude-p_*.tar 2>/dev/null | head -1)"
+[ -n "$dtar" ] && ok "project image: saved" || fail "project image: saved: $(ls "$C/docker")"
+: > "$STUB_LOG"; STUB_LOADS="$inputs" "$DEVBOX" up </dev/null >/dev/null 2>&1 || fail "up with APT_PACKAGES again"
+has "project image: loaded when missing" "$(cat "$STUB_LOG")" "docker load -i $dtar"
+rm -f "$dtar"; conf "PACKAGE_CACHE=$C" "OFFLINE=on"
+out="$("$DEVBOX" up </dev/null 2>&1)" && fail "project image offline: built anyway" || ok "project image offline: stops"
+has "project image offline: why" "$out" "need the network once"
+rm -f .devbox.conf
+
+# devbox cache: sizes and the last week's additions; seed copies from the cache volume.
+conf "PACKAGE_CACHE=$C" "OFFLINE=off"
+echo "2020-01-01T00:00:00+00:00 me /old: long ago" >> "$C/installs.log"
+out="$("$DEVBOX" cache 2>&1)" || fail "cache: $out"
+has "cache: the folder" "$out" "package cache: $C (writable for $(id -un); now online, OFFLINE=off)"
+has "cache: sizes" "$out" "conda/pkgs"
+has "cache: the week's additions" "$out" "image devbox-claude:latest saved"
+eq "cache: older ones left out" "$(grep -c 'long ago' <<<"$out" || true)" 0
+touch "$STUB_VOLS/devbox-cache-$(id -un)"
+: > "$STUB_LOG"; out="$("$DEVBOX" cache seed 2>&1)" || fail "cache seed: $out"
+has "seed: from the cache volume, read-only" "$(cat "$STUB_LOG")" "-v devbox-cache-$(id -un):/from:ro -v $C:$C "
+has "seed: the image too" "$(cat "$STUB_LOG")" "docker save -o $C/docker/devbox-claude-$inputs.tar"
+has "seed: logged" "$(cat "$C/installs.log")" "seeded from the devbox-cache-$(id -un) volume"
+has "cache: unknown word" "$("$DEVBOX" cache fill 2>&1 || true)" "cache: unexpected 'fill'"
+conf ""; has "cache: none set" "$("$DEVBOX" cache 2>&1)" "no package cache: set PACKAGE_CACHE=DIR"
+
+# conda.sh: the installer kept in the cache and taken from it; offline, no download at all.
+K="$T/c"; mkdir -p "$K/bin" "$K/root" "$K/proj"
+export CLOG="$T/conda.log"
+cat > "$K/installer.sh" <<'EOF'
+#!/usr/bin/env bash
+mkdir -p "$4/bin"; cat > "$4/bin/conda" <<'X'
+#!/usr/bin/env bash
+echo "conda $*" >> "$CLOG"
+p="$(sed -n 's/.*-p \([^ ]*\).*/\1/p' <<<"$*")"
+case "$1" in env|create) mkdir -p "$p/bin" "$p/conda-meta"
+  printf '#!/bin/sh\necho "pip $*" >> "$CLOG"\n' > "$p/bin/pip"; printf '#!/bin/sh\n' > "$p/bin/python"; chmod +x "$p/bin/"* ;; esac
+X
+chmod +x "$4/bin/conda"
+EOF
+sum="$(sha256sum "$K/installer.sh" | cut -d' ' -f1)"; name="Miniforge3-1.2.3-0-Linux-$(uname -m).sh"
+cat > "$K/bin/curl" <<EOF
+#!/usr/bin/env bash
+echo "curl \$*" >> "\$CLOG"
+case "\$*" in
+  *releases/latest) printf 'https://github.com/conda-forge/miniforge/releases/tag/1.2.3-0' ;;
+  *"/download/1.2.3-0/$name.sha256") echo "$sum  ./$name" ;;
+  *"/download/1.2.3-0/$name -o "*) cp "$K/installer.sh" "\${*: -1}" ;;
+  *) exit 22 ;;
+esac
+EOF
+chmod +x "$K/bin/curl"; echo numpy > "$K/proj/requirements.txt"
+dc() { PATH="$K/bin:$PATH" DEVBOX_CONDA_ROOT="$K/root" DEVBOX_CONDA_ENV="$K/root/envs/proj" DEVBOX_PROJECT="$K/proj" DEVBOX_PACKAGE_CACHE="$C" bash "$ROOT/conda.sh" "$@" 2>&1; }
+again() { rm -rf "$K/root" "$K/proj/.devbox"; mkdir -p "$K/root"; : > "$CLOG"; }
+again; out="$(dc install)" || fail "conda.sh with a cache: $out"
+[ -f "$C/conda/installers/$name" ] && ok "installer: kept" || fail "installer: kept"
+has "installer: its digest kept" "$(cat "$C/conda/installers/$name.sha256")" "$sum  $name"
+has "pip: wheels of the requirements asked for" "$(cat "$CLOG")" "pip install --quiet --dry-run --ignore-installed --report - -r requirements.txt"
+has "env: logged" "$(cat "$C/installs.log")" "$K/proj: conda env proj created from: requirements.txt"
+again; out="$(dc install)" || fail "conda.sh, installer in the cache: $out"
+has "installer: from the cache" "$out" "$name from $C/conda/installers"
+eq "installer: not downloaded again" "$(grep -c -- "$name -o" "$CLOG" || true)" 0
+again; out="$(DEVBOX_OFFLINE=1 dc install)" || fail "conda.sh offline: $out"
+has "offline: the cached installer" "$out" "offline: $C/conda/installers/$name"
+eq "offline: no download" "$(grep -c '^curl' "$CLOG" || true)" 0
+eq "offline: no wheels fetched" "$(grep -c 'dry-run\|pip wheel' "$CLOG" || true)" 0
+has "offline: env made" "$(cat "$CLOG")" "pip install -r requirements.txt"
+echo tampered >> "$C/conda/installers/$name"
+again; out="$(DEVBOX_OFFLINE=1 dc install)" && fail "offline, changed installer: ran" || ok "offline, changed installer: refused"
+rm -f "$C/conda/installers/"*
+again; out="$(DEVBOX_OFFLINE=1 dc install)" && fail "offline, no installer: ran" || ok "offline, no installer: stops"
+has "offline, no installer: why" "$out" "offline, and no Miniforge installer in $C/conda/installers"
+done_

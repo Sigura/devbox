@@ -1,0 +1,114 @@
+# shellcheck shell=bash
+# PACKAGE_CACHE: one folder on the host for what image builds and package installs download, reused by
+# every project and enough to do them again without a network (OFFLINE). Sourced by devbox.
+#   docker/      the image and the projects' APT_PACKAGES images, as docker save tars; read-only in every
+#                container: a tar is loaded by the host's docker
+#   conda/       pkgs (CONDA_PKGS_DIRS) and installers (Miniforge)
+#   pip/         cache (PIP_CACHE_DIR) and wheels: pip's cache needs the index, so offline installs take wheels
+#   uv/ pnpm/ npm/ corepack/ bun/   each tool's own cache or store
+#   installs.log what was added, when, by whom, for which project
+CACHE_DIRS=(docker conda/pkgs conda/installers pip/cache pip/wheels uv pnpm npm corepack bun)
+
+cache_on() { [ -n "$PACKAGE_CACHE" ] && [ -d "$PACKAGE_CACHE" ]; }
+cache_writable() { cache_on && [ -w "$PACKAGE_CACHE" ]; }
+cache_log() { ! cache_writable || echo "$(date -Is) $(id -un) $PROJECT: $*" >> "$PACKAGE_CACHE/installs.log"; }
+
+# OFFLINE=on|off; auto: with a package cache, when OFFLINE_PROBE (host:port) doesn't answer. Asked once a run.
+offline() {
+  case "$OFFLINE" in on) return 0 ;; off) return 1 ;; esac
+  cache_on || return 1
+  if [ -z "${OFFLINE_NOW:-}" ]; then
+    OFFLINE_NOW=1
+    ! timeout 3 bash -c ': </dev/tcp/$0/$1' "${OFFLINE_PROBE%:*}" "${OFFLINE_PROBE##*:}" 2>/dev/null || OFFLINE_NOW=0
+    [ "$OFFLINE_NOW" = 0 ] || echo "devbox: no answer from $OFFLINE_PROBE: working offline, from $PACKAGE_CACHE (OFFLINE=off: don't)" >&2
+  fi
+  [ "$OFFLINE_NOW" = 1 ]
+}
+
+# box_args' part: the folder (writable in Claude's container, which installs; read-only in jobs and
+# services, which run what it installed) and where each tool keeps its downloads in it.
+cache_args() {  # cache_args KIND
+  [ -n "$PACKAGE_CACHE" ] || return 0
+  local c="$PACKAGE_CACHE" d
+  if ! cache_on; then
+    echo "devbox: warning: no $c (PACKAGE_CACHE): no package cache; mkdir it, then devbox restart" >&2
+    return 0
+  fi
+  a+=(-e DEVBOX_PACKAGE_CACHE="$c")
+  if [ "$1" = claude ] && cache_writable; then
+    for d in "${CACHE_DIRS[@]}"; do mkdir -p "$c/$d"; done
+    a+=(-v "$c:$c" -v "$c/docker:$c/docker:ro"
+      -e CONDA_PKGS_DIRS="$c/conda/pkgs" -e PIP_CACHE_DIR="$c/pip/cache" -e UV_CACHE_DIR="$c/uv"
+      -e pnpm_config_store_dir="$c/pnpm" -e npm_config_store_dir="$c/pnpm" -e npm_config_cache="$c/npm"
+      -e COREPACK_HOME="$c/corepack" -e BUN_INSTALL_CACHE_DIR="$c/bun")
+  else
+    a+=(-v "$c:$c:ro")
+  fi
+  ! offline || a+=(-e DEVBOX_OFFLINE=1 -e CONDA_OFFLINE=1 -e UV_OFFLINE=1 -e PIP_NO_INDEX=1 -e PIP_FIND_LINKS="$c/pip/wheels"
+    -e pnpm_config_offline=true -e npm_config_offline=true -e COREPACK_ENABLE_NETWORK=0)
+}
+
+image_tar() { echo "$PACKAGE_CACHE/docker/$(printf '%s' "$1" | tr '/:' '__').tar"; }   # image_tar NAME
+base_tar_name() { echo "$IMAGE_REPO-$(image_inputs)"; }   # the image built from this checkout's files
+# image_save REF NAME [OLD_GLOB]: REF as NAME's tar; then the tars matching OLD_GLOB (earlier ones) go.
+image_save() {
+  cache_writable || return 0
+  local f old; f="$(image_tar "$2")"
+  mkdir -p "${f%/*}"
+  echo "devbox: saving $1 to $f, for a machine or a day without a network" >&2
+  if docker save -o "$f.part-$$" "$1" && mv "$f.part-$$" "$f"; then
+    [ -z "${3:-}" ] || for old in "$PACKAGE_CACHE"/docker/$3; do [ "$old" = "$f" ] || rm -f "$old"; done
+    cache_log "image $1 saved as ${f##*/}"
+  else
+    rm -f "$f.part-$$"; echo "devbox: warning: $1 not saved to $f (output above)" >&2
+  fi
+}
+image_load() {  # image_load NAME: false when the cache has no such tar
+  cache_on || return 1
+  local f; f="$(image_tar "$1")"
+  [ -f "$f" ] || return 1
+  echo "devbox: loading the image from $f" >&2
+  docker load -i "$f" >&2 || die "docker load -i $f failed (output above): remove the file, then devbox build"
+}
+
+cache_status() {
+  [ -n "$PACKAGE_CACHE" ] || { echo "devbox: no package cache: set PACKAGE_CACHE=DIR in .devbox.conf or $GLOBAL_CONF (docs/package-cache.md)"; return 0; }
+  cache_on || die "no $PACKAGE_CACHE (PACKAGE_CACHE): mkdir it"
+  local d log="$PACKAGE_CACHE/installs.log" since
+  echo "package cache: $PACKAGE_CACHE ($(cache_writable && echo writable || echo read-only) for $(id -un); now $(offline 2>/dev/null && echo offline || echo online), OFFLINE=$OFFLINE)"
+  for d in "${CACHE_DIRS[@]}"; do
+    [ -d "$PACKAGE_CACHE/$d" ] && printf '  %-18s %s\n' "$d" "$(du -sh "$PACKAGE_CACHE/$d" 2>/dev/null | cut -f1)"
+  done
+  [ -s "$log" ] || { echo "nothing added yet"; return 0; }
+  since="$(date -Is -d '7 days ago')"
+  echo "added in the last 7 days (all: $log):"
+  awk -v s="$since" '$1 >= s {print "  " $0}' "$log"
+}
+
+# What this user's containers downloaded before there was a PACKAGE_CACHE (the devbox-cache volume at
+# ~/.cache): conda's packages, pip's and uv's caches, corepack's package managers. And the image.
+cache_seed() {
+  cache_writable || die "cache seed: PACKAGE_CACHE must be a folder you can write (now: '${PACKAGE_CACHE}')"
+  local c="$PACKAGE_CACHE" v d; v="devbox-cache-$(id -un)"
+  for d in "${CACHE_DIRS[@]}"; do mkdir -p "$c/$d"; done
+  if vol_exists "$v"; then
+    echo "devbox: copying conda, pip, uv and corepack downloads from the $v volume to $c"
+    # cp -u: what the cache already has stays. uv's downloaded Pythons stay on the volume (UV_PYTHON_INSTALL_DIR).
+    docker run --rm --network none -u "$(id -u):$(id -g)" -v "$v:/from:ro" -v "$c:$c" --entrypoint sh "$IMAGE" -c '
+      set -e
+      copy() { [ ! -d "/from/$1" ] || cp -au "/from/$1/." "$2/"; }
+      copy conda/pkgs "$0/conda/pkgs"; copy pip "$0/pip/cache"; copy node/corepack "$0/corepack"
+      [ ! -d /from/uv ] || for e in /from/uv/* /from/uv/.[!.]*; do
+        [ -e "$e" ] && [ "${e##*/}" != python ] || continue; cp -au "$e" "$0/uv/"; done' "$c" \
+      || die "cache seed: copying from $v failed (output above)"
+    cache_log "seeded from the $v volume"
+  else
+    echo "devbox: no $v volume: nothing downloaded by your containers to copy"
+  fi
+  if [ "$IMAGE" = "$IMAGE_REPO:latest" ] && docker image inspect "$IMAGE" >/dev/null 2>&1 && [ ! -f "$(image_tar "$(base_tar_name)")" ]; then
+    local have; have="$(docker image inspect -f '{{index .Config.Labels "devbox.inputs"}}' "$IMAGE")"
+    if [ "$have" = "$(image_inputs)" ]; then image_save "$IMAGE" "$(base_tar_name)" "$IMAGE_REPO-????????????????.tar"
+    else echo "devbox: $IMAGE is older than this checkout: not saved; devbox build makes and saves the new one"; fi
+  fi
+  cache_status
+}

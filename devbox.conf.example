@@ -25,6 +25,10 @@ RW_MOUNTS=(
 PORTS=(127.0.0.1:6006:6006)     # tensorboard; bind to localhost only
 ENV_FILE="$HOME/.config/devbox/secrets.env"   # GEMINI_API_KEY=..., PERFECTSMILE_API_TOKEN=...
 
+# PACKAGE_CACHE=/mnt/ml2datasets/package_cache   # one folder for what builds and installs download (the image, conda,
+#                               # pip, uv, pnpm, npm), shared by all projects; usually in ~/.config/devbox/default.conf
+# OFFLINE=auto                  # with it: auto: no network (OFFLINE_PROBE=pypi.org:443 silent) means build nothing and
+#                               # install from the cache only; on: always; off: never (docs/package-cache.md)
 FIREWALL=1                      # 1: IP allowlist; proxy: hostname allowlist via the devbox proxy, logged; 0: open
 # Extra hosts on top of allowlist.txt (devbox init suggests them from the code; devbox net allow adds more).
 # A leading dot also allows subdomains: .hf.co

@@ -46,18 +46,35 @@ build() {
   fi
   docker "${a[@]}" "$@" "$DEVBOX_DIR"
   echo "devbox: built $tag (= $IMAGE)"
+  [ "$IMAGE" != "$IMAGE_REPO:latest" ] || image_save "$IMAGE" "$(base_tar_name)" "$IMAGE_REPO-????????????????.tar"
 }
 
 # The image, built first when it is missing or (ours only, not a custom IMAGE) older than this checkout.
+# With a package cache, loaded from it instead when it has the image of this checkout; offline, nothing
+# is built: the newest image the cache has, or the one already here, runs.
 need_image() {
-  local have
+  local have why old=""
   if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
-    echo "devbox: no image $IMAGE yet; building it first (a few minutes)" >&2
+    why="no image $IMAGE yet; building it first (a few minutes)"
   elif [ "$IMAGE" = "$IMAGE_REPO:latest" ] \
        && have="$(docker image inspect -f '{{index .Config.Labels "devbox.inputs"}}' "$IMAGE")" \
        && [ -n "$have" ] && [ "$have" != "<no value>" ] && [ "$have" != "$(image_inputs)" ]; then   # unlabelled: can't tell
-    echo "devbox: $IMAGE was built from older files than $DEVBOX_DIR has; building it again first (a few minutes)" >&2
+    why="$IMAGE was built from older files than $DEVBOX_DIR has; building it again first (a few minutes)"; old=1
   else return 0; fi
+  if [ "$IMAGE" = "$IMAGE_REPO:latest" ] && cache_on; then
+    ! image_load "$(base_tar_name)" || return 0
+    if offline; then
+      local f; f="$(find "$PACKAGE_CACHE/docker" -maxdepth 1 -name "$IMAGE_REPO-????????????????.tar" -printf '%T@ %f\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2)"
+      if [ -z "$old" ] && [ -n "$f" ]; then
+        image_load "${f%.tar}"
+        echo "devbox: warning: offline: that image was built from other files than $DEVBOX_DIR has; devbox build once the network is back" >&2
+      elif [ -n "$old" ]; then
+        echo "devbox: warning: offline: $IMAGE was built from older files than $DEVBOX_DIR has, and stays; devbox build once the network is back" >&2
+      else die "offline, and no image in $PACKAGE_CACHE/docker: devbox build needs the network once (OFFLINE=off to try anyway)"; fi
+      return 0
+    fi
+  fi
+  echo "devbox: $why" >&2
   build >&2
 }
 
@@ -88,10 +105,13 @@ box_image() {
 need_box_image() {
   BOX_IMAGE="$(box_image)"
   [ "$BOX_IMAGE" != "$IMAGE" ] && ! docker image inspect "$BOX_IMAGE" >/dev/null 2>&1 || return 0
+  ! image_load "$BOX_IMAGE" || return 0
+  ! offline || die "offline, and no $BOX_IMAGE in $PACKAGE_CACHE/docker: its APT_PACKAGES or $EXTRA_DOCKERFILE need the network once (OFFLINE=off to try anyway)"
   local id; id="$(docker image inspect -f '{{.Id}}' "$IMAGE")"
   echo "devbox: building $BOX_IMAGE: $IMAGE + ${APT_PACKAGES[*]:-}$([ ! -s "$PROJECT/$EXTRA_DOCKERFILE" ] || echo " + $EXTRA_DOCKERFILE")" >&2
   derived_dockerfile | docker build --label devbox.derived=1 --label devbox.base="$id" --label devbox.project="$PROJECT" -t "$BOX_IMAGE" - >&2 \
     || die "$BOX_IMAGE didn't build (output above): fix APT_PACKAGES or $EXTRA_DOCKERFILE, then devbox up again"
+  image_save "$BOX_IMAGE" "$BOX_IMAGE" "$(printf '%s' "$(derived_repo)" | tr '/:' '__')_????????????.tar"
 }
 # Whether a container's image is current: the base itself or a derived image FROM it ($1, $2: image IDs).
 image_current() {

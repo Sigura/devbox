@@ -138,6 +138,10 @@
 #                                      then remove devbox image tags beyond the newest KEEP_IMAGES (as prune --all);
 #                                      the restarts rebuild projects' APT_PACKAGES images on the new base
 #         devbox images                image tags (projects' APT_PACKAGES images too), size, used by
+#         devbox cache [seed]          the package cache (PACKAGE_CACHE=DIR: downloads of builds and installs
+#                                      kept in one folder for every project, and used when offline): its
+#                                      size by tool and what was added in the last 7 days; seed: copy in
+#                                      what your containers downloaded so far, and save the image
 #         devbox prune [--all [--cache]] [--dry-run] [-y]   this project's stopped containers and finished
 #                                      jobs, stale mount dirs; --all: every project's, unused old tags,
 #                                      --cache the cache volumes. Lists them and asks first on a terminal
@@ -193,7 +197,7 @@ all_boxes() { docker ps -a --filter label=devbox=1 --format '{{.Names}}' | sort;
 all_jobs() { docker ps -a --filter label=devbox.job=1 --format '{{.Names}}' | sort; }
 all_serves() { docker ps -a --filter label=devbox.serve=1 --format '{{.Names}}' | sort; }
 COMMANDS="up attach sh run install job jobs serve llm samples restart stop down logs mount umount config approvals inspect template doctor \
-reset init login ide ls stats build upgrade images prune clean tg net help"
+reset init login ide ls stats build upgrade images cache prune clean tg net help"
 
 # `devbox CMD --help`: the header lines about CMD (its line and the indented ones under it).
 cmd_help() {
@@ -395,6 +399,11 @@ LOGIN_SHELL=bash         # bash | zsh | fish: your shell in Claude's container (
 JOB_MCP=auto             # devbox-jobs, MCP tools for Claude over this project's `devbox job`s (docs/jobs.md):
                          # restart: list, logs, stop, restart; on: also start a new command; off: none;
                          # auto: restart, but off with SAMPLES_ANONYMIZE (a job reads what Claude must not)
+PACKAGE_CACHE=""         # DIR: one folder for what builds and installs download (the image, conda, pip, uv, pnpm,
+                         # npm), mounted in every container and reused by all projects (docs/package-cache.md)
+OFFLINE=auto             # with PACKAGE_CACHE. auto: when OFFLINE_PROBE doesn't answer, build nothing and install
+                         # from the cache only; on: always; off: never
+OFFLINE_PROBE=pypi.org:443   # host:port whose answer means the network is there
 GH_PR=on                 # on: Claude pushes branches and opens/updates PRs of the project's GitHub origin
                          # through devbox-gh, an MCP server on the host using your gh login and git
                          # credentials (gh-mcp.py); none of them enter the container. off: no devbox-gh
@@ -478,6 +487,9 @@ case "$AGENT" in claude|opencode) ;; *) die "AGENT must be claude or opencode" ;
 case "$LOGIN_SHELL" in bash|zsh|fish) ;; *) die "LOGIN_SHELL must be bash, zsh or fish" ;; esac
 case "$APPROVALS" in auto|allow|deny|ask) ;; *) die "APPROVALS must be auto, allow, deny or ask" ;; esac
 case "$GIT_SIGNING" in host|off) ;; *) die "GIT_SIGNING must be host or off" ;; esac
+case "$OFFLINE" in auto|on|off) ;; *) die "OFFLINE must be auto, on or off" ;; esac
+[ "$OFFLINE" != on ] || [ -n "$PACKAGE_CACHE" ] || die "OFFLINE=on needs PACKAGE_CACHE=DIR: offline installs come from it"
+[[ $OFFLINE_PROBE =~ ^[A-Za-z0-9.-]+:[0-9]+$ ]] || die "OFFLINE_PROBE must be host:port"
 case "$GH_FORCE_PUSH" in on|off) ;; *) die "GH_FORCE_PUSH must be on or off" ;; esac
 case "$JOB_MCP" in auto|off|restart|on) ;; *) die "JOB_MCP must be auto, off, restart or on" ;; esac
 case "$TG_POLISH" in on) ;; off) TG_POLISH_MODELS="" TG_POLISH_URL="" ;; *) die "TG_POLISH must be on or off" ;; esac
@@ -490,13 +502,15 @@ IMAGE="${IMAGE:-$IMAGE_REPO:latest}"
 # Container name = project folder name (+ -session); CONTAINER_NAME in .devbox.conf overrides it.
 NAME="${CONTAINER_NAME:-$(basename "$PROJECT")}${SESSION:+-$SESSION}"
 NAME="$(printf '%s' "$NAME" | tr -c 'a-zA-Z0-9_.-' '-' | sed 's/^[^a-zA-Z0-9]*//')"
-case "$cmd" in build|upgrade|ls|stats|images|prune|clean|tg|login|net|doctor|version) ;;   # fleet commands work from any dir
+case "$cmd" in build|upgrade|ls|stats|images|prune|clean|tg|login|net|doctor|version|cache) ;;   # fleet commands work from any dir
   *) [ -n "$NAME" ] || die "can't make a container name from $PROJECT; set CONTAINER_NAME" ;; esac
 LIVE_DIR="$HOME/.devbox/mounts/$NAME"
 
 # The commands, by topic: they read the settings, so they come after them.
 # shellcheck source=lib/box.sh
 . "$DEVBOX_DIR/lib/box.sh"
+# shellcheck source=lib/cache.sh
+. "$DEVBOX_DIR/lib/cache.sh"
 # shellcheck source=lib/fleet.sh
 . "$DEVBOX_DIR/lib/fleet.sh"
 # shellcheck source=lib/samples.sh
@@ -528,15 +542,16 @@ case "$cmd" in
   tg)  case "${1:-check}" in setup|up|down|restart|status|logs) need_docker ;; esac ;;
   net) case "${1:-status}" in up|down|status) need_docker ;; esac ;;
   ide) [ "${1:-list}" != sync ] || need_docker ;;
+  cache) [ "${1:-}" != seed ] || need_docker ;;
 esac
-case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net|ide|llm|approvals|inspect|template|doctor|version|_job-notify) ;; *) mine ;; esac
+case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net|ide|llm|approvals|inspect|template|doctor|version|cache|_job-notify) ;; *) mine ;; esac
 
 # Options: up/restart/init take the setup answers too; samples only its own.
 case "$cmd" in
   up|restart|init) parse_opts "$@"; [ "$cmd" != init ] || [ ${#REST[@]} -eq 0 ] || die "init: unexpected ${REST[*]}" ;;
   samples) parse_opts "$@"; ! answers_given || die "setup options go with up, restart or init" ;;
 esac
-case "$cmd" in build|upgrade|ls|stats|images|prune|clean|tg|login|net|version) ;; *) box_role ;; esac
+case "$cmd" in build|upgrade|ls|stats|images|prune|clean|tg|login|net|version|cache) ;; *) box_role ;; esac
 
 # First run on a terminal: menus (flags answer some, -y all), then start over with the new settings.
 # DEVBOX_ASKED tells the second pass which files the menus just wrote, so their flags aren't saved twice.
@@ -650,6 +665,11 @@ case "$cmd" in
   ls)      ls_boxes ;;
   stats)   stats ;;
   images)  images ;;
+  cache)   case "${1:-}" in
+             "") cache_status ;;
+             seed) cache_seed ;;
+             *) die "cache: unexpected '$1' (devbox cache, devbox cache seed)" ;;
+           esac ;;
   clean)   dry=0
            for x in "$@"; do case "$x" in --dry-run) dry=1 ;; --all) ALL=1 ;; *) die "clean [--all] [--dry-run] [-y]" ;; esac; done
            boxes="$(clean_containers)" imgs="$(clean_images)"
@@ -755,5 +775,5 @@ case "$cmd" in
   config)
     # shellcheck disable=SC2090  # names, not expansions
     declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT GPUS FIREWALL TG_BOT TG_DAEMON TG_NAME CLAUDE_RULES CLAUDE_HOME \
-             CLAUDE_ARGS BASH_MAX_OUTPUT ALLOW_DOMAINS IDE_EXTENSIONS JOB_NOTIFY APPROVALS LOGIN_SHELL DOTFILES ROLE ROLE_TEMPLATES RO_MOUNTS RW_MOUNTS PORTS APT_PACKAGES SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
+             CLAUDE_ARGS BASH_MAX_OUTPUT ALLOW_DOMAINS IDE_EXTENSIONS JOB_NOTIFY APPROVALS LOGIN_SHELL DOTFILES ROLE ROLE_TEMPLATES RO_MOUNTS RW_MOUNTS PACKAGE_CACHE OFFLINE PORTS APT_PACKAGES SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
 esac

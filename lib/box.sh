@@ -206,9 +206,10 @@ box_args() {
     --security-opt no-new-privileges --cap-drop ALL --pids-limit 8192 --shm-size "$SHM_SIZE"
     -w "$PROJECT" -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)"
     --cap-add SETUID --cap-add SETGID --cap-add CHOWN --cap-add KILL -e TERM=xterm-256color -e TZ="$(cat /etc/timezone 2>/dev/null || echo UTC)"
-    -e DEVBOX_PROJECT="$PROJECT" -e CONDA_PKGS_DIRS="$HOME/.cache/conda/pkgs"
+    -e DEVBOX_PROJECT="$PROJECT"
     -v "$PROJECT:$PROJECT"
     -v "devbox-cache-$(id -un):$HOME/.cache")
+  [ "$kind" = claude ] && cache_writable || a+=(-e CONDA_PKGS_DIRS="$HOME/.cache/conda/pkgs")
   case "$FIREWALL" in
     1)     a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=1 -e DEVBOX_ALLOW_DOMAINS="$ALLOW_DOMAINS") ;;
     proxy) proxy_up; a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=proxy); proxy_client "$2" ;;
@@ -233,6 +234,7 @@ box_args() {
     -e GIT_CONFIG_KEY_1=tag.gpgSign -e GIT_CONFIG_VALUE_1=false)
   for m in "${RO_MOUNTS[@]}"; do mount_there "$kind" "$m" && a+=(-v "$m:$m:ro"); done
   for m in "${RW_MOUNTS[@]}"; do mount_there "$kind" "$m" && a+=(-v "$m:$m"); done
+  cache_args "$kind"
   if [ "$PROTECT_HOST" = 1 ]; then
     # Files the container could edit that later execute on the host outside the sandbox. devbox
     # sources .devbox.conf, so it must exist before the mount, or the container could create it.

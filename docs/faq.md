@@ -299,6 +299,18 @@ itself. devbox says so before the one `sudo` call. sudo shows nothing while you 
 read none. Check with `sudo true` alone: if that fails too, it's the machine's sudo, not devbox.
 Without sudo, add the folder to `RO_MOUNTS`/`RW_MOUNTS` in `.devbox.conf` and `devbox restart` instead.
 
+*`devbox: warning: no DIR (PACKAGE_CACHE): no package cache`* (doctor: `package cache DIR missing`).
+The folder of `PACKAGE_CACHE` isn't there (its disk is away, or it was never made). Containers start
+without it and downloads go to the usual places. `mkdir` it or bring the disk back, then `devbox restart`.
+
+*`devbox: no answer from pypi.org:443: working offline`* (doctor: `package cache: DIR; offline now`).
+With a package cache, devbox builds nothing and containers install from the cache only while the
+network is away. Behind a proxy that the probe can't see through, set `OFFLINE=off`, or
+`OFFLINE_PROBE` to a host:port that answers. A container keeps the mode it was made with: `devbox
+restart` once the network is back. *`offline, and no image in DIR/docker`* and *`offline, and no
+Miniforge installer`*: that build or install was never done with the cache on; it needs the network
+once ([package-cache.md](package-cache.md)).
+
 *`devbox: warning: no DIR (RO_MOUNTS/RW_MOUNTS in .devbox.conf): not mounted`.* A folder of the
 project's mounts isn't on this machine now (a disk that's away, a folder that moved). `devbox up`
 and `attach` start Claude's container without it; `devbox doctor` shows `mount DIR missing`. Bring the

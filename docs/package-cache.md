@@ -1,0 +1,74 @@
+# Package cache and working offline (`PACKAGE_CACHE`, `OFFLINE`)
+One folder on the host keeps what image builds and package installs download. Every project's
+containers use it, so a package is downloaded once per machine (or once per team, on a shared
+disk), and a build or an install that was done once can be done again without a network.
+
+```bash
+mkdir -p /mnt/ml2datasets/package_cache
+echo 'PACKAGE_CACHE=/mnt/ml2datasets/package_cache' >> ~/.config/devbox/default.conf   # all projects; or a project's .devbox.conf
+devbox cache seed     # once: copy in what your containers downloaded so far, and save the image
+devbox restart        # each project: its container gets the folder
+```
+
+Without `PACKAGE_CACHE` nothing changes: downloads stay on your `devbox-cache-<user>` volume
+(`~/.cache` in the containers), and there is no offline mode.
+
+## What is kept, and where
+| Folder | What | How it gets there |
+|---|---|---|
+| `docker/` | the devbox image and each project's `APT_PACKAGES` image, as `docker save` tars | `devbox build` and the first `devbox up` with new `APT_PACKAGES` save them; the tar of an earlier build is removed |
+| `conda/pkgs` | conda's packages and its channel index | `CONDA_PKGS_DIRS` |
+| `conda/installers` | the Miniforge installer and its sha256 | `devbox-conda` (ROLE=ml's first start) |
+| `pip/cache`, `pip/wheels` | pip's cache; wheels of what `devbox-conda` installed with pip, and of the project's build requirements | `PIP_CACHE_DIR`; `devbox-conda install` and `update` |
+| `uv/` | uv's cache | `UV_CACHE_DIR` |
+| `pnpm/`, `npm/`, `corepack/` | pnpm's store, npm's cache, the pnpm and yarn that corepack fetched | `pnpm_config_store_dir` (`npm_config_store_dir` for pnpm 9 and older), `npm_config_cache`, `COREPACK_HOME` |
+| `bun/` | bun's cache | `BUN_INSTALL_CACHE_DIR` |
+| `installs.log` | what was added, when, by whom, for which project | devbox and `devbox-conda` |
+
+`devbox cache` shows the folder's size by tool and what was added in the last 7 days.
+
+The folder is mounted at its own path. **Claude's container writes it** (that is where installs
+happen), except `docker/`, which is read-only in every container: only the host's docker loads those
+tars. **Jobs and services get it read-only** and keep the tools' usual places, so they run what
+Claude's container installed and add nothing. A folder you can't write is read-only for Claude's
+container too.
+
+## Offline
+`OFFLINE=auto` (the default) asks whether `OFFLINE_PROBE` (`pypi.org:443`) answers within 3 seconds,
+each time an image is needed or a container is made (`devbox up`, `restart`, `job`, `serve`). When it doesn't, or with `OFFLINE=on`:
+
+- **No image is built.** A missing image is loaded from `docker/`: the one of this checkout, else the
+  newest one there (with a warning). An image that is only older than the checkout keeps running.
+  A project's `APT_PACKAGES` image is loaded when the cache has it; otherwise `devbox up` stops and
+  says so.
+- **The containers install from the cache only**: `CONDA_OFFLINE=1`, `UV_OFFLINE=1`,
+  `PIP_NO_INDEX=1` with `PIP_FIND_LINKS=<cache>/pip/wheels`, `pnpm_config_offline=true`,
+  `npm_config_offline=true`, `COREPACK_ENABLE_NETWORK=0`; `devbox-conda` takes the Miniforge
+  installer from the cache, checked against its saved sha256.
+
+Loading from the cache isn't only for offline: with a network too, a missing image is loaded
+when the cache has the one of this checkout, which takes seconds instead of the build's minutes.
+
+`OFFLINE=off` never does any of this (a proxy that the probe can't see through, say). A container
+keeps the mode it was made with: when the network is back, `devbox restart`.
+
+**What it can't do.** Offline gives you what was downloaded before, in the same versions: a new
+package, or a new version in a changed `requirements.txt` or lockfile, needs the network once. pnpm
+needs its lockfile. Changed devbox files (`Dockerfile`) or new `APT_PACKAGES` can't be built: apt,
+npm and GitHub aren't mirrored. pip installs done by hand (not by `devbox-conda`) add no wheels: run
+`pip wheel -w "$DEVBOX_PACKAGE_CACHE/pip/wheels" PACKAGE` for those. And Claude itself needs its API,
+or a model server on your network ([llm.md](llm.md)).
+
+## Sharing the folder
+- **Several users.** Each writes only when adding to the cache. Make the folder group-writable for
+  them, with files inheriting the group: `chgrp -R GROUP DIR && chmod -R g+rwX DIR && find DIR -type d
+  -exec chmod g+s {} +`, and default ACLs so new folders stay writable whatever each user's umask:
+  `setfacl -R -d -m g:GROUP:rwX DIR`.
+- **Trust.** Every project's Claude can write the folder, so one container can put a changed package
+  where another project (or a job) installs it from. pnpm checks its store against the lockfile's
+  hashes; conda and pip don't. The images in `docker/` can't be changed from a container. Keep
+  projects you trust less on a `PACKAGE_CACHE` of their own, or none.
+- **Disk.** Hard links don't cross filesystems: with the cache on another disk than the project,
+  pnpm and uv copy packages into `node_modules` and venvs instead of linking them.
+- An image tar is a few GB; `devbox cache` shows the sizes. Nothing is removed on its own except the
+  tar of an earlier build: delete what you don't need (any folder but the one of a running install).

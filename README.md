@@ -218,6 +218,7 @@ What it needs and how it looks in the chat: [Voice messages](docs/voice.md).
 | `devbox ls` / `stats` | all containers and jobs, current or outdated image / CPU, memory, GPU |
 | `devbox build` / `upgrade [-y]` | new image (`:latest` + `:<date>`) / after a `git pull`, everything: Telegram scripts and patch, the image, then the daemon, proxy, devbox-gh and running containers, with Claude continuing (asks first on a terminal), then old devbox image tags beyond `KEEP_IMAGES` go. `up` and `attach` say when something is behind |
 | `devbox images` / `prune [--all [--cache]] [--dry-run] [-y]` | tags and who uses them / clean up this project's stopped containers and finished jobs; `--all` every project's, plus old tags and (`--cache`) caches; lists what goes and asks first on a terminal, `--dry-run` only lists |
+| `devbox cache` / `cache seed` | the package cache (`PACKAGE_CACHE`): its size by tool and what was added in the last 7 days / copy in what your containers downloaded so far and save the image ([package-cache.md](docs/package-cache.md)) |
 | `devbox stop\|down\|restart --all [-y]` | whole fleet (asks first on a terminal) |
 | `devbox clean [--all] [--dry-run] [-y]` | stop and remove this project's containers (sessions, jobs, services); `--all` every devbox container (projects, jobs, Telegram daemon, proxy) and every `devbox-claude` image; volumes (conda, envs, caches) and `~/.claude` stay; lists them and asks first on a terminal |
 
@@ -276,6 +277,7 @@ only; your config files stay unchanged) and `devbox restart`.
 - [Another model behind Claude Code](docs/llm.md) (`LLM_URL`): an open model on your GPUs or another provider, with step-by-step instructions; keeping context small
 - [Claude's home in containers](docs/claude-home.md) (`CLAUDE_HOME`)
 - [Project env](docs/env.md): conda or uv, built in a container
+- [Package cache and working offline](docs/package-cache.md) (`PACKAGE_CACHE`, `OFFLINE`): one folder for the image, conda, pip, uv and pnpm downloads of every project; builds and installs without a network
 - [Jobs, samples and patient data](docs/jobs.md)
 - [Roles](docs/roles.md): agent templates for new projects; `ml` (conda) and `web` (Node)
 - [Docker versions](docs/docker-versions.md): workstation and laptop
