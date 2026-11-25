@@ -186,6 +186,34 @@ touch .devbox/logs/proj-job-20261026-070000.log
   && ok "rm: pruned job, only its log" || fail "rm: pruned job, only its log"
 has "rm needs an ID" "$("$DEVBOX" job rm 2>&1 || true)" "job rm ID"
 
+# jobs prune: finished jobs (a container not reaped yet, a kept end, a bare log) by age and count;
+# a running one stays. In a clean state, put back afterwards.
+mv "$T/st" "$T/st.bak"; mv .devbox/logs .devbox/logs.bak; mkdir -p "$T/st" .devbox/logs
+d() { date -d "$1" +%Y%m%d-%H%M%S; }
+o1="$(d '40 days ago')" o2="$(d '39 days ago')" o3="$(d '38 days ago')" new="$(d '1 hour ago')" run="$(d '2 hours ago')"
+echo "exited 0 false 2026-10-01T10:00:00Z 2026-10-01T10:01:00Z" > "$T/st/proj-job-$o1"; touch ".devbox/logs/proj-job-$o1".{log,cmd}
+echo "0 false 1 2 -" > ".devbox/logs/proj-job-$o2.state"; touch ".devbox/logs/proj-job-$o2.log"
+touch ".devbox/logs/proj-job-$o3.log"
+echo "1 false 1 2 -" > ".devbox/logs/proj-job-$new.state"; touch ".devbox/logs/proj-job-$new.log"
+echo "running 0 false $ago 0001-01-01T00:00:00Z" > "$T/st/proj-job-$run"; touch ".devbox/logs/proj-job-$run.log"
+out="$("$DEVBOX" jobs prune --older-than 7 --dry-run)" || fail "prune --dry-run: $out"
+eq "prune: lists the old finished ones" "$(grep -o 'proj-job-[0-9-]*' <<<"$out" | sort | paste -sd' ')" "proj-job-$o1 proj-job-$o2 proj-job-$o3"
+eq "prune --dry-run: removes nothing" "$(compgen -G '.devbox/logs/*.log' | wc -l)" 5
+: > "$STUB_LOG"; out="$("$DEVBOX" jobs prune --keep 2 -y)" || fail "prune --keep: $out"
+has "prune --keep: says so" "$out" "removed 2 jobs and their logs"
+eq "prune --keep: the newest 2 finished and the running one stay" "$(ls .devbox/logs | sed 's/\..*//' | sort -u | paste -sd' ')" \
+  "$(printf 'proj-job-%s\n' "$o3" "$new" "$run" | sort | paste -sd' ')"
+eq "prune: running job's container left alone" "$(grep -c "rm proj-job-$run" "$STUB_LOG" || true)" 0
+"$DEVBOX" jobs prune --older-than 7 >/dev/null || fail "prune --older-than"
+[ ! -e ".devbox/logs/proj-job-$o3.log" ] && [ -e ".devbox/logs/proj-job-$new.log" ] \
+  && ok "prune --older-than: only the old one" || fail "prune --older-than: only the old one"
+has "prune: nothing left to remove" "$("$DEVBOX" jobs prune --older-than 7)" "no finished jobs to remove"
+"$DEVBOX" jobs prune -y >/dev/null || fail "prune, no options"
+eq "prune, no options: every finished one" "$(ls .devbox/logs | sed 's/\..*//' | sort -u)" "proj-job-$run"
+has "prune: bad option" "$("$DEVBOX" jobs prune --keep x 2>&1 || true)" "--keep takes a number"
+has "prune: unknown option" "$("$DEVBOX" jobs prune --all 2>&1 || true)" "jobs prune [--older-than DAYS] [--keep N] [--dry-run] [-y]"
+rm -rf "$T/st" .devbox/logs; mv "$T/st.bak" "$T/st"; mv .devbox/logs.bak .devbox/logs
+
 # Telegram notice: a local stub of the Bot API records each sendMessage; thread 99 is "deleted".
 cat > "$T/tgapi.py" <<'PY'
 import json, sys

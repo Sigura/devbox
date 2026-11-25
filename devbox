@@ -86,6 +86,9 @@
 #                                                   --gpus overrides GPUS for this job (device=1, device=0,1, none)
 #   devbox jobs [--running]                         this project's jobs: state/exit code, started, run time, GPUs,
 #                                                   log, command; --running: only those still running
+#   devbox jobs prune [--older-than DAYS] [--keep N] [--dry-run] [-y]   remove finished jobs and their
+#                                                   logs: started over DAYS ago / all but the newest N
+#                                                   finished; neither: all finished. Lists them, asks first
 #   devbox job logs [-f] [-n N] [ID] | attach [ID]  a job's log (-f: until it ends; -n: last N lines) / attach =
 #                                                   logs -f (Ctrl+C detaches, the job goes on)
 #   devbox job sh [ID] [-- CMD...]                  a shell (or CMD) inside a running job, e.g. -- nvidia-smi
@@ -150,6 +153,8 @@
 #                                      kept in one folder for every project, and used when offline): its
 #                                      size by tool and what was added in the last 7 days; seed: copy in
 #                                      what your containers downloaded so far, and save the image
+#         devbox cache prune [--older-than DAYS] [--dry-run] [-y]   remove from it what no install read
+#                                      or wrote in DAYS (90) days, by tool; image tars stay. Asks first
 #         devbox prune [--all [--cache]] [--dry-run] [-y]   this project's stopped containers and finished
 #                                      jobs, stale mount dirs; --all: every project's, unused old tags,
 #                                      --cache the cache volumes. Lists them and asks first on a terminal
@@ -337,7 +342,7 @@ case " $COMMANDS version _job-notify " in
      die "unknown command '$cmd'${s:+; did you mean: $s?} (devbox help lists them)" ;;
 esac
 case "$cmd" in
-  prune|clean|reset|upgrade|stop|down|restart)
+  prune|clean|reset|upgrade|stop|down|restart|jobs|cache)
     rest=(); for x in "$@"; do case "$x" in -y|--yes) YES=1 ;; *) rest+=("$x") ;; esac; done
     set -- ${rest[@]+"${rest[@]}"} ;;
 esac
@@ -676,7 +681,8 @@ case "$cmd" in
   cache)   case "${1:-}" in
              "") cache_status ;;
              seed) cache_seed ;;
-             *) die "cache: unexpected '$1' (devbox cache, devbox cache seed)" ;;
+             prune) shift; cache_prune "$@" ;;
+             *) die "cache: unexpected '$1' (devbox cache, devbox cache seed, devbox cache prune)" ;;
            esac ;;
   clean)   dry=0
            for x in "$@"; do case "$x" in --dry-run) dry=1 ;; --all) ALL=1 ;; *) die "clean [--all] [--dry-run] [-y]" ;; esac; done
@@ -748,7 +754,7 @@ case "$cmd" in
              rm)      shift; job_rm "$@" ;;
              *)    job "$@" ;;
            esac ;;
-  jobs)    jobs_ls "$@" ;;
+  jobs)    if [ "${1:-}" = prune ]; then shift; jobs_prune "$@"; else jobs_ls "$@"; fi ;;
   serve)   case "${1:-ls}" in
              ls)   serve_ls ;;
              logs) shift; serve_logs "$@" ;;

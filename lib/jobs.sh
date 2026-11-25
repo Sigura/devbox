@@ -132,9 +132,15 @@ job_end() {
   if [ -d "$dir" ]; then
     printf '%s %s %s %s %s\n' "$code" "$oom" "$(date -d "$start" +%s)" "$(date -d "$end" +%s)" "$gpus" > "$dir/$1.state"
   fi
-  # Fails when the other job_end (watcher or job stop) got there first: then it is gone or going.
-  docker rm "$1" >/dev/null 2>&1 \
-    || [[ $(docker inspect -f '{{.State.Status}}' "$1" 2>/dev/null) =~ ^(removing)?$ ]]
+  # Fails when the other job_end (watcher or job stop) got there first: then it is gone or going,
+  # though for a moment docker may still call it exited.
+  local _
+  for _ in 1 2 3 4 5; do
+    docker rm "$1" >/dev/null 2>&1 && return 0
+    [[ $(docker inspect -f '{{.State.Status}}' "$1" 2>/dev/null) =~ ^(removing)?$ ]] && return 0
+    sleep 1
+  done
+  docker rm "$1" >/dev/null
 }
 
 # Finished jobs of this project whose watcher didn't remove them (a reboot, a killed watcher).
@@ -244,9 +250,46 @@ job_rm() {
   [ -n "${1:-}" ] || die "job rm ID (devbox jobs lists them)"
   local j; j="$(job_find "$1")"
   ! job_running "$j" || die "$j is running (devbox job stop ${j##*-job-} first)"
-  ! docker inspect "$j" >/dev/null 2>&1 || docker rm "$j" >/dev/null
-  rm -f "$PROJECT/.devbox/logs/$j".{log,stopped,cmd,state}
+  job_del "$j"
   echo "devbox: removed $j and its log"
+}
+job_del() {
+  ! docker inspect "$1" >/dev/null 2>&1 || docker rm "$1" >/dev/null
+  rm -f "$PROJECT/.devbox/logs/$1".{log,stopped,cmd,state}
+}
+
+# Finished jobs (whichever way they ended) and what devbox kept of them: those started more than DAYS
+# ago, all but the newest N finished ones, or with neither option every finished one.
+jobs_prune() {
+  local days="" keep=0 dry=0 j ts t cut=0 fin=() gone=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --older-than) val --older-than "${2:-}" "a number of days"; [[ $2 == +([0-9]) ]] || die "--older-than takes a number of days, e.g. 30"
+                    days="$2"; shift 2 ;;
+      --keep)       val --keep "${2:-}" "a number of jobs"; [[ $2 == +([0-9]) ]] || die "--keep takes a number of jobs, e.g. 10"
+                    keep="$2"; shift 2 ;;
+      --dry-run)    dry=1; shift ;;
+      *)            die "jobs prune [--older-than DAYS] [--keep N] [--dry-run] [-y]" ;;
+    esac
+  done
+  jobs_reap
+  [ -z "$days" ] || cut="$(date -d "$days days ago" +%s)"
+  for j in $(job_names); do
+    job_info "$j"
+    [[ $J_STATE == exit* || $J_STATE == removed ]] && fin+=("$j")
+  done
+  for j in "${fin[@]:0:$(( ${#fin[@]} > keep ? ${#fin[@]} - keep : 0 ))}"; do
+    ts="${j##*-job-}"
+    t="$(date -d "${ts:0:8} ${ts:9:2}:${ts:11:2}:${ts:13:2}" +%s)"
+    [ -z "$days" ] || [ "$t" -lt "$cut" ] || continue
+    gone+=("$j")
+    job_info "$j"; echo "  $j ($J_STATE, started ${ts:0:4}-${ts:4:2}-${ts:6:2} ${ts:9:2}:${ts:11:2})"
+  done
+  [ ${#gone[@]} -gt 0 ] || { echo "devbox: no finished jobs to remove in $PROJECT"; return 0; }
+  [ "$dry" = 0 ] || return 0
+  confirm "devbox: remove these ${#gone[@]} jobs and their logs?" || return 1
+  for j in "${gone[@]}"; do job_del "$j"; done
+  echo "devbox: removed ${#gone[@]} jobs and their logs"
 }
 
 # --- devbox-jobs: jobs from the container (JOB_MCP) ---------------------------------------------

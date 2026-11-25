@@ -148,6 +148,27 @@ has "seed: logged" "$(cat "$C/installs.log")" "seeded from the devbox-cache-$(id
 has "cache: unknown word" "$("$DEVBOX" cache fill 2>&1 || true)" "cache: unexpected 'fill'"
 conf ""; has "cache: none set" "$("$DEVBOX" cache 2>&1)" "no package cache: set PACKAGE_CACHE=DIR"
 
+# cache prune: what wasn't read or written in DAYS days; a package only whole, pnpm's files one by one,
+# image tars never.
+conf "PACKAGE_CACHE=$C" "OFFLINE=off"
+mkdir -p "$C/conda/pkgs/old-1.0/lib" "$C/conda/pkgs/used-1.0/lib" "$C/pnpm/v3/files/00"
+touch -d '200 days ago' "$C/conda/pkgs/old-1.0/lib/a" "$C/conda/pkgs/old-1.0/info" "$C/conda/pkgs/used-1.0/lib/a" \
+  "$C/conda/pkgs/used-1.0/lib/b" "$C/pnpm/v3/files/00/old" "$C/docker/old.tar"
+touch -a "$C/conda/pkgs/used-1.0/lib/b"; touch "$C/pnpm/v3/files/00/new"
+out="$("$DEVBOX" cache prune --older-than 100 --dry-run 2>&1)" || fail "cache prune --dry-run: $out"
+has "prune: conda's unused package" "$out" "conda/pkgs              1 unused"
+has "prune: pnpm's unused file" "$out" "pnpm                    1 unused"
+[ -e "$C/conda/pkgs/old-1.0/lib/a" ] && ok "prune --dry-run: removes nothing" || fail "prune --dry-run: removes nothing"
+out="$("$DEVBOX" cache prune --older-than 100 -y 2>&1)" || fail "cache prune: $out"
+[ ! -e "$C/conda/pkgs/old-1.0" ] && ok "prune: the unused package, whole" || fail "prune: the unused package, whole"
+[ -e "$C/conda/pkgs/used-1.0/lib/a" ] && ok "prune: a package read lately stays whole" || fail "prune: a package read lately stays whole"
+[ ! -e "$C/pnpm/v3/files/00/old" ] && [ -e "$C/pnpm/v3/files/00/new" ] && ok "prune: pnpm's files one by one" || fail "prune: pnpm's files one by one"
+[ -e "$C/docker/old.tar" ] && ok "prune: image tars stay" || fail "prune: image tars stay"
+has "prune: logged" "$(cat "$C/installs.log")" "removed what wasn't used for 100 days"
+has "prune: nothing left" "$("$DEVBOX" cache prune --older-than 100 2>&1)" "nothing in $C unused for 100 days"
+has "prune: bad option" "$("$DEVBOX" cache prune --older-than x 2>&1 || true)" "--older-than takes a number of days"
+conf ""; has "prune: no cache set" "$("$DEVBOX" cache prune 2>&1 || true)" "cache prune: no package cache"
+
 # conda.sh: the installer kept in the cache and taken from it; offline, no download at all.
 K="$T/c"; mkdir -p "$K/bin" "$K/root" "$K/proj"
 export CLOG="$T/conda.log"

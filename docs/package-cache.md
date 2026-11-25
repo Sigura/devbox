@@ -26,6 +26,13 @@ Without `PACKAGE_CACHE` nothing changes: downloads stay on your `devbox-cache-<u
 | `installs.log` | what was added, when, by whom, for which project | devbox and `devbox-conda` |
 
 `devbox cache` shows the folder's size by tool and what was added in the last 7 days.
+`devbox cache prune [--older-than DAYS] [--dry-run] [-y]` removes what no install read or wrote in
+DAYS (default 90) days, judged by the files' access and change times. A package (conda's, a wheel,
+an entry of uv or bun, a tool of corepack) goes only as a whole, when none of its files was used, since a
+half-removed one looks installed; pip's, pnpm's and npm's content-addressed files go one by one (the
+tools check them and fetch what is missing). `docker/` stays: each build replaces its tar. On a
+filesystem mounted `noatime` only writes count, so a package read every day but downloaded long ago
+goes too. Offline, what was removed can't be installed again.
 
 The folder is mounted at its own path. **Claude's container writes it** (that is where installs
 happen), except `docker/`, which is read-only in every container: only the host's docker loads those
@@ -71,4 +78,4 @@ or a model server on your network ([llm.md](llm.md)).
 - **Disk.** Hard links don't cross filesystems: with the cache on another disk than the project,
   pnpm and uv copy packages into `node_modules` and venvs instead of linking them.
 - An image tar is a few GB; `devbox cache` shows the sizes. Nothing is removed on its own except the
-  tar of an earlier build: delete what you don't need (any folder but the one of a running install).
+  tar of an earlier build: `devbox cache prune`, or delete what you don't need (any folder but the one of a running install).

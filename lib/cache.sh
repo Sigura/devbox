@@ -112,3 +112,48 @@ cache_seed() {
   fi
   cache_status
 }
+
+# What no tool read or wrote in DAYS days (atime or mtime), removed whole: a package (conda's, a
+# wheel, uv's or bun's entry, corepack's tool) only when none of its files was used, since a half-
+# removed one looks installed; pip's, pnpm's and npm's content-addressed files one by one, which the
+# tools check and fetch again. docker/ stays: each build replaces its tar.
+CACHE_PRUNE=("conda/pkgs 1" "conda/installers 1" "pip/cache f" "pip/wheels 1" "uv 2" "pnpm f" "npm f" "corepack 2" "bun 1")
+cache_unused() {  # cache_unused DIR DEPTH|f CUT: paths, NUL-separated
+  if [ "$2" = f ]; then find "$1" -type f ! -newermt "$3" ! -newerat "$3" -print0; return; fi
+  local u
+  # -type f: find reads a folder to look in it, and that sets the folder's atime
+  while IFS= read -r -d '' u; do
+    [ -n "$(find "$u" -type f \( -newermt "$3" -o -newerat "$3" \) -print -quit)" ] || printf '%s\0' "$u"
+  done < <(find "$1" -mindepth "$2" -maxdepth "$2" -print0)
+}
+cache_prune() {
+  local days=90 dry=0 c="$PACKAGE_CACHE" spec d cut l f n=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --older-than) val --older-than "${2:-}" "a number of days"; [[ $2 == +([0-9]) ]] || die "--older-than takes a number of days, e.g. 90"
+                    days="$2"; shift 2 ;;
+      --dry-run)    dry=1; shift ;;
+      *)            die "cache prune [--older-than DAYS] [--dry-run] [-y]" ;;
+    esac
+  done
+  [ -n "$c" ] || die "cache prune: no package cache (PACKAGE_CACHE=DIR)"
+  cache_on || die "no $c (PACKAGE_CACHE)"
+  [ "$dry" = 1 ] || cache_writable || die "cache prune: $c is read-only for $(id -un)"
+  cut="$(date -d "$days days ago" '+%F %T')"
+  l="$(mktemp -d)"
+  for spec in "${CACHE_PRUNE[@]}"; do
+    d="${spec% *}"; f="$l/${d//\//_}"
+    [ -d "$c/$d" ] || continue
+    cache_unused "$c/$d" "${spec##* }" "$cut" > "$f"
+    [ -s "$f" ] || { rm -f "$f"; continue; }
+    n=$((n + 1))
+    printf '  %-18s %6d unused, %s\n' "$d" "$(tr -cd '\0' < "$f" | wc -c)" "$(du -sch --files0-from="$f" | tail -n 1 | cut -f1)"
+  done
+  if [ "$n" = 0 ]; then echo "devbox: nothing in $c unused for $days days"; rm -rf "$l"; return 0; fi
+  if [ "$dry" = 1 ]; then rm -rf "$l"; return 0; fi
+  confirm "devbox: remove what wasn't used for $days days? Offline, it can't be installed again" || { rm -rf "$l"; return 1; }
+  for f in "$l"/*; do xargs -0 rm -rf -- < "$f"; done
+  rm -rf "$l"
+  cache_log "removed what wasn't used for $days days"
+  echo "devbox: removed; $c now $(du -sh "$c" | cut -f1)"
+}

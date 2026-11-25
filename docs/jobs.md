@@ -16,6 +16,7 @@ devbox job sh 101500 -- nvidia-smi                          # a command (or, wit
 devbox job stop 101500                                      # SIGTERM, SIGKILL after 30 s
 devbox job restart 101500                                   # the same command and GPUs as a new job (stops it first)
 devbox job rm 101500                                        # a finished job's log and what devbox kept of it
+devbox jobs prune --older-than 30 --keep 10 --dry-run       # finished jobs started over 30 days ago, but not the newest 10
 ```
 A job's container is removed when the job ends. Next to its log devbox keeps the exact command
 (`<job>.cmd`) and how it ended (`<job>.state`: exit code, run time, GPUs), so `devbox jobs`,
@@ -23,6 +24,8 @@ A job's container is removed when the job ends. Next to its log devbox keeps the
 (`setsid`, survives closing the terminal) waits for each job and removes it. If that process is
 gone (a reboot), `devbox jobs`, the next `devbox job`, `devbox up` and `devbox prune` remove what it left.
 `restart` needs a job started by a devbox that keeps `<job>.cmd`.
+`devbox prune` removes finished jobs' containers but keeps their logs; `devbox jobs prune` removes
+the logs and the rest too (`--older-than DAYS`, `--keep N`; neither: every finished job; `-y` doesn't ask).
 `--gpus` takes what docker takes (`all`, `none`, a count, `device=1`, `device=0,1`) and overrides
 `GPUS` for that job only.
 

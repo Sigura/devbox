@@ -199,6 +199,7 @@ What it needs and how it looks in the chat: [Voice messages](docs/voice.md).
 | `devbox run -- CMD…` | long job in a new tmux window, log in `.devbox/logs/` |
 | `devbox job [--gpus G] -- CMD…` | full run in its own container (same env/mounts/GPU, no Claude), log in `.devbox/logs/`; `--gpus` for this job only |
 | `devbox jobs [--running]` | this project's jobs: state or exit code, start, run time, GPUs, log, command; `--running` only those still running |
+| `devbox jobs prune [--older-than DAYS] [--keep N] [--dry-run] [-y]` | remove finished jobs and their logs: those started more than DAYS ago, all but the newest N finished ones, or with neither every finished one; lists them and asks first (`devbox prune` removes only their containers) |
 | `devbox job logs [-f] [-n N] [ID]` / `job attach [ID]` | a job's log (`-f` follows it until the job ends, `-n` the last N lines) / `attach` = `logs -f`, Ctrl+C detaches and the job goes on; ID = name or timestamp suffix, none = the newest |
 | `devbox job sh [ID] [-- CMD…]` | a shell, or CMD (`-- nvidia-smi`), inside a running job |
 | `devbox job stop ID` / `restart ID` / `rm ID` | stop it / run its exact command again on its GPUs as a new job (stops it first if running) / remove a finished job's log and what devbox kept of it (its container goes when it ends) |
@@ -219,7 +220,7 @@ What it needs and how it looks in the chat: [Voice messages](docs/voice.md).
 | `devbox ls` / `stats` | all containers and jobs, current or outdated image / CPU, memory, GPU |
 | `devbox build` / `upgrade [-y]` | new image (`:latest` + `:<date>`) / after a `git pull`, everything: Telegram scripts and patch, the image, then the daemon, proxy, devbox-gh and running containers, with Claude continuing (asks first on a terminal), then old devbox image tags beyond `KEEP_IMAGES` go. `up` and `attach` say when something is behind |
 | `devbox images` / `prune [--all [--cache]] [--dry-run] [-y]` | tags and who uses them / clean up this project's stopped containers and finished jobs; `--all` every project's, plus old tags and (`--cache`) caches; lists what goes and asks first on a terminal, `--dry-run` only lists |
-| `devbox cache` / `cache seed` | the package cache (`PACKAGE_CACHE`): its size by tool and what was added in the last 7 days / copy in what your containers downloaded so far and save the image ([package-cache.md](docs/package-cache.md)) |
+| `devbox cache` / `cache seed` / `cache prune [--older-than DAYS] [--dry-run] [-y]` | the package cache (`PACKAGE_CACHE`): its size by tool and what was added in the last 7 days / copy in what your containers downloaded so far and save the image / remove what no install used in DAYS (90) days ([package-cache.md](docs/package-cache.md)) |
 | `devbox stop\|down\|restart --all [-y]` | whole fleet (asks first on a terminal) |
 | `devbox clean [--all] [--dry-run] [-y]` | stop and remove this project's containers (sessions, jobs, services); `--all` every devbox container (projects, jobs, Telegram daemon, proxy) and every `devbox-claude` image; volumes (conda, envs, caches) and `~/.claude` stay; lists them and asks first on a terminal |
 
