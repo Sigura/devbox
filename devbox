@@ -690,8 +690,13 @@ case "$cmd" in
   stop)    docker stop "$NAME" >/dev/null && echo "devbox: stopped $NAME (devbox up to start)" ;;
   up)      up ;;
   attach)  need "$@"   # a container just started gets its tmux session in a moment
-           for _ in $(seq 30); do ux "$NAME" tmux has-session -t claude 2>/dev/null && break; sleep 1; done
-           ux "$NAME" tmux has-session -t claude 2>/dev/null \
+           # >/dev/null too: docker prints an exec that can't start ("OCI runtime exec failed") on stdout
+           for _ in $(seq 30); do
+             ux "$NAME" tmux has-session -t claude >/dev/null 2>&1 && break
+             running || die "$NAME stopped before its tmux session started: devbox logs shows why; devbox up starts it again"
+             sleep 1
+           done
+           ux "$NAME" tmux has-session -t claude >/dev/null 2>&1 \
              || die "no tmux session in $NAME after 30 s: devbox logs shows why; devbox restart starts it again (Claude continues)"
            update_notice
            ux -it "$NAME" tmux attach -t claude ;;

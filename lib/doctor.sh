@@ -158,6 +158,7 @@ d_project_usage() {
       d_fail "port $hp is taken on the host: devbox up can't forward it (PORTS in .devbox.conf, or stop what listens there)"
     fi
   done
+  ! ghost || d_fail "$NAME: docker calls it running, but its processes are gone (docker exec: OCI runtime exec failed … /proc/PID/ns/…), so nothing can enter it: devbox up waits for docker to record that it stopped, or makes it again (Claude continues) (docs/faq.md)"
   if running; then d_info "VS Code: here, or elsewhere through a docker context for this host (see SSH above) or Remote-SSH: Dev Containers: Attach to Running Container → $NAME"
   else
     # 130/137/143: stopped by a signal (devbox stop/down, a reboot), not a crash

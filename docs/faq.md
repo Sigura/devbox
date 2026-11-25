@@ -338,6 +338,19 @@ instead; your shell's context stays. Run devbox on the machine whose daemon it s
 `~/.claude` and devbox's settings stay. `devbox up` in the project starts it again (Claude continues),
 and with it the Telegram daemon and the proxy.
 
+*`OCI runtime exec failed: … failed to open /proc/PID/ns/ipc: No such file or directory`* (doctor:
+`docker calls it running, but its processes are gone`). Docker still lists the container as running,
+but its first process is gone, so no `docker exec` can enter it (`cannot exec in a stopped container`
+is the same thing). Mostly the container is on its way out: it was stopped or killed, or its tmux
+session ended, and a process in it is slow to die (a GPU or a network disk it holds), so Docker hasn't
+recorded the exit yet. Rarely Docker missed the exit for good (docker or containerd restarted under
+it). `devbox up`, `attach`, `sh` and `run` see this: they wait up to 20 s for Docker to record the
+exit and start the container again, saying its exit code (137: killed, `out of memory` when it was
+that; 143: stopped; 0: the tmux session ended); one Docker still calls running after that is made
+again (Claude continues). When Docker can't remove it either, `sudo systemctl restart docker`, then
+`devbox up`. Why it stopped: `devbox logs`, `docker events --since 24h --until 0s --filter
+container=NAME --filter event=die --filter event=oom`, `journalctl -u docker --since -1h`.
+
 *Do I need BuildKit or buildx?* No. The image builds with plain `docker build` on any Docker; where
 buildx is installed (Docker 23+), Docker uses BuildKit by itself.
 

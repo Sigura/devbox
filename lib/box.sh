@@ -8,11 +8,40 @@ running() { [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = 
 in_project() {
   case "$PROJECT" in "$HOME"|/) die "$PROJECT is not a project folder: cd to the project first (cd ~/<project>); devbox ls lists the containers and their folders" ;; esac
 }
+# Docker can call a container running after its first process is gone: the container is exiting (a
+# process in it is slow to die, so docker hasn't recorded the exit yet), or the daemon missed the exit
+# (docker or containerd restarted under it). Nothing enters it then: every docker exec prints "OCI
+# runtime exec failed: … failed to open /proc/PID/ns/ipc: No such file or directory" (on stdout, exit
+# 126), or "cannot exec in a stopped container" once that process is a zombie. Only these count: an
+# exec that fails otherwise (the pids limit) leaves a container that is alive.
+ghost() {
+  running || return 1
+  local out; out="$(docker exec "$NAME" true 2>&1)" && return 1
+  [[ $out == *"OCI runtime exec failed"*/proc/*/ns/* || $out == *"cannot exec in a stopped"* ]]
+}
+# up: a ghost gets a moment for docker to record its exit, and is then started as any stopped
+# container; one docker still calls running after that is made again (sets up's resume).
+# DEVBOX_GHOST_WAIT: tests.
+ghost_clear() {
+  ghost || return 0
+  local i w="${DEVBOX_GHOST_WAIT:-20}"
+  echo "devbox: docker calls $NAME running, but its processes are gone (docker exec: OCI runtime exec failed): waiting up to $w s for docker to record that it stopped" >&2
+  for ((i = 0; i < w; i++)); do
+    sleep 1
+    ghost && continue
+    running || echo "devbox: $NAME stopped ($(docker inspect -f 'exit code {{.State.ExitCode}}{{if .State.OOMKilled}}, out of memory{{end}}' "$NAME" 2>/dev/null || echo "docker has no record of it")): starting it again" >&2
+    return 0
+  done
+  echo "devbox: docker still calls $NAME running: making it again (Claude continues)" >&2
+  docker rm -f "$NAME" >/dev/null \
+    || die "docker can't remove $NAME (above): its processes may still be exiting, so try again in a minute; if it stays, sudo systemctl restart docker, then devbox ${SESSION:+-s $SESSION }up"
+  resume="${RESUME:---continue}"
+}
 need() {   # attach, sh, run…: a stopped or missing container is started first; attach's options are up's
   in_project
   if [ $# -gt 0 ]; then "$SELF" ${SESSION:+-s "$SESSION"} up "$@" >&2 || exit 1; return 0; fi
-  running && return 0
-  echo "devbox: $NAME is not running; starting it" >&2
+  if running; then ghost || return 0   # up waits for a ghost, or makes it again
+  else echo "devbox: $NAME is not running; starting it" >&2; fi
   "$SELF" ${SESSION:+-s "$SESSION"} up >&2 || exit 1
 }
 # Without a prefix the name can clash (a "postgres" folder, two clones of ml2cv): never touch a
@@ -556,9 +585,10 @@ asks_note() {
 up() {
   [ ${#REST[@]} -eq 0 ] || die "$cmd: unexpected ${REST[*]}"
   in_project
+  local resume="$RESUME"
+  ghost_clear
   exists || role_apply
   fill_samples
-  local resume="$RESUME"
   if exists && [ ${#REMOUNT[@]} -gt 0 ]; then
     echo "devbox: $NAME has no mount for the samples in ${REMOUNT[*]}: restarting it with them (Claude continues)" >&2
     docker rm -f "$NAME" >/dev/null; resume="${RESUME:---continue}"

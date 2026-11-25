@@ -14,7 +14,19 @@ declare -A SESS=([alpha]="" [beta-exp]=exp [postgres]="")
 declare -A RUN=([alpha]=true [beta-exp]=false [postgres]=true)
 declare -A IMG=([alpha]=sha:new [beta-exp]=sha:old [postgres]=sha:pg)
 last="${*: -1}"
+# STUB_GHOST=FILE holding N: alpha's first process is gone, so each docker exec fails as runc does;
+# N of them later docker has recorded the exit (N=-1: never).
+ghost=""
+if [ -n "${STUB_GHOST:-}" ]; then
+  n="$(cat "$STUB_GHOST")"
+  if [ "$n" = 0 ]; then RUN[alpha]=false; else ghost=1; fi
+fi
 case "$1" in
+  exec)
+    [ -n "$ghost" ] && [[ " $* " == *" alpha "* ]] || exit 0
+    [ "$n" -lt 0 ] || echo $((n - 1)) > "$STUB_GHOST"
+    echo "OCI runtime exec failed: exec failed: unable to start container process: error executing setns process: exit status 1; runc init error(s): nsexec-1[2571688]: failed to open /proc/15654/ns/ipc: No such file or directory"
+    exit 126 ;;
   image) [[ $* == *devbox.base* ]] || echo sha:new ;;
   inspect)
     [ -n "${PROJ[$last]+x}" ] || exit 1
@@ -26,6 +38,7 @@ case "$1" in
       *'"devbox"'*) [ "$last" = postgres ] || echo 1 ;;
       *State.Running*) echo "${RUN[$last]}" ;;
       *State.Status*) [ "${RUN[$last]}" = true ] && echo running || echo exited ;;
+      *State.ExitCode*) echo "exit code 137" ;;
       *'{{.Image}}'*) echo "${IMG[$last]}" ;;
     esac ;;
   ps)
@@ -98,6 +111,24 @@ has "clean removes network" "$(cat "$STUB_LOG")" "docker network rm devbox-net"
 eq "clean keeps volumes" "$(grep -c '^docker volume rm' "$STUB_LOG" || true)" 0
 has "clean --dry-run --all" "$("$DEVBOX" clean --dry-run --all)" "container beta-exp"
 has "clean: bad option" "$("$DEVBOX" clean --force 2>&1 || true)" "clean [--all] [--dry-run] [-y]"
+
+# A ghost: docker calls alpha running, but its first process is gone and no docker exec enters it.
+# attach, sh and up wait for docker to record the exit and start it; one that stays is made again.
+export STUB_GHOST="$T/ghost" DEVBOX_GHOST_WAIT=3
+echo 2 > "$STUB_GHOST"; : > "$STUB_LOG"; out="$(cd "$T/alpha" && "$DEVBOX" attach 2>&1 </dev/null || true)"
+has "ghost: attach says so" "$out" "docker calls alpha running, but its processes are gone"
+has "ghost: exit recorded, started" "$out" "alpha stopped (exit code 137): starting it again"
+grep -q '^docker start alpha' "$STUB_LOG" && ok "ghost: docker start" || fail "ghost: docker start"
+eq "ghost: not made again for that when docker records the exit" "$(grep -c 'docker still calls' <<<"$out" || true)" 0
+eq "ghost: runc's error not repeated" "$(grep -c 'OCI runtime' <<<"$out" || true)" 1
+has "ghost: then attached" "$(cat "$STUB_LOG")" "docker exec -u $(id -u):$(id -g) -it alpha tmux attach -t claude"
+echo -1 > "$STUB_GHOST"; : > "$STUB_LOG"; out="$(cd "$T/alpha" && "$DEVBOX" sh 2>&1 </dev/null || true)"
+has "ghost: one that stays is made again" "$out" "docker still calls alpha running: making it again (Claude continues)"
+eq "ghost: removed" "$(grep '^docker rm -f' "$STUB_LOG")" "docker rm -f alpha"
+echo -1 > "$STUB_GHOST"; has "ghost: doctor" "$(cd "$T/alpha" && "$DEVBOX" doctor 2>&1 </dev/null || true)" "FAIL alpha: docker calls it running, but its processes are gone"
+unset STUB_GHOST DEVBOX_GHOST_WAIT
+: > "$STUB_LOG"; out="$(cd "$T/alpha" && "$DEVBOX" attach 2>&1 </dev/null || true)"
+eq "no ghost: a running box is left alone" "$(grep -cE '^docker (rm|start|run)' "$STUB_LOG" || true)" 0
 
 # up fixes what it can itself: an image older than the checkout is built again; a stopped container on
 # an older image is made again (Claude continues); attach starts a stopped container first.
