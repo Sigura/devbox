@@ -76,6 +76,8 @@
 #   devbox [-s NAME] attach [up's options]          attach to tmux (detach: C-b d); starts a stopped container.
 #                                                   With options it runs up with them first (attach --role web)
 #   devbox [-s NAME] sh                             login shell (LOGIN_SHELL) with conda env
+#                                                   sh, run and install start a stopped container without Claude /
+#                                                   OpenCode: attach or up starts it (restart keeps it as it was)
 #   devbox [-s NAME] run -- CMD...                  long job in a new tmux window, log in .devbox/logs
 #   devbox [-s NAME] install [--keep] PKG...        apt-get install as root into the running container; gone
 #                                                   when it is made again. --keep: also added to APT_PACKAGES,
@@ -689,7 +691,8 @@ case "$cmd" in
            if [ "$cache" = 1 ]; then prune --cache; else prune; fi ;;
   stop)    docker stop "$NAME" >/dev/null && echo "devbox: stopped $NAME (devbox up to start)" ;;
   up)      up ;;
-  attach)  need "$@"   # a container just started gets its tmux session in a moment
+  attach)  in_project; rm -f "$(agent_hold)"
+           need "$@"   # a container just started gets its tmux session in a moment
            # >/dev/null too: docker prints an exec that can't start ("OCI runtime exec failed") on stdout
            for _ in $(seq 30); do
              ux "$NAME" tmux has-session -t claude >/dev/null 2>&1 && break

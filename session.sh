@@ -38,6 +38,11 @@ if [ -n "${DEVBOX_CONDA_ROOT:-}" ] && { [ ! -x "$DEVBOX_CONDA_ENV/bin/python" ] 
   note="- Installing conda and the project env (devbox-conda install) failed (log: $log), so they may be missing or partial. Tell the user, read the log and fix it; devbox-conda install tries again, and lasting deps go in the project's files."
   pre="set -o pipefail; devbox-conda install 2>&1 | tee $(printf '%q' "$log") || echo $(printf '%q' "$note") >> $rules; set +o pipefail; . /etc/profile.d/devbox.sh; "
 fi
+# devbox sh, run and install start the container without the agent (the host's .devbox/agent-hold-NAME):
+# window 0 waits here, after the conda install, until devbox attach or up removes the file.
+# One line: tests/test_fleet.sh runs it.
+hold_wait() { local f; f="$(printf '%q' "$DEVBOX_PROJECT/.devbox/agent-hold-$(hostname)")"; echo "if [ -e $f ]; then echo 'devbox: started without the agent (devbox sh, run or install): devbox attach or devbox up starts it'; while [ -e $f ]; do sleep 1; done; fi; "; }
+pre+="$(hold_wait)"
 # GH_PR=on: devbox-gh, PRs through the host's server (gh-mcp.py). Last: --mcp-config takes several values.
 if [ -n "${DEVBOX_GH_SOCK:-}" ]; then
   jq -n --arg s "$DEVBOX_GH_SOCK" '{mcpServers: {"devbox-gh": {command: "devbox-gh-mcp", args: ["bridge", $s]}}}' > /tmp/devbox-gh-mcp.json

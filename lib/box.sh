@@ -37,12 +37,23 @@ ghost_clear() {
     || die "docker can't remove $NAME (above): its processes may still be exiting, so try again in a minute; if it stays, sudo systemctl restart docker, then devbox ${SESSION:+-s $SESSION }up"
   resume="${RESUME:---continue}"
 }
+# sh, run, install and ide sync start a stopped or missing container without its agent: while this file
+# is there, session.sh waits in window 0 instead of starting Claude or OpenCode. attach and up remove
+# it; restart leaves it, so the new container has the agent only if the old one had.
+agent_hold() { echo "$PROJECT/.devbox/agent-hold-$NAME"; }
+hold_note() {
+  [ ! -e "$(agent_hold)" ] || echo "devbox: $NAME runs without $AGENT (started for sh, run or install): devbox ${SESSION:+-s $SESSION }attach or up starts it" >&2
+}
 need() {   # attach, sh, run…: a stopped or missing container is started first; attach's options are up's
   in_project
   if [ $# -gt 0 ]; then "$SELF" ${SESSION:+-s "$SESSION"} up "$@" >&2 || exit 1; return 0; fi
+  local hold=1   # a ghost made again keeps its agent as it was, like restart
   if running; then ghost || return 0   # up waits for a ghost, or makes it again
-  else echo "devbox: $NAME is not running; starting it" >&2; fi
-  "$SELF" ${SESSION:+-s "$SESSION"} up >&2 || exit 1
+  else
+    echo "devbox: $NAME is not running; starting it" >&2
+    if [ "$cmd" = attach ]; then hold=""; else mkdir -p "$PROJECT/.devbox"; : > "$(agent_hold)"; fi
+  fi
+  DEVBOX_HOLD="$hold" "$SELF" ${SESSION:+-s "$SESSION"} up >&2 || exit 1
 }
 # Without a prefix the name can clash (a "postgres" folder, two clones of ml2cv): never touch a
 # container that isn't this project's devbox.
@@ -587,6 +598,7 @@ up() {
   in_project
   local resume="$RESUME"
   ghost_clear
+  [ "$cmd" = restart ] || [ -n "${DEVBOX_HOLD:-}" ] || rm -f "$(agent_hold)"
   exists || role_apply
   fill_samples
   if exists && [ ${#REMOUNT[@]} -gt 0 ]; then
@@ -628,7 +640,7 @@ up() {
     local bi; bi="$(box_image)"
     [ "$bi" = "$IMAGE" ] || [ -z "$bi" ] || docker image inspect "$bi" >/dev/null 2>&1 \
       || echo "devbox: APT_PACKAGES or $EXTRA_DOCKERFILE changed since $NAME was made: devbox ${SESSION:+-s $SESSION }restart builds its image again (Claude continues)" >&2
-    update_notice
+    update_notice; hold_note
     echo "devbox: $NAME is up — devbox ${SESSION:+-s $SESSION }attach"; return
   fi
   need_image; need_box_image
@@ -674,6 +686,6 @@ up() {
   esac
 
   run_box "$NAME" "${a[@]}" "$BOX_IMAGE"
-  update_notice
+  update_notice; hold_note
   echo "devbox: started $NAME — devbox ${SESSION:+-s $SESSION }attach"
 }

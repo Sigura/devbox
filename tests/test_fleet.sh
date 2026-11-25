@@ -145,6 +145,30 @@ has "attach: tmux as your uid" "$(cat "$STUB_LOG")" "docker exec -u $(id -u):$(i
 # root alone gets EACCES on apt's _apt-owned partial dirs: the container drops DAC_OVERRIDE/FOWNER
 has "install: apt as privileged root" "$(cat "$STUB_LOG")" "docker exec --privileged -u root -e DEBIAN_FRONTEND=noninteractive beta-exp sh -c"
 has "install: packages passed" "$(grep 'apt-get install' "$STUB_LOG")" "sh espeak-ng sox"
+
+# sh, run and install start a stopped container without the agent: the hold file session.sh waits on.
+# attach and up remove it; restart keeps it (the agent starts again only if it ran).
+hold="$T/beta/.devbox/agent-hold-beta-exp"; rm -f "$hold"
+hout="$(cd "$T/beta" && "$DEVBOX" -s exp attach 2>&1 </dev/null || true)"
+[ ! -e "$hold" ] && ok "attach: starts a stopped box with the agent" || fail "attach: starts a stopped box with the agent"
+hout="$(cd "$T/beta" && "$DEVBOX" -s exp sh -c true 2>&1 </dev/null || true)"
+[ -e "$hold" ] && ok "sh: starts a stopped box without the agent" || fail "sh: starts a stopped box without the agent"
+has "sh: says how to start the agent" "$hout" "beta-exp runs without claude (started for sh, run or install): devbox -s exp attach or up starts it"
+(cd "$T/beta" && "$DEVBOX" -s exp restart >/dev/null 2>&1 </dev/null || true)
+[ -e "$hold" ] && ok "restart: keeps a box without the agent so" || fail "restart: keeps a box without the agent so"
+(cd "$T/beta" && "$DEVBOX" -s exp up >/dev/null 2>&1 </dev/null || true)
+[ ! -e "$hold" ] && ok "up: starts the agent" || fail "up: starts the agent"
+(cd "$T/beta" && "$DEVBOX" -s exp run -- true >/dev/null 2>&1 </dev/null || true); [ -e "$hold" ] || fail "run: starts a stopped box without the agent"
+(cd "$T/beta" && "$DEVBOX" -s exp attach >/dev/null 2>&1 </dev/null || true)
+[ ! -e "$hold" ] && ok "attach: starts the agent" || fail "attach: starts the agent"
+# session.sh's window 0 waits while the file is there (the container's hostname is its name)
+eval "$(grep '^hold_wait()' "$ROOT/session.sh")"
+mkdir -p "$T/hp/.devbox"; : > "$T/hp/.devbox/agent-hold-$(hostname)"
+w="$(DEVBOX_PROJECT="$T/hp" hold_wait)"
+(sleep 1.5; rm "$T/hp/.devbox/agent-hold-$(hostname)") & s=$SECONDS
+has "session: says why no agent" "$(bash -c "$w echo started")" "started without the agent"
+[ $((SECONDS - s)) -ge 1 ] && ok "session: waits for the hold file to go" || fail "session: waits for the hold file to go"
+eq "session: no hold file, no wait" "$(bash -c "$w echo started")" started
 has "install: says it doesn't last" "$out" "until it is made again"
 has "install: needs a package" "$(cd "$T/beta" && "$DEVBOX" -s exp install 2>&1 </dev/null || true)" "install [--keep] PKG..."
 has "install: points to --keep" "$out" "lasting: devbox install --keep, or APT_PACKAGES in .devbox.conf"

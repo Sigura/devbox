@@ -372,6 +372,12 @@ Permission denied` came from a mount nested in your home (`RO_MOUNTS=(~/.local/s
 With your shell's Docker context on another machine, a plain `docker logs <project>` says `No such
 container`: devbox uses this machine's daemon, so use `docker --context default …`.
 
+*The container is up, but Claude isn't running and Telegram is silent* (`devbox up`:
+`runs without claude (started for sh, run or install)`). `devbox sh`, `run`, `install` and `ide sync`
+start a stopped container without Claude / OpenCode, so a shell or a job doesn't start an agent
+nobody asked for; window 0 of its tmux waits. `devbox attach` or `devbox up` starts the agent.
+`devbox restart` keeps the container as it was: with the agent only if it ran before.
+
 *`no such file or directory: ~/powerlevel10k/…` in the container's shell.* Only `DOTFILES` and what
 their rc files `source` from `~` are mounted. A current devbox mounts the sourced folders and files
 itself, read-only, except credentials and files that seem to set a secret; `devbox doctor` lists them.
