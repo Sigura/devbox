@@ -163,6 +163,29 @@ tg_setup() {
   [ "$TG_DAEMON" = off ] || tg_up
 }
 
+# `claude plugin ARGS` in a one-off container with ~/.claude writable, as tg_setup installs the Telegram
+# plugin: Claude's containers see plugins read-only, and the host has no claude. Containers get no ~/.ssh,
+# so GitHub ssh sources go over https with the host's gh login, given to this command only.
+plugin_cmd() {
+  need_image
+  local tok="" a=(run --rm -i --init --hostname "$(hostname)"
+    --security-opt no-new-privileges --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add CHOWN --cap-add KILL
+    -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)"
+    -e CLAUDE_CONFIG_DIR="$HOME/.claude" -e TERM=xterm-256color -v "$HOME/.claude:$HOME/.claude")
+  [ -t 0 ] && [ -t 1 ] && a+=(-t)
+  [ "$FIREWALL" != 0 ] && a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=1)
+  if command -v gh >/dev/null && tok="$(gh auth token 2>/dev/null)" && [ -n "$tok" ]; then
+    a+=(-e GH_TOKEN -e GIT_CONFIG_COUNT=3
+      -e GIT_CONFIG_KEY_0=url.https://github.com/.insteadOf -e GIT_CONFIG_VALUE_0=git@github.com:
+      -e GIT_CONFIG_KEY_1=url.https://github.com/.insteadOf -e GIT_CONFIG_VALUE_1=ssh://git@github.com/
+      -e GIT_CONFIG_KEY_2=credential.https://github.com.helper
+      -e 'GIT_CONFIG_VALUE_2=!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f')
+  else
+    echo "devbox: plugin: no gh login on the host (gh auth login), so only public GitHub sources over https clone" >&2
+  fi
+  GH_TOKEN="$tok" docker "${a[@]}" "$IMAGE" claude plugin "$@"
+}
+
 # installPath of an installed plugin, from ~/.claude/plugins/installed_plugins.json
 plugin_path() {
   local f="$HOME/.claude/plugins/installed_plugins.json"

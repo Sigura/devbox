@@ -117,6 +117,11 @@
 #                                                   host); files already there are kept
 #   devbox inspect                                  what Claude loads in the container: devbox's settings, hooks,
 #                                                   skills, commands, agents, MCP servers, CLAUDE.md files
+#   devbox plugin ARGS...                           claude plugin ARGS (marketplace add, install, update…) in a
+#                                                   one-off container with ~/.claude writable (Claude's own see
+#                                                   plugins read-only); git@github.com sources over https with
+#                                                   the host's gh login; then restarts this project's running
+#                                                   container (--continue)
 #   devbox [-s NAME] restart [SETUP OPTS]           recreate (picks up config/mount changes) + --continue
 #   devbox [-s NAME] mount SRC [rw]                 live-mount SRC at /mnt/devbox/<name> (needs sudo)
 #   devbox [-s NAME] umount NAME
@@ -198,7 +203,7 @@ label() { docker inspect -f "{{index .Config.Labels \"$2\"}}" "$1"; }
 all_boxes() { docker ps -a --filter label=devbox=1 --format '{{.Names}}' | sort; }
 all_jobs() { docker ps -a --filter label=devbox.job=1 --format '{{.Names}}' | sort; }
 all_serves() { docker ps -a --filter label=devbox.serve=1 --format '{{.Names}}' | sort; }
-COMMANDS="up attach sh run install job jobs serve llm samples restart stop down logs mount umount config approvals inspect template doctor \
+COMMANDS="up attach sh run install job jobs serve llm samples restart stop down logs mount umount config approvals inspect plugin template doctor \
 reset init login ide ls stats build upgrade images cache prune clean tg net help"
 
 # `devbox CMD --help`: the header lines about CMD (its line and the indented ones under it).
@@ -540,7 +545,7 @@ claude_project
 # Commands that talk to Docker say so up front when it can't be reached, instead of its raw error
 # followed by a wrong hint ("not running").
 case "$cmd" in
-  build|upgrade|ls|stats|images|prune|clean|reset|login|up|attach|sh|run|install|job|jobs|serve|restart|stop|down|logs) need_docker ;;
+  build|upgrade|ls|stats|images|prune|clean|reset|login|up|attach|sh|run|install|job|jobs|serve|plugin|restart|stop|down|logs) need_docker ;;
   tg)  case "${1:-check}" in setup|up|down|restart|status|logs) need_docker ;; esac ;;
   net) case "${1:-status}" in up|down|status) need_docker ;; esac ;;
   ide) [ "${1:-list}" != sync ] || need_docker ;;
@@ -705,6 +710,13 @@ case "$cmd" in
            ux -it "$NAME" tmux attach -t claude ;;
   approvals) approvals_audit ;;
   inspect) inspect ;;
+  plugin)  plugin_cmd "$@"
+           case " $* " in "  "|*" list "*|*" validate "*) exit 0 ;; esac
+           if running; then
+             echo "devbox: restarting $NAME so Claude loads the plugins (Claude continues)" >&2
+             exec "$SELF" ${SESSION:+-s "$SESSION"} restart
+           fi
+           echo "devbox: a running container loads it after devbox restart" ;;
   template) template_cmd "$@" ;;
   doctor)  doctor ;;
   sh)      need; ux -it -w "$PROJECT" "$NAME" sh -c 's="${DEVBOX_SHELL:-bash}"; command -v "$s" >/dev/null || s=bash; exec "$s" -l "$@"' sh "$@" ;;

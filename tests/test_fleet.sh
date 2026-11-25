@@ -215,6 +215,20 @@ eq "reset removes the files" "$(ls -A | paste -sd' ' -)" ".git inputs"
 has "reset --machine plan" "$("$DEVBOX" reset --machine --dry-run)" "  ~/.config/devbox/default.conf"
 has "reset: bad option" "$("$DEVBOX" reset --force 2>&1 || true)" "reset [--machine] [--dry-run] [-y]"
 has "reset refuses ~" "$(cd "$HOME" && "$DEVBOX" reset -y 2>&1 || true)" "is not a project folder"
+# plugin: claude plugin on the host, then a restart of the running container; none for a listing.
+cd "$T/alpha" || exit 1
+printf '#!/bin/sh\n[ "$*" = "auth token" ] && echo tok123\n' > "$T/bin/gh"; chmod +x "$T/bin/gh"
+: > "$STUB_LOG"; "$DEVBOX" plugin marketplace add git@github.com:o/r.git >/dev/null 2>&1 || true
+run="$(grep '^docker run' "$STUB_LOG")"
+has "plugin: claude plugin in a one-off container" "$run" "claude plugin marketplace add git@github.com:o/r.git"
+has "plugin: ~/.claude writable there" "$run" "-v $HOME/.claude:$HOME/.claude "
+has "plugin: ssh GitHub sources over https" "$run" "GIT_CONFIG_VALUE_0=git@github.com:"
+eq "plugin: the token by name, not on the command line" "$(grep -c tok123 "$STUB_LOG" || true)" 0
+has "plugin: restarts the running container" "$(cat "$STUB_LOG")" "docker rm -f alpha"
+: > "$STUB_LOG"; "$DEVBOX" plugin marketplace list >/dev/null 2>&1 || true
+eq "plugin list: no restart" "$(grep -c '^docker rm' "$STUB_LOG" || true)" 0
+rm "$T/bin/gh"
+
 # After a pull: upgrade updates the Telegram files first; a notice until then; the commit a container came from.
 cd "$T/alpha" || exit 1
 mkdir -p "$HOME/.claude/scripts/telegram-patch"
