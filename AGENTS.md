@@ -9,8 +9,11 @@ proxy/ the egress proxy for FIREWALL=proxy, gh-mcp.py devbox-gh: PRs through the
 Design and rationale: docs/design.md. Symptoms → why → fix: docs/faq.md (keep it in step with doctor/tg check messages).
 
 ## Commands
-make check   # shellcheck -S warning + tests/run.sh; must pass before work is done (~5 s, no Docker)
-make smoke   # real image build + container checks; needs Docker, CI runs it
+sudo apt-get install -y shellcheck zsh   # prepare (.agents/project.yaml); bun is optional, test_telegram.sh skips without it
+make lint    # shellcheck -S warning; required gate (.agents/quality-gates.yaml)
+make test    # tests/run.sh; required gate (~5 s, no Docker)
+make check   # both; must pass before work is done
+make smoke   # real image build + container checks; needs Docker, CI runs it (advisory gate)
 
 ## Invariants (break these and consumers' setups break)
 - Paths inside the container == host paths (project, ~/.claude, mounts); the container runs as the host uid/gid.
@@ -31,6 +34,18 @@ make smoke   # real image build + container checks; needs Docker, CI runs it
 - Commit when a change passes `make check`. Push only your own feature branch, never `master`. Never rewrite pushed history.
 - CI (`check` + `smoke` on a real Docker daemon) must be green before asking for review. When it's red, fix the cause and don't
   re-run blindly.
+- A PR written with an agent gets the label `agent-authored`. That label is the only AI disclaimer: no AI note in commits,
+  PR text or tickets. The agent never approves or merges its own PR.
+
+## Specs and tasks (company Agent delivery contract)
+- `.agents/project.yaml` and `.agents/quality-gates.yaml` describe the repo to agents and tools. A gate changes there, in the
+  Makefile and in ci.yml together, and never gets weaker to let a change pass.
+- `specs/initiatives/NNN-slug.md` is the design: people write and approve Initiatives, an agent never does. Small changes hang
+  from the run Initiative, specs/initiatives/000-run.md.
+- `specs/specifications/NNN-slug.md` is the contract for exactly one PR (Objective, Context, Constraints, Acceptance criteria,
+  References). If it is wrong or can't be implemented as written, stop: a person amends it.
+- A task is a GitHub Issue titled `[JIRA-KEY] <title>` whose body ends with the trailers `Initiative:`, `Specification:` and,
+  when needed, `Depends-On:`, `Complexity:`, `Criticality:`. Its branch is `feature/NNN-<spec-slug>`: one task, one branch, one PR.
 
 ## Instructions inside devbox containers
 Claude in a container gets devbox-rules.md appended to its prompt (`CLAUDE_RULES`). The project's CLAUDE.md and the user's

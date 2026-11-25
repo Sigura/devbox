@@ -98,7 +98,7 @@ Status: research and design only. Facts marked *to verify* come from Slack's API
 
 They are in a chat-neutral module, `chat-core.ts`, behind a small interface (`send`, `edit`, `delete`,
 `sendFile`, `typing`, buttons as rows of label + data), which keeps Slack and Telegram from drifting
-apart. `ours.ts` stays a minimal patch (an invariant in CLAUDE.md): it imports the module. Still
+apart. `ours.ts` stays a minimal patch (an invariant in AGENTS.md): it imports the module. Still
 Telegram-shaped in the module, for step 3: its texts use Telegram's HTML subset (the Slack server
 converts them to mrkdwn), chat ids in a `<channel>` tag are taken to be numbers, and the change
 list is cut to Telegram's 4096 and 1024 character limits.

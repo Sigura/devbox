@@ -8,9 +8,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      # worktree.prepare from .agents/project.yaml, then the required gates from
+      # .agents/quality-gates.yaml. The shared gate runner in sharable-workflows replaces these steps.
       - run: sudo apt-get update && sudo apt-get install -y shellcheck zsh
-      - uses: oven-sh/setup-bun@v2
-      - run: make check
+      - uses: oven-sh/setup-bun@v2   # for tests/test_telegram.sh, which skips without bun
+      - name: Lint
+        run: make lint
+      - name: Unit tests
+        run: make test
 
   smoke:
     runs-on: ubuntu-latest

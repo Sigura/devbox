@@ -1,0 +1,15 @@
+# Quality gates of the Agent delivery contract v1. Ordered; CI runs exactly this list
+# (.github/workflows/ci.yml until the shared runner in sharable-workflows reads this file).
+# The commands live in the Makefile; a change never weakens a gate to pass it.
+enabled: true
+commands:
+  - name: Lint
+    command: make lint
+    required: true
+  - name: Unit tests
+    command: make test
+    required: true
+  - name: Smoke (Docker)
+    command: make smoke
+    required: false
+    description: Builds the image and runs real containers in three firewall modes. Needs a Docker daemon and takes minutes, so it runs in CI, not in every agent iteration.

@@ -1,0 +1,19 @@
+# Project descriptor of the Agent delivery contract v1:
+# https://impress-global.atlassian.net/wiki/spaces/AE/pages/3388964873/Agent+delivery+contract
+id: ml2claude-devbox                 # stable; stays the same if the repo is renamed
+repository: smile2impress/ml2claude-devbox
+runtime: claude-code
+default_model: sonnet
+specs:
+  root: specs/
+  initiatives: specs/initiatives/
+  specifications: specs/specifications/
+quality_gates: .agents/quality-gates.yaml
+worktree:
+  # From a clean checkout to "the required gates can run", on Debian or Ubuntu: the step CI runs.
+  # bun is optional: tests/test_telegram.sh skips without it, CI installs it. No Docker, no tokens.
+  prepare:
+    - sudo apt-get update && sudo apt-get install -y shellcheck zsh
+autonomy:
+  # Set by AI Engineering, not by the team.
+  small_tickets_unsupervised: false
