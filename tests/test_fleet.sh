@@ -221,12 +221,17 @@ printf '#!/bin/sh\n[ "$*" = "auth token" ] && echo tok123\n' > "$T/bin/gh"; chmo
 : > "$STUB_LOG"; "$DEVBOX" plugin marketplace add git@github.com:o/r.git >/dev/null 2>&1 || true
 run="$(grep '^docker run' "$STUB_LOG")"
 has "plugin: claude plugin in a one-off container" "$run" "claude plugin marketplace add git@github.com:o/r.git"
-has "plugin: ~/.claude writable there" "$run" "-v $HOME/.claude:$HOME/.claude "
+has "plugin: the project's own Claude config" "$run" "-v $T/alpha/.devbox/claude-plugins:$T/alpha/.devbox/claude-plugins "
+eq "plugin: not ~/.claude" "$(grep -c -- "-v $HOME/.claude:" <<<"$run" || true)" 0
 has "plugin: ssh GitHub sources over https" "$run" "GIT_CONFIG_VALUE_0=git@github.com:"
 eq "plugin: the token by name, not on the command line" "$(grep -c tok123 "$STUB_LOG" || true)" 0
 has "plugin: restarts the running container" "$(cat "$STUB_LOG")" "docker rm -f alpha"
 : > "$STUB_LOG"; "$DEVBOX" plugin marketplace list >/dev/null 2>&1 || true
 eq "plugin list: no restart" "$(grep -c '^docker rm' "$STUB_LOG" || true)" 0
+: > "$STUB_LOG"; "$DEVBOX" plugin --global install tg@m >/dev/null 2>&1 || true
+run="$(grep '^docker run' "$STUB_LOG")"
+has "plugin --global: ~/.claude writable there" "$run" "-v $HOME/.claude:$HOME/.claude "
+has "plugin --global: the flag not passed on" "$run" "claude plugin install tg@m"
 rm "$T/bin/gh"
 
 # After a pull: upgrade updates the Telegram files first; a notice until then; the commit a container came from.

@@ -26,8 +26,8 @@ where they say otherwise, follow them.
   force-push your own feature branch after a rebase the user asked for.
 - Don't edit Claude settings, hooks, plugins, `~/.claude/scripts`, `.git/hooks` or `.git/config`.
   They are read-only here because they run on the host. Plugins and marketplaces are added on the
-  host: give the user `devbox plugin marketplace add SOURCE` or `devbox plugin install NAME@MARKETPLACE`
-  instead of `/plugin` here.
+  host: instead of `/plugin` here, give the user `devbox plugin marketplace add SOURCE` and
+  `devbox plugin install NAME@MARKETPLACE` (this project only; `devbox plugin --global …` for all).
 - Context is shared with everything you read. Filter output (`grep`, `tail`, read line ranges) and
   send broad searches and long logs to a subagent. Telegram's reply is what the user reads there:
   don't repeat it in the terminal. Between unrelated tasks, suggest `/clear`.

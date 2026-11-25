@@ -117,11 +117,12 @@
 #                                                   host); files already there are kept
 #   devbox inspect                                  what Claude loads in the container: devbox's settings, hooks,
 #                                                   skills, commands, agents, MCP servers, CLAUDE.md files
-#   devbox plugin ARGS...                           claude plugin ARGS (marketplace add, install, update…) in a
-#                                                   one-off container with ~/.claude writable (Claude's own see
-#                                                   plugins read-only); git@github.com sources over https with
-#                                                   the host's gh login; then restarts this project's running
-#                                                   container (--continue)
+#   devbox plugin [--global] ARGS...                claude plugin ARGS (marketplace add, install, update…) in a
+#                                                   one-off container: for this project only (.devbox/claude-plugins,
+#                                                   loaded by its container alone), --global into ~/.claude (every
+#                                                   container and the host's Claude); git@github.com sources over
+#                                                   https with the host's gh login; then restarts this project's
+#                                                   running container (--continue)
 #   devbox [-s NAME] restart [SETUP OPTS]           recreate (picks up config/mount changes) + --continue
 #   devbox [-s NAME] mount SRC [rw]                 live-mount SRC at /mnt/devbox/<name> (needs sudo)
 #   devbox [-s NAME] umount NAME
@@ -711,12 +712,11 @@ case "$cmd" in
   approvals) approvals_audit ;;
   inspect) inspect ;;
   plugin)  plugin_cmd "$@"
+           [ "${1:-}" != --global ] || { shift; echo "devbox: other running containers load it after devbox restart"; }
            case " $* " in "  "|*" list "*|*" validate "*) exit 0 ;; esac
-           if running; then
-             echo "devbox: restarting $NAME so Claude loads the plugins (Claude continues)" >&2
-             exec "$SELF" ${SESSION:+-s "$SESSION"} restart
-           fi
-           echo "devbox: a running container loads it after devbox restart" ;;
+           running || exit 0
+           echo "devbox: restarting $NAME so Claude loads the plugins (Claude continues)" >&2
+           exec "$SELF" ${SESSION:+-s "$SESSION"} restart ;;
   template) template_cmd "$@" ;;
   doctor)  doctor ;;
   sh)      need; ux -it -w "$PROJECT" "$NAME" sh -c 's="${DEVBOX_SHELL:-bash}"; command -v "$s" >/dev/null || s=bash; exec "$s" -l "$@"' sh "$@" ;;

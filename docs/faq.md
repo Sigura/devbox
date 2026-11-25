@@ -104,8 +104,11 @@ either side replaces the other's.
 `~/.claude/plugins`.* By design (`PROTECT_PLUGINS`): your host Claude runs plugin hooks and MCP
 servers unsandboxed, so Claude's container mustn't write the code it runs. On the host,
 `devbox plugin marketplace add SOURCE` and `devbox plugin install NAME@MARKETPLACE` run
-`claude plugin …` in a one-off container with `~/.claude` writable, then restart the project's
-container so Claude loads it (other running containers: `devbox restart`). Containers have no
+`claude plugin …` in a one-off container and restart the project's container so Claude loads it.
+They install for this project only, into `.devbox/claude-plugins`, which its container loads
+(`--plugin-dir`) and your own Claude never sees: a company marketplace stays out of a personal
+login. `devbox plugin --global …` installs into `~/.claude/plugins` instead, for every container
+(other running ones: `devbox restart`) and the host, as the Telegram plugin is. Containers have no
 `~/.ssh`: a `git@github.com:` source clones over https with the host's `gh` login (`gh auth login`). `PROTECT_PLUGINS=0` in a project's `.devbox.conf` makes the
 folder writable from that project's container, giving up that protection.
 

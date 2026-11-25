@@ -116,6 +116,13 @@ mkdir -p "$T/ch/projects/-home-u-my-proj"
 eq "no session: no --continue" "$(CLAUDE_CONFIG_DIR="$T/ch" has_session /home/u/my_proj && echo yes || echo no)" no
 touch "$T/ch/projects/-home-u-my-proj/a.jsonl"
 eq "session: --continue" "$(CLAUDE_CONFIG_DIR="$T/ch" has_session /home/u/my_proj && echo yes || echo no)" yes
+# devbox plugin's project config: its enabled plugins, each by its folder
+eval "$(grep '^project_plugins()' "$ROOT/session.sh")"
+eq "project plugins: none installed" "$(project_plugins "$T/pp")" ""
+mkdir -p "$T/pp/plugins"
+echo '{"version": 2, "plugins": {"a@m": [{"installPath": "/x/a"}], "b@m": [{"installPath": "/x/b"}]}}' > "$T/pp/plugins/installed_plugins.json"
+echo '{"enabledPlugins": {"a@m": true, "b@m": false}}' > "$T/pp/settings.json"
+eq "project plugins: the enabled ones" "$(project_plugins "$T/pp")" /x/a
 
 # tg install: copies scripts + hooks, keeps a changed file as .bak, fails cleanly without the plugin
 echo old > "$HOME/.claude/scripts/tg-claude.sh"

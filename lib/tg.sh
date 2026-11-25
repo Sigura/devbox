@@ -163,15 +163,19 @@ tg_setup() {
   [ "$TG_DAEMON" = off ] || tg_up
 }
 
-# `claude plugin ARGS` in a one-off container with ~/.claude writable, as tg_setup installs the Telegram
-# plugin: Claude's containers see plugins read-only, and the host has no claude. Containers get no ~/.ssh,
-# so GitHub ssh sources go over https with the host's gh login, given to this command only.
+# `devbox plugin [--global] ARGS`: `claude plugin ARGS` in a one-off container, as tg_setup installs the
+# Telegram plugin, since Claude's containers see plugins read-only and the host has no claude. --global
+# writes ~/.claude (every container, and the host's Claude); without it the project's own Claude config,
+# which only this project's container loads (session.sh). Containers get no ~/.ssh, so GitHub ssh
+# sources go over https with the host's gh login, given to this command only.
 plugin_cmd() {
-  need_image
+  local cfg="$PROJECT/.devbox/claude-plugins"
+  [ "${1:-}" != --global ] || { cfg="$HOME/.claude"; shift; }
+  need_image; mkdir -p "$cfg"
   local tok="" a=(run --rm -i --init --hostname "$(hostname)"
     --security-opt no-new-privileges --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add CHOWN --cap-add KILL
     -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)"
-    -e CLAUDE_CONFIG_DIR="$HOME/.claude" -e TERM=xterm-256color -v "$HOME/.claude:$HOME/.claude")
+    -e CLAUDE_CONFIG_DIR="$cfg" -e TERM=xterm-256color -v "$cfg:$cfg" -w "$cfg")
   [ -t 0 ] && [ -t 1 ] && a+=(-t)
   [ "$FIREWALL" != 0 ] && a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=1)
   if command -v gh >/dev/null && tok="$(gh auth token 2>/dev/null)" && [ -n "$tok" ]; then
