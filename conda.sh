@@ -17,6 +17,14 @@ cd "$proj"
 envfile() { local f; for f in environment.yml environment.yaml; do [ ! -f "$f" ] || { echo "$f"; return 0; }; done; }
 reqfile() { local f; for f in requirements-dev.txt requirements.txt; do [ ! -f "$f" ] || { echo "$f"; return 0; }; done; }
 deps() { local f; envfile; reqfile; for f in pyproject.toml setup.py; do [ ! -f "$f" ] || echo "$f"; done; }
+# A step that fails is a warning and the install goes on; its file is in failed, which keeps the stamp
+# from vouching for it (doctor then calls it changed) and makes the end say so.
+failed=()
+step() {   # step WHAT CMD...
+  "${@:2}" && return 0
+  echo "devbox-conda: warning: $1 failed (output above); going on" >&2
+  return 1
+}
 clog() { [ -z "$keep" ] || echo "$(date -Is) $(id -un) $proj: $*" >> "$cache/installs.log"; }
 # pip's own cache needs the index, so without a network it installs nothing. What `pip install ARGS` takes
 # from the index or a URL is kept as wheels instead (not the project itself: another project would get it
@@ -36,7 +44,7 @@ for i in json.load(sys.stdin)["install"]:
     elif i.get("is_direct"):
         print("{} @ {}".format(m["name"], d["url"]))
     else:
-        print("{}=={}".format(m["name"], m["version"]))')"
+        print("{}=={}".format(m["name"], m["version"]))')" || return 1
   mkdir -p "$cache/pip/wheels"
   [ -z "$reqs" ] || xargs -d '\n' "$env/bin/pip" wheel --quiet --no-deps -w "$cache/pip/wheels" <<<"$reqs"
 }
@@ -54,19 +62,30 @@ reqs = ["setuptools>=40.8.0"]   # what pip takes when pyproject.toml names none
 if os.path.exists("pyproject.toml"):
     with open("pyproject.toml", "rb") as f:
         reqs = tomllib.load(f).get("build-system", {}).get("requires", reqs)
-print("\n".join(reqs))')"
+print("\n".join(reqs))')" || return 1
   mkdir -p "$cache/pip/wheels"
   [ -z "$reqs" ] || xargs -d '\n' "$env/bin/pip" wheel --quiet -w "$cache/pip/wheels" <<<"$reqs"
 }
 pip_deps() {
-  local r; r="$(reqfile)"
-  [ -z "$r" ] || { "$env/bin/pip" install -r "$r"; wheels -r "$r"; }
-  if [ -f pyproject.toml ] || [ -f setup.py ]; then "$env/bin/pip" install -e .; build_wheels; wheels -e .; fi
+  local r f; r="$(reqfile)"
+  if [ -n "$r" ]; then
+    if step "pip install -r $r" "$env/bin/pip" install -r "$r"; then
+      step "keeping the wheels of $r in $cache" wheels -r "$r" || true
+    else failed+=("$r"); fi
+  fi
+  if [ -f pyproject.toml ] || [ -f setup.py ]; then
+    if step "pip install -e ." "$env/bin/pip" install -e .; then
+      { step "keeping the build requirements' wheels in $cache" build_wheels && step "keeping the wheels of . in $cache" wheels -e .; } || true
+    else for f in pyproject.toml setup.py; do [ ! -f "$f" ] || failed+=("$f"); done; fi
+  fi
 }
 save_stamp() {
-  local f=(); mapfile -t f < <(deps)
+  local f
   mkdir -p "$(dirname "$stamp")"
-  if [ ${#f[@]} -gt 0 ]; then sha256sum "${f[@]}" > "$stamp"; else : > "$stamp"; fi
+  : > "$stamp"
+  for f in $(deps); do
+    if [[ " ${failed[*]} " == *" $f "* ]]; then printf '%064d  %s\n' 0 "$f" >> "$stamp"; else sha256sum "$f" >> "$stamp"; fi
+  done
 }
 
 miniforge() {
@@ -112,8 +131,11 @@ create_env() {
   local e; e="$(envfile)"
   echo "devbox-conda: creating $env from: $(deps | paste -sd' ' - | grep . || echo python + pip)"
   rm -rf "$env"
-  if [ -n "$e" ]; then "$root/bin/conda" env create -p "$env" -f "$e"
-  else "$root/bin/conda" create -y -p "$env" python pip; fi
+  [ -z "$e" ] || step "conda env create -f $e" "$root/bin/conda" env create -p "$env" -f "$e" || failed+=("$e")
+  if [ ! -x "$env/bin/python" ]; then
+    [ -z "$e" ] || echo "devbox-conda: a plain python + pip env instead, for the rest" >&2
+    rm -rf "$env"; "$root/bin/conda" create -y -p "$env" python pip
+  fi
   pip_deps
   save_stamp
   clog "conda env $(basename "$env") created from: $(deps | paste -sd' ' - | grep . || echo python + pip)"
@@ -123,7 +145,7 @@ update_env() {
   [ -x "$env/bin/python" ] || { create_env; return; }
   local e; e="$(envfile)"
   echo "devbox-conda: updating $env from: $(deps | paste -sd' ' - | grep . || echo nothing)"
-  [ -z "$e" ] || "$root/bin/conda" env update -p "$env" -f "$e" --prune
+  [ -z "$e" ] || step "conda env update -f $e" "$root/bin/conda" env update -p "$env" -f "$e" --prune || failed+=("$e")
   pip_deps
   save_stamp
   clog "conda env $(basename "$env") updated from: $(deps | paste -sd' ' - | grep . || echo nothing)"
@@ -134,4 +156,8 @@ case "${1:-install}" in
   update)  miniforge; update_env ;;
   *) echo "usage: devbox-conda install|update" >&2; exit 2 ;;
 esac
+if [ ${#failed[@]} -gt 0 ]; then
+  echo "devbox-conda: $env is there, but not all of ${failed[*]} installed (warnings above): fix it, then devbox-conda update" >&2
+  exit 1
+fi
 echo "devbox-conda: ready: $env"

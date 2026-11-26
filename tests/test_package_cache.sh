@@ -178,8 +178,10 @@ mkdir -p "$4/bin"; cat > "$4/bin/conda" <<'X'
 #!/usr/bin/env bash
 echo "conda $*" >> "$CLOG"
 p="$(sed -n 's/.*-p \([^ ]*\).*/\1/p' <<<"$*")"
+[ "$1 ${2:-}" != "env create" ] || [ -z "${CONDA_FAIL:-}" ] || exit 1
 case "$1" in env|create) mkdir -p "$p/bin" "$p/conda-meta"
-  printf '#!/bin/sh\necho "pip $*" >> "$CLOG"\n' > "$p/bin/pip"; printf '#!/bin/sh\n' > "$p/bin/python"; chmod +x "$p/bin/"* ;; esac
+  printf '#!/bin/sh\necho "pip $*" >> "$CLOG"\ncase "$*" in "install -r"*) [ -z "$PIP_FAIL" ] || exit 1 ;; esac\n' > "$p/bin/pip"
+  printf '#!/bin/sh\n' > "$p/bin/python"; chmod +x "$p/bin/"* ;; esac
 X
 chmod +x "$4/bin/conda"
 EOF
@@ -210,6 +212,21 @@ has "offline: the cached installer" "$out" "offline: $C/conda/installers/$name"
 eq "offline: no download" "$(grep -c '^curl' "$CLOG" || true)" 0
 eq "offline: no wheels fetched" "$(grep -c 'dry-run\|pip wheel' "$CLOG" || true)" 0
 has "offline: env made" "$(cat "$CLOG")" "pip install -r requirements.txt"
+
+# A failed step is a warning: the rest still installs, the end says what failed, the stamp doesn't vouch for it.
+touch "$K/proj/pyproject.toml"
+again; out="$(PIP_FAIL=1 dc install)" && fail "pip fails: exit 0" || ok "pip fails: exits non-zero at the end"
+has "pip fails: warning" "$out" "warning: pip install -r requirements.txt failed (output above); going on"
+has "pip fails: the project still installed" "$(cat "$CLOG")" "pip install -e ."
+has "pip fails: says what" "$out" "not all of requirements.txt installed"
+has "pip fails: stamp doesn't vouch for it" "$(cat "$K/proj/.devbox/conda-env.sha256")" "$(printf '%064d' 0)  requirements.txt"
+has "pip fails: the others in the stamp" "$(cat "$K/proj/.devbox/conda-env.sha256")" "$(sha256sum "$K/proj/pyproject.toml" | cut -d' ' -f1)  pyproject.toml"
+printf 'dependencies: [python]\n' > "$K/proj/environment.yml"
+again; out="$(CONDA_FAIL=1 dc install)" && fail "conda env create fails: exit 0" || ok "conda env create fails: exits non-zero at the end"
+has "conda env create fails: a plain env" "$(cat "$CLOG")" "create -y -p $K/root/envs/proj python pip"
+has "conda env create fails: requirements still installed" "$(cat "$CLOG")" "pip install -r requirements.txt"
+has "conda env create fails: says what" "$out" "not all of environment.yml installed"
+rm -f "$K/proj/pyproject.toml" "$K/proj/environment.yml"
 echo tampered >> "$C/conda/installers/$name"
 again; out="$(DEVBOX_OFFLINE=1 dc install)" && fail "offline, changed installer: ran" || ok "offline, changed installer: refused"
 rm -f "$C/conda/installers/"*

@@ -35,7 +35,7 @@ rules=/tmp/devbox-rules.md
 pre=""
 if [ -n "${DEVBOX_CONDA_ROOT:-}" ] && { [ ! -x "$DEVBOX_CONDA_ENV/bin/python" ] || [ ! -f "$DEVBOX_PROJECT/.devbox/conda-env.sha256" ]; }; then
   log="$DEVBOX_PROJECT/.devbox/logs/conda-$(date +%Y%m%d-%H%M%S).log"; mkdir -p "${log%/*}"
-  note="- Installing conda and the project env (devbox-conda install) failed (log: $log), so they may be missing or partial. Tell the user, read the log and fix it; devbox-conda install tries again, and lasting deps go in the project's files."
+  note="- Installing conda and the project env (devbox-conda install) failed (log: $log), so they may be missing or partial. Tell the user, read the log and fix it; devbox-conda update tries again, and lasting deps go in the project's files."
   pre="set -o pipefail; devbox-conda install 2>&1 | tee $(printf '%q' "$log") || echo $(printf '%q' "$note") >> $rules; set +o pipefail; . /etc/profile.d/devbox.sh; "
 fi
 # devbox sh, run and install start the container without the agent (the host's .devbox/agent-hold-NAME):

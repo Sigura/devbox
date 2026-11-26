@@ -19,8 +19,11 @@ conda: the image's `python3` and [uv](https://docs.astral.sh/uv/).
   `pip install`, new envs), still inside Docker. Jobs and services (`devbox job`, `devbox serve`)
   mount the volume read-only and run what Claude's container installed. They refuse to start until
   the first install has finished.
-- **If the install fails:** Claude starts anyway and is told about the failure and the log, so it
-  can fix it. `devbox-conda install` tries again and only does what is missing.
+- **If the install fails:** a step that fails (the env from `environment.yml`, the requirements,
+  `pip install -e .`) is a warning and the rest goes on; without an env from `environment.yml`, the
+  requirements go into a plain `python` + `pip` env. At the end `devbox-conda` names what failed
+  and exits non-zero, and `devbox doctor` lists those files as changed. Claude starts anyway and is
+  told about the failure and the log, so it can fix it. `devbox-conda update` tries again.
 - Package caches (conda, pip, uv) are on the `devbox-cache-<you>` volume, or in one folder for all
   projects that also works offline: `PACKAGE_CACHE` ([package-cache.md](package-cache.md)).
 - The volume stays when containers go (`down`, `restart`, `upgrade`). `devbox reset` removes it, and
