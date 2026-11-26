@@ -15,8 +15,8 @@ keep=""; [ -z "$cache" ] || [ -n "$offline" ] || [ ! -w "$cache" ] || keep=1   #
 cd "$proj"
 
 envfile() { local f; for f in environment.yml environment.yaml; do [ ! -f "$f" ] || { echo "$f"; return 0; }; done; }
-reqfile() { local f; for f in requirements-dev.txt requirements.txt; do [ ! -f "$f" ] || { echo "$f"; return 0; }; done; }
-deps() { local f; envfile; reqfile; for f in pyproject.toml setup.py; do [ ! -f "$f" ] || echo "$f"; done; }
+reqfiles() { local f; for f in requirements.txt requirements-dev.txt; do [ ! -f "$f" ] || echo "$f"; done; }
+deps() { local f; envfile; reqfiles; for f in pyproject.toml setup.py; do [ ! -f "$f" ] || echo "$f"; done; }
 # A step that fails is a warning and the install goes on; its file is in failed, which keeps the stamp
 # from vouching for it (doctor then calls it changed) and makes the end say so.
 failed=()
@@ -67,12 +67,12 @@ print("\n".join(reqs))')" || return 1
   [ -z "$reqs" ] || xargs -d '\n' "$env/bin/pip" wheel --quiet -w "$cache/pip/wheels" <<<"$reqs"
 }
 pip_deps() {
-  local r f; r="$(reqfile)"
-  if [ -n "$r" ]; then
+  local r f
+  for r in $(reqfiles); do
     if step "pip install -r $r" "$env/bin/pip" install -r "$r"; then
       step "keeping the wheels of $r in $cache" wheels -r "$r" || true
     else failed+=("$r"); fi
-  fi
+  done
   if [ -f pyproject.toml ] || [ -f setup.py ]; then
     if step "pip install -e ." "$env/bin/pip" install -e .; then
       { step "keeping the build requirements' wheels in $cache" build_wheels && step "keeping the wheels of . in $cache" wheels -e .; } || true

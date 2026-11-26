@@ -13,7 +13,7 @@ conda: the image's `python3` and [uv](https://docs.astral.sh/uv/).
   The log goes to `.devbox/logs/conda-*.log`. The installer comes from the latest Miniforge release
   and is checked against the sha256 that GitHub publishes for it.
 - **What the env is made from:** `environment.yml` / `environment.yaml` if there is one, otherwise
-  `python` + `pip`. Then `requirements-dev.txt` (or `requirements.txt`) is installed with pip, and
+  `python` + `pip`. Then `requirements.txt` and `requirements-dev.txt`, each that is there, are installed with pip, and
   the project itself (`pip install -e .`) when it has a `pyproject.toml` or `setup.py`.
 - **Writable for Claude:** conda and the env are Claude's to change (`conda install`,
   `pip install`, new envs), still inside Docker. Jobs and services (`devbox job`, `devbox serve`)

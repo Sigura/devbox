@@ -213,6 +213,12 @@ eq "offline: no download" "$(grep -c '^curl' "$CLOG" || true)" 0
 eq "offline: no wheels fetched" "$(grep -c 'dry-run\|pip wheel' "$CLOG" || true)" 0
 has "offline: env made" "$(cat "$CLOG")" "pip install -r requirements.txt"
 
+# requirements.txt and requirements-dev.txt: both, in that order, both in the stamp.
+echo pytest > "$K/proj/requirements-dev.txt"
+again; out="$(dc install)" || fail "both requirements: $out"
+eq "both requirements: installed in order" "$(grep '^pip install -r' "$CLOG" | paste -sd'|')" "pip install -r requirements.txt|pip install -r requirements-dev.txt"
+has "both requirements: in the stamp" "$(cat "$K/proj/.devbox/conda-env.sha256")" "requirements-dev.txt"
+rm -f "$K/proj/requirements-dev.txt"
 # A failed step is a warning: the rest still installs, the end says what failed, the stamp doesn't vouch for it.
 touch "$K/proj/pyproject.toml"
 again; out="$(PIP_FAIL=1 dc install)" && fail "pip fails: exit 0" || ok "pip fails: exits non-zero at the end"
