@@ -4,7 +4,8 @@
 echo "test_opencode"
 command -v jq >/dev/null || { echo "  skip: no jq"; exit 0; }
 C="$ROOT/opencode-config.sh"
-unset DEVBOX_APPROVALS DEVBOX_RULES DEVBOX_GH_SOCK DEVBOX_LLM_URL DEVBOX_LLM_MODEL DEVBOX_LLM_SMALL_MODEL DEVBOX_LLM_SERVERS DEVBOX_LLM_AGENTS DEVBOX_LLM_USE   # run inside a devbox too
+unset DEVBOX_APPROVALS DEVBOX_RULES DEVBOX_GH_SOCK DEVBOX_LLM_URL DEVBOX_LLM_MODEL DEVBOX_LLM_SMALL_MODEL DEVBOX_LLM_SERVERS DEVBOX_LLM_AGENTS DEVBOX_LLM_USE \
+  DEVBOX_JOBS_SOCK DEVBOX_OPENCODE_GATE DEVBOX_OPENCODE_PLUGIN DEVBOX_LLM_REVIEWER   # run inside a devbox too
 q() { jq -c "$1" <<<"$2"; }
 
 out="$(DEVBOX_APPROVALS=allow CLAUDE_CONFIG_DIR=/h/.claude DEVBOX_PROJECT=/p "$C")"
@@ -33,6 +34,13 @@ eq "servers: a primary agent on its model" "$(q .agent "$out")" '{"deep":{"mode"
 out="$(TG_DAEMON_EXTERNAL=1 DEVBOX_TG_PLUGIN=/p/tg DEVBOX_TG_BOT=two CLAUDE_CONFIG_DIR=/c DEVBOX_GH_SOCK=/s "$C")"
 eq "telegram: the plugin's server, beside devbox-gh" "$(q '[(.mcp | keys), .mcp.telegram.command]' "$out")" '[["devbox-gh","telegram"],["bun","run","--cwd","/p/tg","--shell=bun","--silent","start"]]'
 eq "telegram: a named bot's folder" "$(q .mcp.telegram.environment "$out")" '{"TELEGRAM_STATE_DIR":"/c/channels/telegram-two"}'
+eq "gate: devbox's plugin by default" "$(q .plugin "$("$C")")" '["/usr/local/share/devbox/opencode-gate.js"]'
+eq "gate off: no plugin" "$(q .plugin "$(DEVBOX_OPENCODE_GATE=off "$C")")" null
+out="$(DEVBOX_LLM_SERVERS='big|http://h:1/v1|-|-|- rev|http://h:2/v1|-|-|-' DEVBOX_LLM_MODEL=big DEVBOX_LLM_AGENTS=deep=big DEVBOX_LLM_REVIEWER=rev "$C")"
+eq "reviewer: an agent on its server, beside the primary ones" "$(q '.agent | map_values(.model)' "$out")" '{"deep":"big/big","devbox-review":"rev/rev"}'
+eq "reviewer: only called by the plugin, no tools" "$(q '.agent["devbox-review"] | [.mode, .hidden, .permission]' "$out")" '["subagent",true,{"*":"deny"}]'
+eq "reviewer: none with the gate off" "$(q .agent "$(DEVBOX_OPENCODE_GATE=off DEVBOX_LLM_REVIEWER=rev "$C")")" null
+eq "reviewer: LLM_URL knows its model" "$(q '.provider.devbox.models | keys' "$(DEVBOX_LLM_URL=http://gpu:8000/v1 DEVBOX_LLM_MODEL=big DEVBOX_LLM_REVIEWER=rev "$C")")" '["big","rev"]'
 eq "telegram: none without the daemon" "$(q .mcp "$(TG_DAEMON_EXTERNAL="" DEVBOX_TG_PLUGIN=/p/tg "$C")")" null
 # LLM_CONFIG_DIR: OpenCode itself merges the folder's opencode.json under devbox's config, key by key.
 CD="$T/occonf"; mkdir -p "$CD/agent" "$CD/commands" "$T/tools"
@@ -90,7 +98,7 @@ has "doctor: no Claude login wanted" "$("$DEVBOX" doctor 2>&1 || true)" "agent: 
 L="$HOME/.config/devbox/llm"; K="$T/kf/big.txt"; mkdir -p "$L" "$T/kf"; echo dummy > "$K"
 printf '%s\n' "LLM_SERVERS=(\"big http://llm-local:8080/v1 key=$K ctx=131072 out=32768\" \"fast http://llm-local:8085/v1\")" \
   LLM_MODEL=fast "LLM_AGENTS=(deep=big)" "LLM_CONFIG_DIR=$CD" "LLM_TOOLS_DIR=$T/tools" > "$L/local.conf"
-: > "$STUB_LOG"; printf 'GPUS=none\nFIREWALL=1\nLLM_PROVIDER=local\nLLM_SMALL_MODEL=big\n' > .devbox.conf
+: > "$STUB_LOG"; printf 'GPUS=none\nFIREWALL=1\nLLM_PROVIDER=local\nLLM_SMALL_MODEL=big\nLLM_REVIEWER=big\n' > .devbox.conf
 out="$("$DEVBOX" up 2>&1)" || fail "provider: up: $out"; prj="$(grep -- '--name proj ' "$STUB_LOG")"
 has "provider: OpenCode" "$prj" "-e DEVBOX_AGENT=opencode "
 has "provider: llm-local is the network's gateway" "$prj" "--add-host llm-local:172.17.0.1 "
@@ -99,6 +107,7 @@ has "provider: the key file read-only at its path" "$prj" "-v $K:$K:ro "
 has "provider: the servers for the config" "$prj" "-e DEVBOX_LLM_SERVERS=big|http://llm-local:8080/v1|$K|131072|32768 fast|http://llm-local:8085/v1|-|-|- "
 has "provider: its default model, the project's small one" "$prj" "-e DEVBOX_LLM_MODEL=fast -e DEVBOX_LLM_SMALL_MODEL=big "
 has "provider: its agents" "$prj" "-e DEVBOX_LLM_AGENTS=deep=big "
+has "provider: the gate and the project's reviewer" "$prj" "-e DEVBOX_OPENCODE_GATE=on -e DEVBOX_LLM_REVIEWER=big "
 has "provider: labelled for devbox llm" "$prj" "--label devbox.llm=local "
 has "provider: each server's URL for tools" "$prj" "-e LLM_SERVER_BIG_URL=http://llm-local:8080/v1 -e LLM_SERVER_BIG_KEY=$K "
 has "provider: a server without a key" "$prj" "-e LLM_SERVER_FAST_URL=http://llm-local:8085/v1 -e DEVBOX_LLM_SERVERS"
@@ -155,4 +164,8 @@ has "default: Claude" "$prj" "-e DEVBOX_AGENT=claude "
 eq "default: nothing of OpenCode's" "$(grep -c 'XDG_DATA_HOME\|models.dev' <<<"$prj" || true)" 0
 echo 'AGENT=gemini' >> .devbox.conf
 has "another agent refused" "$("$DEVBOX" up 2>&1 || true)" "AGENT must be claude or opencode"
+printf 'GPUS=none\nOPENCODE_GATE=maybe\n' > .devbox.conf
+has "gate: on or off" "$("$DEVBOX" up 2>&1 || true)" "OPENCODE_GATE must be on or off"
+printf 'GPUS=none\nFIREWALL=1\nLLM_PROVIDER=local\nLLM_REVIEWER=nope\n' > .devbox.conf
+has "reviewer: a server of the provider" "$("$DEVBOX" up 2>&1 || true)" "has no server 'nope'"
 done_

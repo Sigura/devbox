@@ -68,6 +68,10 @@ ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com
 # LLM_MODEL=local-coder         # its model name; LLM_SMALL_MODEL for background work (default: LLM_MODEL)
 # LLM_PROVIDER=local            # OpenCode on this machine's model servers, declared in ~/.config/devbox/llm/local.conf
 #                               # (devbox llm use --keep local writes this line; docs/opencode.md)
+# LLM_REVIEWER=qwen-coder       # OpenCode: after a turn that edited files, this server's model reviews the diff; its
+#                               # findings go back to the coder, up to 2 rounds (default: no review)
+# OPENCODE_GATE=off             # no checks by devbox's OpenCode plugin (default: on: a syntax check after each edit,
+#                               # scripts/check.sh when a turn ends, up to 2 fix rounds, and LLM_REVIEWER)
 # TG_POLISH_MODELS=~/.local/share/burnish/models   # /po with no model server: the Telegram daemon's container loads a
 #                               # GGUF from this folder on the first /po, frees it after an idle hour (telegram/README.md);
 #                               # TG_POLISH_GPUS=device=0 picks its GPU. Set it in ~/.config/devbox/default.conf

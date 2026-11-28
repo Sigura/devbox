@@ -86,6 +86,7 @@ COPY allowlist.txt /etc/devbox/allowlist.txt
 COPY ide-sync.sh /usr/local/bin/devbox-ide-sync
 COPY conda.sh /usr/local/bin/devbox-conda
 COPY opencode-config.sh /usr/local/bin/devbox-opencode-config
+COPY opencode-gate.js /usr/local/share/devbox/opencode-gate.js
 COPY devbox-approve.py /usr/local/bin/devbox-approve
 COPY gh-mcp.py /usr/local/bin/devbox-gh-mcp
 COPY proxy/devbox-proxy.mjs /usr/local/share/devbox/

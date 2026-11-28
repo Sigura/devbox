@@ -129,6 +129,24 @@ Checked on a real machine (2026-11-16, OpenCode 1.19.5): the route from a contai
 port, with a project's OpenCode reaching another project's llama-server services through `LLM_PROVIDER`.
 Not checked yet: that OpenCode drops the key file's last newline.
 
+### Checks by the harness (`OPENCODE_GATE`, `LLM_REVIEWER`)
+
+devbox's OpenCode plugin (`opencode-gate.js`, on by default) does what Claude's hooks do for Claude:
+- after each `edit` or `write`: a syntax check of the file (`bash -n` and `shellcheck -S error`, Python's
+  compiler, JSON). A failure is appended to the tool's result, so the model sees it in its next step;
+- when a turn ends with files edited: the project's `scripts/check.sh`, if it has one (5 min at most). A
+  failure goes back to the model as a message, at most twice per message of yours;
+- then, with `LLM_REVIEWER=ID` (a server of the provider, or of the project's `.devbox.conf`): that model gets
+  your messages and the diff (`git diff HEAD` and new files), nothing else, in a session of its own, and
+  answers `OK` or `path:line: problem -> fix` lines. Findings go back to the coder, which fixes those it agrees
+  with; at most twice per message of yours.
+
+Why the harness and not instructions: in llm_coder's measurements on local models, the compile gate added the
+most for the least time, a second look by another model was the one practice clearly ahead of a model alone,
+and a model told to run a review after each change stopped doing it in a long session. `OPENCODE_GATE=off`
+turns the plugin off (and with it the review). The idle checks need OpenCode's server running on: the TUI and
+`opencode serve` keep it; `opencode run` exits when the turn ends, before them.
+
 Not there yet: job notices to a topic, the 📋/💬 status, `devbox approvals` (it reads Claude's
 settings). OpenCode also reads `~/.claude` (skills); Claude's hooks don't run. Your `~/.claude/CLAUDE.md`
 and the project's `CLAUDE.md` are named in the config's `instructions` beside devbox's rules, so they

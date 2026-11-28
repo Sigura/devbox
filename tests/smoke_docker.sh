@@ -69,6 +69,7 @@ eq "no auto-mode question" "$(ux jq -r .hasSeenAutoDefaultNudge "$HOME/.claude/.
 has "opencode installed" "$(ux bash -lc 'opencode --version')" "."
 has "opencode config" "$(ux devbox-opencode-config)" '"autoupdate": false'
 eq "opencode update check off" "$(ux bash -lc 'echo $OPENCODE_DISABLE_AUTOUPDATE')" 1
+eq "opencode gate: the plugin the config names is there" "$(ux bash -c 'test -f "$(devbox-opencode-config | jq -r ".plugin[0]")" && echo yes')" yes
 has "python3 installed (hooks)" "$(ux python3 --version)" "Python 3"
 has "claude takes --append-system-prompt" "$(ux bash -lc 'claude --help')" "--append-system-prompt"
 has "rules in the image" "$(ux cat /etc/devbox/CLAUDE.md)" "devbox container"

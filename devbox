@@ -435,6 +435,10 @@ LLM_PROVIDER=""          # OpenCode with the models of a provider file of this m
                          # (devbox llm use NAME; docs/opencode.md). The file sets the next two and the default models
 LLM_SERVERS=()           # "ID URL [key=FILE] [ctx=TOKENS] [out=TOKENS]" per OpenAI-compatible server; ID = its model name
 LLM_AGENTS=()            # "AGENT=ID": an OpenCode primary agent running on that model
+LLM_REVIEWER=""          # a server ID: after a turn that edited files, that model reviews the diff and its findings go
+                         # back to the coder (OPENCODE_GATE on; docs/opencode.md). Empty: no review
+OPENCODE_GATE=on         # on: devbox's OpenCode plugin checks the agent's work: a syntax check after each edit, the
+                         # project's scripts/check.sh when a turn ends (up to 2 fix rounds), LLM_REVIEWER. off: none
 LLM_CONFIG_DIR=""        # provider file: a folder of OpenCode agents, commands and opencode.json for its containers,
                          # read-only at its own path (OPENCODE_CONFIG_DIR; devbox's permissions and MCP still win)
 LLM_TOOLS_DIR=""         # provider file: a folder of commands, read-only at its own path and on PATH there
@@ -482,10 +486,10 @@ if [ -n "$LLM_PROVIDER" ]; then
   [[ $LLM_PROVIDER =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || die "LLM_PROVIDER: '$LLM_PROVIDER' is not a provider name"
   [ -f "$LLM_DIR/$LLM_PROVIDER.conf" ] || die "LLM_PROVIDER: no $LLM_DIR/$LLM_PROVIDER.conf (docs/opencode.md shows one; devbox llm lists them)"
   [ -z "$LLM_URL" ] || die "LLM_PROVIDER and LLM_URL are both set: one of them (the provider file names its servers)"
-  own=("$LLM_MODEL" "$LLM_SMALL_MODEL" ${LLM_AGENTS[@]+"${LLM_AGENTS[@]}"})
+  own=("$LLM_MODEL" "$LLM_SMALL_MODEL" ${LLM_AGENTS[@]+"${LLM_AGENTS[@]}"}); own_reviewer="$LLM_REVIEWER"
   # shellcheck disable=SC1090
   . "$LLM_DIR/$LLM_PROVIDER.conf"
-  LLM_MODEL="${own[0]:-$LLM_MODEL}" LLM_SMALL_MODEL="${own[1]:-$LLM_SMALL_MODEL}"
+  LLM_MODEL="${own[0]:-$LLM_MODEL}" LLM_SMALL_MODEL="${own[1]:-$LLM_SMALL_MODEL}" LLM_REVIEWER="${own_reviewer:-$LLM_REVIEWER}"
   [ ${#own[@]} -le 2 ] || LLM_AGENTS=("${own[@]:2}")
   AGENT=opencode
 fi
@@ -497,6 +501,7 @@ if [ -z "${CLAUDE_ARGS+x}" ]; then
   if [ "$FIREWALL" = 0 ]; then CLAUDE_ARGS="--permission-mode acceptEdits"; else CLAUDE_ARGS="--dangerously-skip-permissions"; fi
 fi
 case "$AGENT" in claude|opencode) ;; *) die "AGENT must be claude or opencode" ;; esac
+case "$OPENCODE_GATE" in on|off) ;; *) die "OPENCODE_GATE must be on or off" ;; esac
 case "$LOGIN_SHELL" in bash|zsh|fish) ;; *) die "LOGIN_SHELL must be bash, zsh or fish" ;; esac
 case "$APPROVALS" in auto|allow|deny|ask) ;; *) die "APPROVALS must be auto, allow, deny or ask" ;; esac
 case "$GIT_SIGNING" in host|off) ;; *) die "GIT_SIGNING must be host or off" ;; esac

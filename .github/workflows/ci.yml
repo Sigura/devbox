@@ -12,6 +12,8 @@ jobs:
       # .agents/quality-gates.yaml. The shared gate runner in sharable-workflows replaces these steps.
       - run: sudo apt-get update && sudo apt-get install -y shellcheck zsh
       - uses: oven-sh/setup-bun@v2   # for tests/test_telegram.sh, which skips without bun
+      # tests/test_opencode_gate.sh drives the image's OpenCode version; it skips without it
+      - run: npm install -g "opencode-ai@$(sed -n 's/^ARG OPENCODE_VERSION=//p' Dockerfile)"
       - name: Lint
         run: make lint
       - name: Unit tests

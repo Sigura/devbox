@@ -396,8 +396,8 @@ llm_servers() {
     vars+="$v "; a+=(-e "${v}_URL=$url")
     [ "$key" = - ] || a+=(-e "${v}_KEY=$key")
   done
-  for m in "$LLM_MODEL" "$LLM_SMALL_MODEL" "${LLM_AGENTS[@]#*=}"; do
-    [ -z "$m" ] || [[ $ids == *" $m "* ]] || die "LLM_PROVIDER=$LLM_PROVIDER has no server '$m' (LLM_MODEL, LLM_SMALL_MODEL, LLM_AGENTS); it has:$ids"
+  for m in "$LLM_MODEL" "$LLM_SMALL_MODEL" "$LLM_REVIEWER" "${LLM_AGENTS[@]#*=}"; do
+    [ -z "$m" ] || [[ $ids == *" $m "* ]] || die "LLM_PROVIDER=$LLM_PROVIDER has no server '$m' (LLM_MODEL, LLM_SMALL_MODEL, LLM_REVIEWER, LLM_AGENTS); it has:$ids"
   done
   a+=(-e DEVBOX_LLM_SERVERS="$lines" -e DEVBOX_LLM_AGENTS="${LLM_AGENTS[*]}" --label devbox.llm="$LLM_PROVIDER")
 }
@@ -418,7 +418,8 @@ llm_dirs() {
 }
 llm_args() {
   local allow="" hosts=""
-  [ "$AGENT" != opencode ] || a+=(-e DEVBOX_LLM_MODEL="$LLM_MODEL" -e DEVBOX_LLM_SMALL_MODEL="$LLM_SMALL_MODEL")
+  [ "$AGENT" != opencode ] || a+=(-e DEVBOX_LLM_MODEL="$LLM_MODEL" -e DEVBOX_LLM_SMALL_MODEL="$LLM_SMALL_MODEL"
+    -e DEVBOX_OPENCODE_GATE="$OPENCODE_GATE" -e DEVBOX_LLM_REVIEWER="$LLM_REVIEWER")
   [ -z "$LLM_PROVIDER" ] || { llm_servers; llm_dirs; }
   if [ -n "$LLM_URL" ]; then
     llm_endpoint "$LLM_URL" LLM_URL
