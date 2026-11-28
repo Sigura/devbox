@@ -229,7 +229,28 @@ container still can't connect:
   networks. From the container, `devbox sh -c 'curl -sS -m 3 http://llm-local:8080/health'` tells.
 - The container was made before the provider changed: `devbox restart`.
 
+*`devbox up`: `LLM_PROVIDER=local has no server 'big' (LLM_MODEL, LLM_SMALL_MODEL, LLM_REVIEWER, LLM_AGENTS); it has: qwen-coder qwen-fast`.*
+One of those settings, in the provider file or the project's `.devbox.conf`, names a model that isn't
+an ID in the provider's `LLM_SERVERS`. Use one of the IDs listed, or add the server.
+
 More: [OpenCode](opencode.md).
+
+## OpenCode's checks (`OPENCODE_GATE`)
+
+*No review after an edit, although `LLM_REVIEWER` is set.* The review runs when a turn ends with files
+edited, and only while OpenCode's server is up: the TUI and `opencode serve` keep it, `opencode run`
+exits before it. Then: `devbox sh -c 'devbox-opencode-config | jq "{plugin, agent}"'` prints what the
+container's OpenCode got; it needs `plugin` (so `OPENCODE_GATE` is not `off`) and the agent
+`devbox-review` (so `LLM_REVIEWER` names a server of the provider, and the container was made after it
+was set: `devbox restart`). A reviewer that answers `OK` shows nothing; after two rounds of findings for
+the same message of yours it stays quiet until the next.
+
+*`devbox gate: scripts/check.sh still fails after 2 fix rounds; left to you.`* The model got the check's
+failure twice and didn't fix it. Run `scripts/check.sh` yourself (`devbox sh`), fix it or tell the model
+what to do; the next message of yours starts two new rounds.
+
+*The model answers a check failure in words, without editing.* Then there is no new check and no
+note: the loop ends there. Ask it to fix the failure, or fix it yourself.
 
 ## GPUs
 

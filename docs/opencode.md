@@ -149,6 +149,19 @@ and a model told to run a review after each change stopped doing it in a long se
 turns the plugin off (and with it the review). The idle checks need OpenCode's server running on: the TUI and
 `opencode serve` keep it; `opencode run` exits when the turn ends, before them.
 
+What a session shows: a syntax error is in the edit tool's result; a `check.sh` failure arrives as a message in
+your session, its output included, and the model answers it like one of yours; the reviewer's findings arrive
+as a message that starts `An independent reviewer (another model, given only the task and the diff) reports:`,
+and the reviewer's own session, `devbox review`, is a child of yours (`/sessions` lists it). A reviewer that
+answers `OK` shows nothing. After the second failed fix round the session gets the note `devbox gate:
+scripts/check.sh still fails after 2 fix rounds; left to you.` and the gate waits for your next message.
+Nothing of this runs for a turn that edited no file. Settings, in the provider file or the project's
+`.devbox.conf` (the project's `LLM_REVIEWER` wins):
+```bash
+LLM_REVIEWER=qwen-coder   # a server ID of the provider; empty: no review (default)
+OPENCODE_GATE=off         # no plugin at all; default on
+```
+
 Not there yet: job notices to a topic, the 📋/💬 status, `devbox approvals` (it reads Claude's
 settings). OpenCode also reads `~/.claude` (skills); Claude's hooks don't run. Your `~/.claude/CLAUDE.md`
 and the project's `CLAUDE.md` are named in the config's `instructions` beside devbox's rules, so they

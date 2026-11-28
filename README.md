@@ -162,6 +162,12 @@ OpenAI-compatible) from this machine's GPUs. devbox only consumes its API: nothi
 `devbox llm` shows the providers and whether each server answers; `devbox llm off` goes back to
 Claude Code. Details: [this machine's models for any project](docs/opencode.md#this-machines-models-for-any-project-llm_provider).
 
+In every OpenCode container devbox's plugin checks the agent's work, since a local model told to do so
+stops after a while: a syntax check after each edit, the project's `scripts/check.sh` when a turn ends
+(the failure goes back to the model, up to 2 fix rounds), and with `LLM_REVIEWER=ID` in the provider
+file (a second server, `qwen3.8-27b` above) a review of the diff by that model, whose findings go back
+to the coder. `OPENCODE_GATE=off` turns it off. Details: [checks by the harness](docs/opencode.md#checks-by-the-harness-opencode_gate-llm_reviewer).
+
 ### A web project (Node, TypeScript): role `web`
 A folder with a `package.json` and none of Python's env files gets the role `web` on its own; `--role web`
 says it anyway. No conda is installed: Node 22, `npm` and (through `corepack`) pnpm or yarn come with
@@ -275,7 +281,7 @@ only; your config files stay unchanged) and `devbox restart`.
 - [Network allowlist](docs/network.md) (`FIREWALL`)
 - [Pull requests from the container](docs/gh.md) (`GH_PR`): devbox-gh
 - [Voice messages in Telegram](docs/voice.md) (`TG_VOICE`): speak to Claude, it gets text
-- [OpenCode instead of Claude Code](docs/opencode.md) (`AGENT=opencode`): the open-source agent in your container, with Telegram; [other agents](docs/agents.md); [notes on building our own](docs/own-agent.md)
+- [OpenCode instead of Claude Code](docs/opencode.md) (`AGENT=opencode`): the open-source agent in your container, with Telegram, this machine's model servers (`LLM_PROVIDER`) and checks by the harness (`OPENCODE_GATE`, `LLM_REVIEWER`); [other agents](docs/agents.md); [notes on building our own](docs/own-agent.md)
 - [Another model behind Claude Code](docs/llm.md) (`LLM_URL`): an open model on your GPUs or another provider, with step-by-step instructions; keeping context small
 - [Claude's home in containers](docs/claude-home.md) (`CLAUDE_HOME`)
 - [Project env](docs/env.md): conda or uv, built in a container
