@@ -72,7 +72,8 @@ LLM_TOOLS_DIR=~/llm/tools       # optional: commands on PATH in these containers
   machine's server goes by its host name (`http://gpu-box:8000/v1`).
 - `ctx` and `out` (the context window and the longest reply, in tokens) go together.
 - `LLM_CONFIG_DIR` is mounted read-only at its own path and is OpenCode's config folder there
-  (`OPENCODE_CONFIG_DIR`): `agent/NAME.md`, `command/NAME.md`, `opencode.json`. An agent runs on a
+  (`OPENCODE_CONFIG_DIR`): `agent/NAME.md`, `command/NAME.md`, `opencode.json`, and an `AGENTS.md`
+  there is loaded as instructions in every project. An agent runs on a
   server of the provider with `model: ID/ID` in its front matter, the ID twice:
   ```markdown
   ---
@@ -84,8 +85,9 @@ LLM_TOOLS_DIR=~/llm/tools       # optional: commands on PATH in these containers
   ```
   devbox's own config is merged over the folder's `opencode.json` key by key: its `permission`
   entries, `mcp.devbox-gh`, `model` and the servers win; keys devbox doesn't set (another MCP server, a
-  permission for one tool) stay. A project whose `ENV_FILE` sets `OPENCODE_CONFIG_DIR` itself is
-  refused: OpenCode reads one such folder.
+  permission for one tool) stay, and the folder's `instructions` list is merged with devbox's, not
+  replaced (the folder's `AGENTS.md` and both checked with OpenCode 1.19.5 against a fake model). A
+  project whose `ENV_FILE` sets `OPENCODE_CONFIG_DIR` itself is refused: OpenCode reads one such folder.
 - `LLM_TOOLS_DIR` is mounted read-only at its own path and is last on `PATH`, for the agent and every
   shell (`devbox sh`, tmux, VS Code).
 - Tools find the servers in the environment: `LLM_SERVER_<ID>_URL` and, with a key,
