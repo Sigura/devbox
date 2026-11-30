@@ -358,15 +358,16 @@ has "PROJECTS_MCP=on: lists under PROJECTS_ROOT" "$(pgrep -af -- "--sock $d/sock
 pid="$(cat "$d.pid")"; "$DEVBOX" down >/dev/null 2>&1
 for _ in $(seq 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
 ! kill -0 "$pid" 2>/dev/null && [ ! -e "$d" ] && ok "down: devbox-projects stopped" || fail "down: devbox-projects stopped"
-mkdir -p "$HOME/.config/devbox"; echo 'PROJECTS_MCP_PROJECTS=(~/elsewhere)' > "$HOME/.config/devbox/default.conf"
+G="$HOME/.config/devbox/default.conf"; mkdir -p "${G%/*}"; touch "$G"; cp "$G" "$T/default.conf"
+echo 'PROJECTS_MCP_PROJECTS=(~/elsewhere)' >> "$G"
 : > "$STUB_LOG"; out="$("$DEVBOX" up 2>&1)" || fail "up, not in PROJECTS_MCP_PROJECTS"
 has "PROJECTS_MCP_PROJECTS without it: says so" "$out" "PROJECTS_MCP_PROJECTS doesn't list $P"
 eq "PROJECTS_MCP_PROJECTS without it: no socket" "$(grep -c DEVBOX_PROJECTS_SOCK "$STUB_LOG" || true)" 0
 "$DEVBOX" down >/dev/null 2>&1
-echo "PROJECTS_MCP_PROJECTS=(~/elsewhere $P)" > "$HOME/.config/devbox/default.conf"
+echo "PROJECTS_MCP_PROJECTS=(~/elsewhere $P)" >> "$G"
 : > "$STUB_LOG"; "$DEVBOX" up >/dev/null 2>&1 || fail "up, in PROJECTS_MCP_PROJECTS"
 has "PROJECTS_MCP_PROJECTS with it: socket for Claude" "$(grep -- '--name proj ' "$STUB_LOG")" "DEVBOX_PROJECTS_SOCK=$d/sock"
-"$DEVBOX" down >/dev/null 2>&1; rm "$HOME/.config/devbox/default.conf"
+"$DEVBOX" down >/dev/null 2>&1; cp "$T/default.conf" "$G"
 echo 'PROJECTS_MCP=x' >> .devbox.conf
 has "PROJECTS_MCP checked" "$("$DEVBOX" jobs 2>&1 || true)" "PROJECTS_MCP must be"
 sed -i '/^PROJECTS_MCP=/d' .devbox.conf

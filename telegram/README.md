@@ -189,7 +189,7 @@ runs (NAME as `/projects` shows it, or the folder's name when only one has it), 
   `TG_STATE`, which every project's container can write. Its only tools are the list and `devbox up`,
   `restart` and `stop` in a listed folder. Log: `~/.devbox/projects/devbox-tg.log`; `devbox up`'s own:
   `<project>/.devbox/logs/projects-up.log`.
-- The same tools for Claude in a project with `PROJECTS_MCP=on` (docs/jobs.md).
+- The same tools for Claude in a project with `PROJECTS_MCP=on`; `PROJECTS_MCP_PROJECTS` limits which ones (docs/jobs.md).
 
 ## Job notices (posting from outside Claude)
 When a `devbox job` ends, `devbox` posts its exit code, run time and last log lines to the
