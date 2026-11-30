@@ -20,6 +20,7 @@ devbox restart
 | `create_pr` | open a PR from a pushed branch (draft if asked); returns its number and URL |
 | `update_pr` | change a PR's title or description (ticking checklist items, say) |
 | `comment` | comment on a PR |
+| `add_labels` | add labels the repo already has (`agent-authored`, say) to a PR; a name it doesn't have is refused, not created |
 | `list_prs`, `pr_status` | the repo's PRs; one PR's state, checks (CI), review decision, mergeability, description |
 | `ci_logs` | the CI runs of a PR's head commit, with the last 150 lines of failed steps and error lines (FAIL, error, Traceback) above them |
 | `rerun_ci` | re-run the failed jobs of a PR's head-commit runs (`gh run rerun --failed`), for a failure that isn't the change's: a network flake, a runner problem |

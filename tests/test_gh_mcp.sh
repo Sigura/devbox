@@ -28,6 +28,7 @@ case "$*" in
                      {\"databaseId\":12,\"name\":\"old\",\"status\":\"completed\",\"conclusion\":\"failure\",\"headSha\":\"other\",\"url\":\"u\"}]" ;;
   "run view 11"*) { echo "  FAIL early test"; seq 1 300 | sed 's/^/log line /'; } ;;
   "run view"*) echo "wrong run" ;;
+  "api --paginate repos/o/r/labels"*) printf 'bug\nagent-authored\n' ;;
 esac
 EOF
 chmod +x "$T/bin/gh"; export PATH="$T/bin:$PATH"
@@ -58,7 +59,7 @@ for l in sys.stdin:
 out="$(mcp '{"jsonrpc":"2.0","id":1,"method":"tools/list"}')"
 has "initialize: server name" "$out" '"name": "devbox-gh"'
 eq "tools listed" "$(sed -n 2p <<<"$out" | python3 -c 'import json,sys; print(" ".join(t["name"] for t in json.load(sys.stdin)["result"]["tools"]))')" \
-  "push fetch create_pr update_pr comment list_prs pr_status ci_logs rerun_ci review_comments reply_review_comment"
+  "push fetch create_pr update_pr comment add_labels list_prs pr_status ci_logs rerun_ci review_comments reply_review_comment"
 
 has "push: current branch" "$(call push '{}')" "pushed feat/x to o/r"
 eq "push: on origin" "$(git --git-dir="$T/origin.git" rev-parse feat/x)" "$sha"
@@ -128,6 +129,13 @@ has "update_pr: body replaced (REST)" "$(cat "$GH_LOG")" "gh api -X PATCH repos/
 has "update_pr: body on stdin" "$(cat "$GH_LOG")" "  stdin: - [x] done"
 : > "$GH_LOG"; call update_pr '{"number":7,"title":"New"}' >/dev/null
 has "update_pr: title" "$(cat "$GH_LOG")" "gh api -X PATCH repos/o/r/pulls/7 --silent -f title=New"
+
+has "add_labels: needs a list" "$(call add_labels '{"number":7,"labels":"bug"}')" "ERROR: labels must be a non-empty list"
+: > "$GH_LOG"; out="$(call add_labels '{"number":7,"labels":["agent-authored","new"]}')"
+has "add_labels: only the repo's labels" "$out" "ERROR: not labels of o/r: new (it has: bug, agent-authored)"
+eq "add_labels: none added then" "$(grep -c 'POST' "$GH_LOG" || true)" 0
+has "add_labels: added" "$(call add_labels '{"number":7,"labels":["agent-authored","bug"]}')" "added agent-authored, bug to PR #7"
+has "add_labels: REST, each label" "$(cat "$GH_LOG")" "gh api -X POST repos/o/r/issues/7/labels --silent -f labels[]=agent-authored -f labels[]=bug"
 
 out="$(call ci_logs '{"number":7}')"
 has "ci_logs: the head commit's run" "$out" "CI: completed failure u"

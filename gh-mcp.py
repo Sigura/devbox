@@ -276,6 +276,20 @@ class Project:
         self.gh("pr", "comment", str(n), "-R", self.repo(), "--body-file", "-", stdin=text(a.get("body"), "body"))
         return f"commented on PR #{n}"
 
+    def add_labels(self, a):
+        n, labels = positive(a.get("number")), a.get("labels")
+        if not isinstance(labels, list) or not labels:
+            raise ToolError("labels must be a non-empty list of names")
+        labels = [text(l, "label", 100) for l in labels]
+        # Only the repo's own: the issues endpoint would create an unknown name as a new label.
+        known = self.gh("api", "--paginate", f"repos/{self.repo()}/labels", "--jq", ".[].name").splitlines()
+        unknown = [l for l in labels if l not in known]
+        if unknown:
+            raise ToolError(f"not labels of {self.repo()}: {', '.join(unknown)} (it has: {', '.join(known)})")
+        self.gh("api", "-X", "POST", f"repos/{self.repo()}/issues/{n}/labels", "--silent",
+                *[x for l in labels for x in ("-f", f"labels[]={l}")])
+        return f"added {', '.join(labels)} to PR #{n}"
+
     def list_prs(self, a):
         state = a.get("state") or "open"
         if state not in ("open", "closed", "merged", "all"):
@@ -359,6 +373,8 @@ TOOLS = {
     "update_pr": ("Change a pull request's title and/or description (the whole body is replaced).",
                   {"number": I, "title": S, "body": S}, ["number"]),
     "comment": ("Add a comment to a pull request.", {"number": I, "body": S}, ["number", "body"]),
+    "add_labels": ("Add labels the repo already has (e.g. agent-authored) to a pull request.",
+                   {"number": I, "labels": {"type": "array", "items": S}}, ["number", "labels"]),
     "list_prs": ("Pull requests of the project's repo.", {"state": {"type": "string", "enum": ["open", "closed", "merged", "all"]}}, []),
     "pr_status": ("A pull request's state, checks (CI), review decision, mergeability and description.",
                   {"number": I}, ["number"]),
