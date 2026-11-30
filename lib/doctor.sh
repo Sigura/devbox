@@ -325,6 +325,14 @@ doctor() {
     elif gh_running "$NAME"; then d_ok "devbox-gh: running for $NAME, pushes to $GH_PUSH_BRANCHES (log: .devbox/logs/gh.log)"
     else d_note "devbox-gh: not running for $NAME: devbox up starts it"; fi
   fi
+  if [ "$PROJECTS_MCP" = on ]; then
+    if projects_running "$NAME"; then d_ok "devbox-projects: running for $NAME, PROJECTS_MCP=on: Claude starts, restarts and stops the projects in $PROJECTS_ROOT (log: ~/.devbox/projects/$NAME.log)"
+    else d_note "devbox-projects: not running for $NAME (PROJECTS_MCP=on): devbox up starts it"; fi
+  fi
+  if tg_wanted; then
+    if projects_running "$TG_NAME"; then d_ok "devbox-projects: running for $TG_NAME: /projects and /devbox NAME for the admin (${TG_ADMIN:-the first paired account})"
+    else d_note "devbox-projects: not running for $TG_NAME, so /projects and /devbox fail: devbox tg up starts it"; fi
+  fi
 
   case "$FIREWALL" in
     0)     if bypass; then d_note "network: FIREWALL=0 and Claude never asks: it can send anything it reads anywhere. devbox up --network ip limits egress to the allowlist"

@@ -57,6 +57,11 @@ ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com
 # JOB_NOTIFY=off                # no Telegram message when a devbox job ends (default: auto, if Telegram is set up)
 # JOB_MCP=on                    # Claude may also start devbox jobs (default: auto = list, logs, stop and restart
 #                               # them and the services; off with SAMPLES_ANONYMIZE). off: no job tools; devbox restart applies it
+# PROJECTS_MCP=on               # Claude may list your projects and start, restart or stop their sessions (devbox-projects, docs/jobs.md;
+#                               # default: off). devbox restart applies it
+# TG_ADMIN=123456789            # machine-wide (~/.config/devbox/default.conf): who may use /projects and /devbox in
+#                               # Telegram (default: the first paired account); devbox tg restart applies it
+# PROJECTS_ROOT=~/work          # machine-wide: where /projects and PROJECTS_MCP look (default: ~, two levels deep)
 # GH_PR=off                     # no devbox-gh (default: on, Claude pushes feature branches and opens/updates PRs through
 #                               # a server on the host with your gh login, docs/gh.md)
 # GH_PUSH_BRANCHES="feat/* fix/* claude/*"   # branches it may push (never master/main/default)

@@ -176,6 +176,10 @@
 #         devbox tg up|restart --voice on|off     the same for voice messages as text (TG_VOICE)
 #           in Telegram: a topic per project folder, opened when its Claude starts; /restart, /new,
 #           /resume there; Claude's questions and tool events arrive in it; a finished job posts there.
+#           Outside topics, for the admin (TG_ADMIN; empty: the first paired account): /projects lists the
+#           folders with a .devbox.conf under PROJECTS_ROOT (~), /devbox NAME [start|restart|stop] runs
+#           up, restart or stop in one (devbox-projects on the host; PROJECTS_MCP=on: the same tools
+#           for Claude, docs/jobs.md)
 #           Settings (.devbox.conf): TG_BOT=NAME a bot of its own for this project (then tg setup in
 #           it); TG_DAEMON=off no daemon; JOB_NOTIFY=off no message when a job ends. More: telegram/README.md
 # Pull requests (GH_PR=on by default, docs/gh.md): Claude pushes feature branches (GH_PUSH_BRANCHES) and opens,
@@ -217,7 +221,7 @@ cmd_help() {
   local out
   out="$(usage | awk -v c="$1" 'BEGIN {re = "devbox( \\[-s NAME\\])? ([a-z]+\\|)*" c "([ |]|$)"}
     $0 ~ re {show = 1; hit = 1; print; next}
-    show && /^ / && !/devbox / {print; next}
+    show && /^ / && !/^ *devbox / {print; next}
     {show = 0}
     END {exit !hit}')" || { usage; return 0; }
   echo "$out"
@@ -383,6 +387,9 @@ ALLOW_DOMAINS=""
 CONTAINER_NAME=""        # default: project folder name
 TG_BOT=""                # empty: the shared bot (topic per project); NAME: own bot in channels/telegram-NAME
 TG_DAEMON=auto           # auto: run the topic daemon in its own container when telegram/ is installed; off
+TG_ADMIN=""              # the Telegram user id that may use /projects and /devbox in the bot's chat; empty: the
+                         # first paired one (access.json allowFrom). devbox tg restart applies a change
+PROJECTS_ROOT="$HOME"    # where /projects and PROJECTS_MCP look: its folders with a .devbox.conf, two levels deep
 CLAUDE_RULES=default     # default: devbox-rules.md appended to Claude's prompt; none; or a path
 CLAUDE_HOME=devbox       # devbox: ~/.claude-devbox/shared for all containers (history apart from the host);
                          # container: one per container; host: your ~/.claude (sessions shared with the host)
@@ -412,6 +419,8 @@ LOGIN_SHELL=bash         # bash | zsh | fish: your shell in Claude's container (
 JOB_MCP=auto             # devbox-jobs, MCP tools for Claude over this project's `devbox job`s (docs/jobs.md):
                          # restart: list, logs, stop, restart; on: also start a new command; off: none;
                          # auto: restart, but off with SAMPLES_ANONYMIZE (a job reads what Claude must not)
+PROJECTS_MCP=off         # on: devbox-projects, MCP tools for Claude to list your projects and start, restart or stop one's session
+                         # (devbox up on the host); only for a project you trust with that (docs/jobs.md)
 PACKAGE_CACHE=""         # DIR: one folder for what builds and installs download (the image, conda, pip, uv, pnpm,
                          # npm), mounted in every container and reused by all projects (docs/package-cache.md)
 OFFLINE=auto             # with PACKAGE_CACHE. auto: when OFFLINE_PROBE doesn't answer, build nothing and install
@@ -510,6 +519,8 @@ case "$OFFLINE" in auto|on|off) ;; *) die "OFFLINE must be auto, on or off" ;; e
 [[ $OFFLINE_PROBE =~ ^[A-Za-z0-9.-]+:[0-9]+$ ]] || die "OFFLINE_PROBE must be host:port"
 case "$GH_FORCE_PUSH" in on|off) ;; *) die "GH_FORCE_PUSH must be on or off" ;; esac
 case "$JOB_MCP" in auto|off|restart|on) ;; *) die "JOB_MCP must be auto, off, restart or on" ;; esac
+case "$PROJECTS_MCP" in off|on) ;; *) die "PROJECTS_MCP must be off or on" ;; esac
+[[ $TG_ADMIN =~ ^[0-9]*$ ]] || die "TG_ADMIN must be a Telegram user id (digits), or empty"
 case "$TG_POLISH" in on) ;; off) TG_POLISH_MODELS="" TG_POLISH_URL="" ;; *) die "TG_POLISH must be on or off" ;; esac
 case "$TG_VOICE" in on|off) ;; *) die "TG_VOICE must be on or off" ;; esac
 apt_names() { local x; for x in "$@"; do [[ $x =~ ^[a-z0-9][a-z0-9+.:=~-]*$ ]] || die "$x isn't an apt package name (APT_PACKAGES, devbox install)"; done; }
@@ -638,8 +649,8 @@ case "$cmd" in
                fi ;;
       check)   tg_check ;;
       up)      tg_opts "$@"; tg_up ;;
-      down)    docker rm -f "$TG_NAME" >/dev/null && echo "devbox: removed $TG_NAME" ;;
-      restart) tg_opts "$@"; docker rm -f "$TG_NAME" >/dev/null 2>&1 || true; tg_up ;;
+      down)    docker rm -f "$TG_NAME" >/dev/null && echo "devbox: removed $TG_NAME"; projects_stop "$TG_NAME" ;;
+      restart) tg_opts "$@"; docker rm -f "$TG_NAME" >/dev/null 2>&1 || true; projects_stop "$TG_NAME"; tg_up ;;
       status)  docker ps -a --filter label=devbox.tg=1 --format 'table {{.Names}}\t{{.Status}}\t{{.Label "devbox.tg.state"}}' ;;
       logs)    follow_logs "$TG_NAME" ;;
       *)       die "tg setup|check|up [--polish on|off] [--voice on|off]|down|restart [--polish on|off] [--voice on|off]|status|logs|install" ;;

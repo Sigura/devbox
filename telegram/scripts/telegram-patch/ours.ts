@@ -939,7 +939,8 @@ bot.command('help', async ctx => {
     `/compact [instructions], /model NAME — typed into Claude's terminal; the screen's answer comes back\n` +
     `/cost, /context — tokens and context use of this session\n` +
     `/resume — pick a recent session in this directory to switch to\n` +
-    `/po TEXT — a model polishes the text; you send it to Claude, or the original, with a button\n\n` +
+    `/po TEXT — a model polishes the text; you send it to Claude, or the original, with a button\n` +
+    `/projects, /devbox NAME [start|restart|stop] — outside topics, for the admin: your devbox projects, and start, restart or stop one's session\n\n` +
     `Permission prompts show the Bash command or the Edit/Write change; ` +
     `tap the quote to expand, "See more" for the raw input.`
   )
@@ -1412,6 +1413,8 @@ void (async () => {
       { command: 'context', description: 'How full the context window is' },
       { command: 'resume', description: 'Switch to a recent session' },
       { command: 'po', description: 'Polish a message before sending it to Claude' },
+      { command: 'projects', description: 'Your devbox projects (admin, outside topics)' },
+      { command: 'devbox', description: 'A project\'s session: /devbox NAME [start|restart|stop] (admin, outside topics)' },
     ],
     { scope: { type: 'all_private_chats' } },
   ).catch(() => {})

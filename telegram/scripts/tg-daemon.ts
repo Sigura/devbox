@@ -283,6 +283,59 @@ async function orphanTopic(u: Update, chat: string, thread: number): Promise<voi
   })
 }
 
+// /projects and /devbox NAME in the bot's own chat, for the admin only: devbox-projects on the host
+// (gh-mcp.py serve-projects) lists the projects and runs devbox up, restart or stop; this container has no docker.
+const PROJECTS_SOCK = process.env.DEVBOX_PROJECTS_SOCK
+const PROJECTS_CMD = /^\/(projects|devbox)(?:@\w+)?(?:\s+(\S+))?(?:\s+(\S+))?\s*$/
+
+function admin(): string | undefined {
+  return process.env.TG_ADMIN || allowedChats()[0]
+}
+
+function projectsCall(tool: string, args: object): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!PROJECTS_SOCK) return reject(new Error('this daemon was started without devbox-projects: devbox tg restart'))
+    const s = connect(PROJECTS_SOCK)
+    let buf = ''
+    s.setEncoding('utf8')
+    s.on('connect', () => s.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: args } }) + '\n'))
+    s.on('data', chunk => {
+      buf += chunk
+      const i = buf.indexOf('\n')
+      if (i < 0) return
+      s.destroy()
+      let r: { result?: { content: { text: string }[]; isError?: boolean }; error?: { message: string } }
+      try {
+        r = JSON.parse(buf.slice(0, i))
+      } catch {
+        return reject(new Error(`devbox-projects: bad reply ${buf.slice(0, 200)}`))
+      }
+      if (r.error || !r.result) return reject(new Error(r.error?.message ?? 'devbox-projects: no result'))
+      const text = r.result.content.map(c => c.text).join('\n')
+      if (r.result.isError) reject(new Error(text))
+      else resolve(text)
+    })
+    s.on('error', err => reject(new Error(`devbox-projects isn't running on the host (${err.message}): devbox tg up starts it`)))
+  })
+}
+
+async function projectsCommand(chat: string, from: string | undefined, cmd: string, name?: string, action?: string): Promise<void> {
+  const say = (text: string) => api('sendMessage', { chat_id: chat, text })
+  if (!from || from !== admin()) return void await say(`/${cmd} is for the bot's admin only (TG_ADMIN).`)
+  const tool = cmd === 'projects' ? 'list_projects'
+    : ['start', 'restart', 'stop'].includes(action ?? 'start') ? `${action ?? 'start'}_project` : undefined
+  if (cmd === 'devbox' && (!name || !tool)) {
+    return void await say('/devbox NAME [start|restart|stop]: starts that project\'s session (the default), makes it again (Claude continues) or stops it. /projects lists them.')
+  }
+  if (tool !== 'list_projects' && tool !== 'stop_project') await say(`${tool === 'start_project' ? 'Starting' : 'Restarting'} ${name}…`)
+  try {
+    await say(cmd === 'projects' ? `Projects (▶ running) — /devbox NAME [start|restart|stop]:\n\n${await projectsCall(tool!, {})}`
+      : await projectsCall(tool!, { name }))
+  } catch (err) {
+    await say(`/${cmd}: ${(err as Error).message}`)
+  }
+}
+
 async function route(u: Update): Promise<void> {
   const msg = u.message ?? u.callback_query?.message
   if (!msg) return
@@ -291,6 +344,13 @@ async function route(u: Update): Promise<void> {
   const allowed = allowedChats().includes(chat)
   if (msg.chat.type === 'private' && allowed) {
     const thread = msg.message_thread_id
+    const m = thread == null && typeof msg.text === 'string' ? PROJECTS_CMD.exec(msg.text) : null
+    if (m && u.message) {
+      // Not awaited: devbox up takes up to a minute and a half, and the poll loop waits for route().
+      void projectsCommand(chat, (msg.from as { id?: number } | undefined)?.id?.toString(), m[1], m[2], m[3])
+        .catch(err => log(`/${m[1]} failed: ${err}`))
+      return
+    }
     const plain = plainSessions()[0]
     if (thread == null && plain) {
       write(plain, { type: 'update', update: u })

@@ -67,6 +67,20 @@ can write), and its log is Claude's to read. Hence `off` with `SAMPLES_ANONYMIZE
 `JOB_MCP=off` yourself wherever a job reads data that must not reach the API, and `on` only where
 Claude may run anything on what the job mounts.
 
+## Projects from Claude (`PROJECTS_MCP`)
+`PROJECTS_MCP=on` gives Claude **devbox-projects** (the same script and bridge, on a socket of its
+own): `list_projects`, the folders under `PROJECTS_ROOT` (default `~`, two levels deep) with a
+`.devbox.conf` and whether a session runs for each; `start_project NAME`, `devbox up` in that
+folder when none runs; `restart_project NAME`, `devbox restart` there (the container made again,
+Claude continues); `stop_project NAME`, `devbox stop` when one runs. Nothing else of devbox: no
+other command, flag or folder. It is what Telegram's `/projects` and `/devbox NAME [start|restart|stop]`
+do for the admin (telegram/README.md).
+
+It is `off` by default: a project with it can start, restart and stop any other project's session, and that session
+runs Claude with that project's own mounts and settings. Turn it on only where Claude may do that;
+`devbox restart` applies it. The server's log is `~/.devbox/projects/<container>.log`, `devbox up`'s
+own is `<project>/.devbox/logs/projects-up.log`.
+
 ## Samples and patient data
 Claude builds and tests the scripts on samples; you run them on the full data with
 `devbox job -- …` (or `devbox run -- …`). Anything Claude reads goes to the API, so samples from patient data must be

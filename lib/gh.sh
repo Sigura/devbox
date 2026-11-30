@@ -38,6 +38,7 @@ gh_stop() {
     if [ -n "$p" ] && grep -qs gh-mcp.py "/proc/$p/cmdline"; then kill -- "-$p"; fi
     rm -rf "$d"
   done
+  projects_stop "$1"
 }
 # A container made before GH_PR=on has no socket mount.
 gh_missing() {

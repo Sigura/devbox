@@ -175,6 +175,22 @@ devbox tg restart              # downloads the weights, starts the engine
   (the env is then 3.4 GB on disk). An env made before voice has none of them: `devbox doctor` says it is older, and how
   to remake it.
 
+## Projects from Telegram (`/projects`, `/devbox NAME`)
+In the bot's own chat (outside topics), the admin lists the devbox projects and starts one's session:
+`/projects` shows the folders under `PROJECTS_ROOT` (default `~`, two levels deep) that have a
+`.devbox.conf`, ▶ for those with a running session; `/devbox NAME` runs `devbox up` there when none
+runs (NAME as `/projects` shows it, or the folder's name when only one has it), `/devbox NAME restart`
+`devbox restart` (Claude continues), `/devbox NAME stop` `devbox stop`.
+- **Who:** `TG_ADMIN` (a Telegram user id, in `~/.config/devbox/default.conf`); empty, the first id
+  in `access.json`'s `allowFrom`. Everyone else gets a refusal. `devbox tg restart` applies a change.
+- **How:** the daemon's container has no docker, so `tg-daemon.ts` calls devbox-projects, a host
+  process (`gh-mcp.py serve-projects`, started by `devbox tg up`, stopped by `tg down`) on a socket in
+  `~/.devbox/projects/devbox-tg`. That folder is mounted into the daemon's container only, never
+  `TG_STATE`, which every project's container can write. Its only tools are the list and `devbox up`,
+  `restart` and `stop` in a listed folder. Log: `~/.devbox/projects/devbox-tg.log`; `devbox up`'s own:
+  `<project>/.devbox/logs/projects-up.log`.
+- The same tools for Claude in a project with `PROJECTS_MCP=on` (docs/jobs.md).
+
 ## Job notices (posting from outside Claude)
 When a `devbox job` ends, `devbox` posts its exit code, run time and last log lines to the
 project's topic. Neither route that Claude sessions use works from outside Claude: the daemon's
@@ -306,6 +322,10 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
   `polishPreview` taking a transcript; `ours.ts`: `hear`, passed to `handleInbound` by the voice,
   audio and video-note handlers and run after the gate, as `readText` is). See
   [its section](#voice-messages-as-text-tg_voice).
+
+- **`/projects` and `/devbox NAME`** (`tg-daemon.ts`: `projectsCommand`, before the plain chat's
+  session gets the message; `ours.ts`: the two lines in `setMyCommands` and `/help`). See
+  [its section](#projects-from-telegram-projects-devbox-name).
 
 `tests/test_telegram.sh` covers the daemon change. It also showed that the original starts a
 second poller next to a live daemon in another container.

@@ -53,6 +53,11 @@ if [ -n "${DEVBOX_JOBS_SOCK:-}" ]; then
   jq -n --arg s "$DEVBOX_JOBS_SOCK" '{mcpServers: {"devbox-jobs": {command: "devbox-gh-mcp", args: ["bridge", "--name", "devbox-jobs", $s]}}}' > /tmp/devbox-jobs-mcp.json
   args+=(--mcp-config /tmp/devbox-jobs-mcp.json)
 fi
+# PROJECTS_MCP=on: devbox-projects, your projects and devbox up for one, through the host's server.
+if [ -n "${DEVBOX_PROJECTS_SOCK:-}" ]; then
+  jq -n --arg s "$DEVBOX_PROJECTS_SOCK" '{mcpServers: {"devbox-projects": {command: "devbox-gh-mcp", args: ["bridge", "--name", "devbox-projects", $s]}}}' > /tmp/devbox-projects-mcp.json
+  args+=(--mcp-config /tmp/devbox-projects-mcp.json)
+fi
 # devbox plugin without --global installs into the project's own Claude config (.devbox/claude-plugins):
 # its enabled plugins load here only, never in the host's Claude. One line: tests/test_tg_cli.sh runs it.
 project_plugins() { [ -f "$1/plugins/installed_plugins.json" ] && [ -f "$1/settings.json" ] || return 0; jq -rn --slurpfile i "$1/plugins/installed_plugins.json" --slurpfile s "$1/settings.json" '($s[0].enabledPlugins // {}) as $en | $i[0].plugins | to_entries[] | select($en[.key] == true) | .value[0].installPath'; }

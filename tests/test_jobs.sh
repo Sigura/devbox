@@ -347,6 +347,20 @@ echo 'JOB_MCP=off' >> .devbox.conf
 : > "$STUB_LOG"; "$DEVBOX" up >/dev/null 2>&1 || fail "up, JOB_MCP=off"
 eq "JOB_MCP=off: no socket" "$(grep -c DEVBOX_JOBS_SOCK "$STUB_LOG" || true)" 0
 "$DEVBOX" down >/dev/null 2>&1
+# PROJECTS_MCP=on: devbox-projects for Claude, its own socket; off (the default): none.
+eq "PROJECTS_MCP off by default: no socket" "$(grep -c DEVBOX_PROJECTS_SOCK "$STUB_LOG" || true)" 0
+d="$HOME/.devbox/projects/proj"
+echo 'PROJECTS_MCP=on' >> .devbox.conf
+: > "$STUB_LOG"; "$DEVBOX" up >/dev/null 2>&1 || fail "up, PROJECTS_MCP=on"
+has "PROJECTS_MCP=on: socket for Claude" "$(grep -- '--name proj ' "$STUB_LOG")" "DEVBOX_PROJECTS_SOCK=$d/sock -v $d:$d "
+python3 -I "$GHMCP" ping "$d/sock" && ok "PROJECTS_MCP=on: server running" || fail "PROJECTS_MCP=on: server running"
+has "PROJECTS_MCP=on: lists under PROJECTS_ROOT" "$(pgrep -af -- "--sock $d/sock" | grep -v bash)" "--root $HOME "
+pid="$(cat "$d.pid")"; "$DEVBOX" down >/dev/null 2>&1
+for _ in $(seq 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+! kill -0 "$pid" 2>/dev/null && [ ! -e "$d" ] && ok "down: devbox-projects stopped" || fail "down: devbox-projects stopped"
+echo 'PROJECTS_MCP=x' >> .devbox.conf
+has "PROJECTS_MCP checked" "$("$DEVBOX" jobs 2>&1 || true)" "PROJECTS_MCP must be"
+sed -i '/^PROJECTS_MCP=/d' .devbox.conf
 echo 'JOB_MCP=x' >> .devbox.conf
 has "JOB_MCP checked" "$("$DEVBOX" jobs 2>&1 || true)" "JOB_MCP must be"
 done_

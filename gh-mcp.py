@@ -7,6 +7,9 @@
                      your own login, for the repo of DIR's origin only
   gh-mcp.py serve-jobs --project DIR --sock PATH --devbox DEVBOX [--session NAME] [--mode restart|on]
                      on the host: devbox-jobs, the project's `devbox job`s as MCP tools (JOB_MCP)
+  gh-mcp.py serve-projects --root DIR --sock PATH --devbox DEVBOX [--own PROJECT]
+                     on the host: devbox-projects, the projects under DIR and devbox up for one
+                     (PROJECTS_MCP, and Telegram's /projects and /devbox)
   gh-mcp.py bridge [--name devbox-jobs] PATH
                      in the container (devbox-gh-mcp): Claude's stdio MCP server, relayed to PATH
   gh-mcp.py ping PATH
@@ -469,6 +472,115 @@ class Jobs:
         return self.devbox("serve", "restart", self.serve_name(a.get("name")))
 
 
+PROJECTS_TOOLS = {
+    "list_projects": ("Your devbox projects: the folders under the projects root (PROJECTS_ROOT, two levels deep) "
+                      "that have a .devbox.conf, and whether a devbox session runs for each.", {}, []),
+    "start_project": ("Start a project's devbox session (devbox up in its folder, on the host) when none runs. "
+                      "Only when the user asked for it.",
+                      {"name": {"type": "string", "description": "the project as list_projects shows it"}}, ["name"]),
+    "restart_project": ("Restart a project's devbox session (devbox restart in its folder: its container is made "
+                        "again with the current settings, Claude continues). Only when the user asked for it.",
+                        {"name": {"type": "string", "description": "the project as list_projects shows it"}}, ["name"]),
+    "stop_project": ("Stop a project's running devbox session (devbox stop in its folder: its container stops, "
+                     "start_project starts it again). Only when the user asked for it.",
+                     {"name": {"type": "string", "description": "the project as list_projects shows it"}}, ["name"]),
+}
+UP_WAIT_S = 90
+
+
+class Projects:
+    """devbox-projects: the projects under a root folder, and `devbox up` for one that isn't running."""
+    name = "devbox-projects"
+
+    def __init__(self, root, devbox, own="", log=print):
+        self.path = root
+        self.devbox = devbox
+        self.own = own
+        self.log = log
+        self.tools = PROJECTS_TOOLS
+        self.instructions = (f"devbox projects under {root}: list them, and start, restart or stop one's devbox "
+                             "session (devbox up, restart or stop on the host) when the user asks for it.")
+
+    def scan(self):
+        found = {}
+
+        def subdirs(d):
+            try:
+                return sorted(e.path for e in os.scandir(d) if e.is_dir() and not e.name.startswith("."))
+            except OSError:
+                return []
+
+        for d in subdirs(self.path):
+            for p in [d, *subdirs(d)]:
+                if os.path.isfile(os.path.join(p, ".devbox.conf")):
+                    found[os.path.relpath(p, self.path)] = p
+        return found
+
+    def running(self):
+        out = run(["docker", "ps", "--filter", "label=devbox=1", "--format", '{{.Label "devbox.project"}}'], self.path)
+        return {os.path.realpath(p) for p in out.splitlines() if p}
+
+    def find(self, name):
+        if not isinstance(name, str) or not name.strip():
+            raise ToolError("name: the project as list_projects shows it")
+        found = self.scan()
+        if name in found:
+            return name, os.path.realpath(found[name])
+        hits = [n for n in found if os.path.basename(n) == name]
+        if len(hits) == 1:
+            return hits[0], os.path.realpath(found[hits[0]])
+        if hits:
+            raise ToolError(f"{name} is more than one project: {', '.join(hits)}")
+        raise ToolError(f"no project {name} under {self.path} (a folder with a .devbox.conf, two levels deep at most)")
+
+    def list_projects(self, a):
+        found, up = self.scan(), self.running()
+        if not found:
+            return f"no projects under {self.path}: a project is a folder with a .devbox.conf, two levels deep at most"
+        on = {n for n, p in found.items() if os.path.realpath(p) in up}
+        return "\n".join(f"{'▶' if n in on else '·'} {n}{' (running)' if n in on else ''}" for n in found)
+
+    def up(self, name, path, verb):
+        """devbox up or restart, which may build an image for minutes: detached, its output in the project."""
+        os.makedirs(os.path.join(path, ".devbox", "logs"), exist_ok=True)
+        log = os.path.join(path, ".devbox", "logs", "projects-up.log")
+        with open(log, "w") as f:
+            p = subprocess.Popen([self.devbox, verb], cwd=path, stdin=subprocess.DEVNULL, stdout=f,
+                                 stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            code = p.wait(UP_WAIT_S)
+        except subprocess.TimeoutExpired:
+            threading.Thread(target=p.wait, daemon=True).start()
+            return f"{name}: devbox {verb} is still going after {UP_WAIT_S} s (an image build?); its log: {log}"
+        with open(log) as f:
+            tail = "".join(f.readlines()[-20:]).strip()
+        if code != 0:
+            raise ToolError(f"{name}: devbox {verb} failed ({code}):\n{tail}")
+        return f"{name}: {'started' if verb == 'up' else 'restarted'}\n{tail}"
+
+    def start_project(self, a):
+        name, path = self.find(a.get("name"))
+        if path in self.running():
+            return f"{name} is already running"
+        return self.up(name, path, "up")
+
+    def not_own(self, name, path, verb):
+        # The server ends with its container: the call would die halfway, its answer lost.
+        if self.own and path == self.own:
+            raise ToolError(f"{name} is this session's own project: {verb} it from Telegram (/devbox {name} {verb}) "
+                            "or the host (devbox " + verb + ")")
+        return name, path
+
+    def restart_project(self, a):
+        return self.up(*self.not_own(*self.find(a.get("name")), "restart"), "restart")
+
+    def stop_project(self, a):
+        name, path = self.not_own(*self.find(a.get("name")), "stop")
+        if path not in self.running():
+            return f"{name} isn't running"
+        return f"{name}: {run([self.devbox, 'stop'], path).strip()}"
+
+
 def tool_list(tools):
     return [{"name": n, "description": d, "inputSchema": {"type": "object", "properties": p, "required": r}}
             for n, (d, p, r) in tools.items()]
@@ -523,6 +635,9 @@ def serve(args):
     if args.cmd == "serve-jobs":
         project = Jobs(os.path.realpath(args.project), args.devbox, args.session, args.mode, log)
         what = f"jobs: {args.mode}"
+    elif args.cmd == "serve-projects":
+        project = Projects(os.path.realpath(args.root), args.devbox, args.own and os.path.realpath(args.own), log)
+        what = "projects"
     else:
         project = Project(os.path.realpath(args.project), args.branches, os.path.realpath(args.mirror),
                           log, force=args.force == "on")
@@ -778,12 +893,17 @@ def main():
     p.add_argument("--devbox", required=True)
     p.add_argument("--session", default="")
     p.add_argument("--mode", choices=["restart", "on"], default="restart")
+    p = sub.add_parser("serve-projects")
+    p.add_argument("--root", required=True)
+    p.add_argument("--sock", required=True)
+    p.add_argument("--devbox", required=True)
+    p.add_argument("--own", default="", help="the project of the container it serves: no restart or stop of it")
     p = sub.add_parser("bridge")
     p.add_argument("--name", default="devbox-gh")
     p.add_argument("sock")
     sub.add_parser("ping").add_argument("sock")
     args = ap.parse_args()
-    return {"serve": serve, "serve-jobs": serve, "bridge": bridge, "ping": ping}[args.cmd](args) or 0
+    return {"serve": serve, "serve-jobs": serve, "serve-projects": serve, "bridge": bridge, "ping": ping}[args.cmd](args) or 0
 
 
 if __name__ == "__main__":

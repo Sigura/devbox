@@ -67,6 +67,33 @@ tg_weights() {
   done < "$man"
 }
 
+# --- devbox-projects: the projects under PROJECTS_ROOT, and devbox up for one -----------------------
+# A detached host process (gh-mcp.py serve-projects) per socket folder: one for the daemon (Telegram's
+# /projects and /devbox), one per container with PROJECTS_MCP=on. Each folder is mounted into its
+# container only, never TG_STATE: every project's container can write there.
+projects_dir() { echo "$HOME/.devbox/projects/$1"; }
+projects_running() { command -v python3 >/dev/null && python3 -I "$DEVBOX_DIR/gh-mcp.py" ping "$(projects_dir "$1")/sock"; }
+projects_up() {  # projects_up NAME [OWN_PROJECT]
+  local d root; d="$(projects_dir "$1")"; root="${PROJECTS_ROOT/#\~/$HOME}"
+  # Made first: docker would make a missing mount source itself, as root.
+  mkdir -p "$d"; chmod 700 "$d"
+  command -v python3 >/dev/null || { echo "devbox: devbox-projects needs python3 on the host, so $1 can't list or start projects" >&2; return 0; }
+  [ -d "$root" ] || { echo "devbox: PROJECTS_ROOT: no folder $PROJECTS_ROOT, so $1 has no projects to list or start" >&2; return 0; }
+  projects_running "$1" && return 0
+  # The watchdog and its server end when projects_stop removes the socket's folder.
+  (cd "$root" || exit; setsid bash -c 'while [ -d "${1%/*}" ]; do python3 -I "$0" serve-projects --root "$PWD" --sock "$1" --devbox "$2" --own "$3"
+    echo "$(date -Is) devbox-projects exited ($?), starting it again"; sleep 2; done' \
+    "$DEVBOX_DIR/gh-mcp.py" "$d/sock" "$SELF" "${2:-}" </dev/null >>"$d.log" 2>&1 & echo $! > "$d.pid")
+  local _; for _ in $(seq 20); do projects_running "$1" && return 0; sleep 0.1; done
+  echo "devbox: devbox-projects didn't start: $d.log" >&2
+}
+projects_stop() {
+  local d p; d="$(projects_dir "$1")"
+  p=""; [ ! -f "$d.pid" ] || p="$(cat "$d.pid")"
+  if [ -n "$p" ] && grep -qs gh-mcp.py "/proc/$p/cmdline"; then kill -- "-$p"; fi
+  rm -rf "$d" "$d.pid"
+}
+
 # The single getUpdates poller for this bot. It only needs the bot's state dir (socket, topics,
 # access, token) and the daemon script; it reaches nothing but the network allowlist.
 tg_up() {
@@ -75,7 +102,10 @@ tg_up() {
   local models gpus mb voice=""; models="$(tg_polish_dir || true)"
   [ "$TG_VOICE" != on ] || voice="$TG_MODELS_HOME"
   [ -z "$TG_POLISH_MODELS" ] || [ -n "$models" ] || echo "devbox: TG_POLISH_MODELS: no folder $TG_POLISH_MODELS, so /po has no engine" >&2
+  projects_up "$TG_NAME"
   if docker inspect "$TG_NAME" >/dev/null 2>&1; then
+    [ "$(label "$TG_NAME" devbox.tg.admin)" = "$TG_ADMIN" ] && [ -n "$(label "$TG_NAME" devbox.tg.projects)" ] \
+      || echo "devbox: $TG_NAME was made before /projects or with another TG_ADMIN: devbox tg restart applies them" >&2
     [ "$(label "$TG_NAME" devbox.tg.polish)" = "$models" ] \
       || echo "devbox: $TG_NAME was made with other /po settings (TG_POLISH_MODELS): devbox tg restart applies them" >&2
     tg_voice_made || echo "devbox: $TG_NAME was made with another TG_VOICE: devbox tg restart applies TG_VOICE=$TG_VOICE" >&2
@@ -87,7 +117,9 @@ tg_up() {
     --security-opt no-new-privileges --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add CHOWN --cap-add KILL
     -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)"
     -e TELEGRAM_STATE_DIR="$TG_STATE"
-    -v "$TG_STATE:$TG_STATE" -v "$HOME/.claude/scripts:$HOME/.claude/scripts:ro")
+    -v "$TG_STATE:$TG_STATE" -v "$HOME/.claude/scripts:$HOME/.claude/scripts:ro"
+    --label devbox.tg.admin="$TG_ADMIN" --label devbox.tg.projects=1 -e TG_ADMIN="$TG_ADMIN"
+    -e DEVBOX_PROJECTS_SOCK="$(projects_dir "$TG_NAME")/sock" -v "$(projects_dir "$TG_NAME"):$(projects_dir "$TG_NAME")")
   # With the engine the container holds a model: no 512 MB limit (a CPU tier loads it into RAM), the GPUs.
   if [ -n "$models$voice" ]; then
     gpus="$(gpus_value TG_POLISH_GPUS "$TG_POLISH_GPUS")" || exit 1
