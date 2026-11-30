@@ -22,6 +22,8 @@ resume="${DEVBOX_RESUME:-}"
 [ "$resume" != --continue ] || has_session "$DEVBOX_PROJECT" || resume=""
 # shellcheck disable=SC2206  # flags are simple words, split on purpose
 args+=(${DEVBOX_CLAUDE_ARGS:-} $resume)
+# APPROVALS: entrypoint.sh's PermissionRequest hook answers the prompts bypass mode still shows.
+[ ! -f /etc/devbox/approvals.json ] || args+=(--settings /etc/devbox/approvals.json)
 # Container defaults for Claude (devbox-rules.md); project and user CLAUDE.md take precedence.
 # Read when window 0 starts Claude, after the conda install below may have added to it.
 rules="${DEVBOX_RULES:-/etc/devbox/CLAUDE.md}"

@@ -452,7 +452,7 @@ inspect() {
   echo "devbox ($NAME):"
   echo "  Agent: $AGENT"
   echo "  Claude: ${CLAUDE_ARGS:-(default mode)}$(bypass && echo ', bypass: no permission prompts but hook and ask-rule ones')"
-  echo "  Approvals: $(approvals) (PermissionRequest hook devbox-approve, managed settings: Claude can't change it)"
+  echo "  Approvals: $(approvals) (PermissionRequest hook devbox-approve, --settings: Claude can't change it)"
   echo "  Claude home: CLAUDE_HOME=$CLAUDE_HOME ($(claude_home)); rules: $rules"
   echo "  Command output: ${BASH_MAX_OUTPUT:-the Claude Code default} characters inline (BASH_MAX_OUTPUT)"
   echo "  Network: FIREWALL=$FIREWALL${ALLOW_DOMAINS:+, ALLOW_DOMAINS=$ALLOW_DOMAINS}"

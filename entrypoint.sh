@@ -26,14 +26,14 @@ for d in "$HOME" "$HOME/.cache" "$HOME/.vscode-server" "$HOME/.cursor-server" "$
 done
 
 # APPROVALS: Claude Code still asks in bypass mode (ask rules, hooks answering "ask", flagged
-# removals) and nobody is at the prompt, so a PermissionRequest hook answers instead. Managed
-# settings: Claude Code reads them on top of yours and the project's, and Claude can't edit them.
+# removals) and nobody is at the prompt, so a PermissionRequest hook answers instead. A root-owned
+# file session.sh passes with --settings, not managed settings: once the organization pushes remote
+# managed settings (~/.claude/remote-settings.json), Claude Code ignores /etc/claude-code's file.
+# One line: tests/test_approvals.sh runs it.
+approvals_json() { printf '{%s"hooks": {"PermissionRequest": [{"hooks": [{"type": "command", "command": "/usr/local/bin/devbox-approve %s", "timeout": 10}]}]}}\n' "$([ "$2" = 1 ] && echo '"skipDangerousModePermissionPrompt": true, ')" "$1"; }
 case "${DEVBOX_APPROVALS:-ask}" in
-  allow|deny)
-    printf '{%s"hooks": {"PermissionRequest": [{"hooks": [{"type": "command", "command": "/usr/local/bin/devbox-approve %s", "timeout": 10}]}]}}\n' \
-      "$([ "${DEVBOX_BYPASS:-0}" = 1 ] && echo '"skipDangerousModePermissionPrompt": true, ')" "$DEVBOX_APPROVALS" \
-      > /etc/claude-code/managed-settings.json ;;
-  *) rm -f /etc/claude-code/managed-settings.json ;;
+  allow|deny) approvals_json "$DEVBOX_APPROVALS" "${DEVBOX_BYPASS:-0}" > /etc/devbox/approvals.json ;;
+  *) rm -f /etc/devbox/approvals.json ;;
 esac
 
 [ "${DEVBOX_FIREWALL:-0}" = 0 ] || /usr/local/bin/firewall.sh

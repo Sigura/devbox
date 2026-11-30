@@ -29,10 +29,13 @@ that prompt, so Claude would sit there until you attach. devbox answers instead:
   devbox says so, names the file that sets them (or devbox's defaults, e.g. after `FIREWALL=0`) and
   gives the two lines that bring never asking back. The last mode per container is in
   `~/.devbox/asks/`.
-- How: entrypoint.sh writes `/etc/claude-code/managed-settings.json` (root-owned, so Claude can't
+- How: entrypoint.sh writes `/etc/devbox/approvals.json` (root-owned, so Claude can't
   change it) with a `PermissionRequest` hook (`devbox-approve.py`) and, in bypass mode,
   `skipDangerousModePermissionPrompt`, so the one-time bypass consent dialog doesn't stop a fresh
-  container either.
+  container either. session.sh passes it to Claude with `--settings`. Not managed settings: when
+  your organization pushes remote managed settings, Claude Code ignores
+  `/etc/claude-code/managed-settings.json`. A `claude` you start yourself in `devbox sh` doesn't
+  get the hook unless you pass the same flag.
 - Claude's folder-trust question ("Yes, I trust this folder") doesn't stop it either: session.sh
   marks the project folder trusted in the container's Claude config before Claude starts (that
   path only; the container is the sandbox).

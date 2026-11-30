@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Approvals in devbox containers, where nobody sits at the prompt.
 
-  devbox-approve allow|deny     PermissionRequest hook (from the managed settings entrypoint.sh writes):
+  devbox-approve allow|deny     PermissionRequest hook (from the settings entrypoint.sh writes, --settings):
                                 answers every prompt Claude Code would show, logs it, never waits
   devbox-approve audit [--plugins INSTALLED_JSON] FILE...
                                 what in these settings files, and in the plugins they enable,

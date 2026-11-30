@@ -137,4 +137,14 @@ has "output cap passed to Claude" "$(outcap '')" "-e BASH_MAX_OUTPUT_LENGTH=1000
 run="$(outcap 'BASH_MAX_OUTPUT=""')"
 has "no cap: container still started" "$run" "--name proj "
 eq "no cap: Claude's default" "$(grep -c BASH_MAX_OUTPUT_LENGTH <<<"$run" || true)" 0
+
+# The hook goes to Claude with --settings, not managed settings: an organization's remote managed
+# settings make Claude Code ignore /etc/claude-code/managed-settings.json, and the hook with it.
+eval "$(grep '^approvals_json()' "$ROOT/entrypoint.sh")"
+js="$(approvals_json allow 1)"
+eq "settings: hook" "$(jq -r '.hooks.PermissionRequest[0].hooks[0].command' <<<"$js")" "/usr/local/bin/devbox-approve allow"
+eq "settings: bypass consent skipped" "$(jq -r .skipDangerousModePermissionPrompt <<<"$js")" true
+eq "settings: no consent key without bypass" "$(approvals_json deny 0 | jq -c 'del(.hooks)')" "{}"
+grep -qF -- 'args+=(--settings /etc/devbox/approvals.json)' "$ROOT/session.sh" && ok "session passes the hook with --settings" || fail "session passes the hook with --settings"
+grep -q 'managed-settings' "$ROOT/entrypoint.sh" && fail "entrypoint still writes managed settings" || ok "entrypoint writes no managed settings"
 done_

@@ -412,6 +412,16 @@ processes, which were then killed outright. A current devbox keeps it for the st
 *`devbox restart` says it builds the image first.* devbox's own files changed since the image was
 built (after a `git pull` of devbox, say). It rebuilds; mostly cached, so it takes seconds.
 
+## Approvals
+
+*`rm` (or another ask-rule command) still asks in a container with `APPROVALS=allow`, and
+`.devbox/logs/approvals.log` gets no new lines.* devbox's `PermissionRequest` hook isn't loaded.
+Containers made before this fix put it into `/etc/claude-code/managed-settings.json`, and once your
+organization pushes remote managed settings (`~/.claude/remote-settings.json` exists) Claude Code
+ignores that file. `devbox restart` rebuilds the image; Claude then gets the hook with
+`--settings /etc/devbox/approvals.json`. Still asking: a `disableAllHooks` in the settings turns it off
+(`devbox approvals` names the file).
+
 ## Shell
 
 *`devbox attach` waits 30 s, then `no tmux session`; `devbox sh` fails too.* The container stops

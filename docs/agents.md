@@ -15,7 +15,7 @@ change monthly.
 | Launch | `session.sh` → `tg-claude.sh` → `claude --channels … --dangerously-skip-permissions --continue --append-system-prompt … --mcp-config …` in tmux (without Telegram, `claude …` directly) | no: flags differ |
 | Home and login | `~/.claude` mounts, `CLAUDE_HOME`, `.claude.json` trust/onboarding, `devbox login` (`claude setup-token`) | no |
 | Rules | `devbox-rules.md` appended to the system prompt; the project's `CLAUDE.md` | partly: most others read `AGENTS.md` |
-| Approvals | managed settings with a `PermissionRequest` hook (`devbox-approve`); `devbox approvals`/`inspect` read Claude's settings | no |
+| Approvals | `--settings` with a `PermissionRequest` hook (`devbox-approve`); `devbox approvals`/`inspect` read Claude's settings | no |
 | Telegram in | Claude Code *channels* (`notifications/claude/channel`) | no: no other agent has it. The **typed prompts** fallback (bracketed paste into the tmux pane) works for any TUI |
 | Telegram status | hooks → `telegram_bridge.py` → plugin; transcript for context % and the last line | no: needs each agent's events |
 | devbox-gh | an MCP stdio server | **yes** for agents that are MCP clients |

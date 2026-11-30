@@ -104,9 +104,10 @@ for t in starship fzf zoxide direnv bat rg fd fish nvim eza atuin; do
 done
 if ux fzf --zsh >/dev/null; then ok "fzf has --zsh"; else fail "fzf has --zsh"; fi
 
-# APPROVALS=allow: managed settings with devbox's PermissionRequest hook, out of Claude's reach.
-eq "approver in managed settings" "$(ux python3 -c 'import json; print(json.load(open("/etc/claude-code/managed-settings.json"))["hooks"]["PermissionRequest"][0]["hooks"][0]["command"])')" "/usr/local/bin/devbox-approve allow"
-eq "managed settings read-only for Claude" "$(ux sh -c 'echo {} > /etc/claude-code/managed-settings.json 2>/dev/null && echo rw || echo ro')" ro
+# APPROVALS=allow: devbox's PermissionRequest hook, out of Claude's reach, passed with --settings.
+eq "approver in its settings" "$(ux python3 -c 'import json; print(json.load(open("/etc/devbox/approvals.json"))["hooks"]["PermissionRequest"][0]["hooks"][0]["command"])')" "/usr/local/bin/devbox-approve allow"
+eq "approver settings read-only for Claude" "$(ux sh -c 'echo {} > /etc/devbox/approvals.json 2>/dev/null && echo rw || echo ro')" ro
+has "claude gets the approver settings" "$(ux tmux display -p -t claude:0 '#{pane_start_command}')" "--settings /etc/devbox/approvals.json"
 has "approver answers" "$(echo '{"tool_name":"Read","tool_input":{"file_path":"x"}}' | docker exec -i -u "$(id -u)" "$NAME" /usr/local/bin/devbox-approve allow)" '"behavior": "allow"'
 
 eq "no capabilities left" "$(ux sh -c 'grep CapEff /proc/self/status' | awk '{print $2}')" 0000000000000000
