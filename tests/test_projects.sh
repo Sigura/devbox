@@ -83,7 +83,8 @@ const server = Bun.serve({ port: 0, async fetch(req) {
   if (method === 'getMe') return Response.json({ ok: true, result: { username: 'test_bot', has_topics_enabled: true } })
   if (method === 'getUpdates') {
     await Bun.sleep(200)
-    if (!existsSync(`${dir}/queue.json`)) return Response.json({ ok: true, result: [] })
+    // A killed daemon's poll still ends here: it must not take the update meant for the next one.
+    if (req.signal.aborted || !existsSync(`${dir}/queue.json`)) return Response.json({ ok: true, result: [] })
     const u = JSON.parse(readFileSync(`${dir}/queue.json`, 'utf8')); rmSync(`${dir}/queue.json`)
     return Response.json({ ok: true, result: [u] })
   }
