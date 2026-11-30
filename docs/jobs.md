@@ -78,7 +78,8 @@ do for the admin (telegram/README.md).
 
 `PROJECTS_MCP_PROJECTS=(~/telegram-bot)` in `~/.config/devbox/default.conf` limits it to the folders
 it names: `PROJECTS_MCP=on` anywhere else is ignored (`devbox up` and `doctor` say so). Empty, the
-default, any project may turn it on.
+default, any project may turn it on. A project's own `.devbox.conf` can't set it (`devbox` warns and
+keeps the machine's).
 
 It is `off` by default: a project with it can start, restart and stop any other project's session, and that session
 runs Claude with that project's own mounts and settings. Turn it on only where Claude may do that;

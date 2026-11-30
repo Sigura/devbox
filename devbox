@@ -479,7 +479,14 @@ ROLE_TEMPLATES=()        # ROLE=template (git URL or folder): an empty folder of
                          # Its claude/ goes to .claude/, templates/settings.json to .claude/settings.json.
                          # None by default; devbox template adds one to any project
 # shellcheck disable=SC1090
-for f in "$GLOBAL_CONF" "$PROJECT/.devbox.conf"; do [ -f "$f" ] && . "$f"; done
+for f in "$GLOBAL_CONF" "$PROJECT/.devbox.conf"; do
+  [ -f "$f" ] && . "$f"
+  [ "$f" != "$GLOBAL_CONF" ] || machine_projects=(${PROJECTS_MCP_PROJECTS[@]+"${PROJECTS_MCP_PROJECTS[@]}"})
+done
+# A project's own settings (a cloned repo's .devbox.conf, say) must not let it widen the machine's limit.
+[ "${PROJECTS_MCP_PROJECTS[*]-}" = "${machine_projects[*]-}" ] \
+  || echo "devbox: PROJECTS_MCP_PROJECTS in $PROJECT/.devbox.conf is ignored: it is machine-wide ($GLOBAL_CONF)" >&2
+PROJECTS_MCP_PROJECTS=(${machine_projects[@]+"${machine_projects[@]}"})
 # The role of a project whose settings name none: web for a Node project without Python's files, else ml.
 role_default() {
   local f

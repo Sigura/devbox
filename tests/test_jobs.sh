@@ -364,6 +364,12 @@ echo 'PROJECTS_MCP_PROJECTS=(~/elsewhere)' >> "$G"
 has "PROJECTS_MCP_PROJECTS without it: says so" "$out" "PROJECTS_MCP_PROJECTS doesn't list $P"
 eq "PROJECTS_MCP_PROJECTS without it: no socket" "$(grep -c DEVBOX_PROJECTS_SOCK "$STUB_LOG" || true)" 0
 "$DEVBOX" down >/dev/null 2>&1
+echo "PROJECTS_MCP_PROJECTS=($P)" >> .devbox.conf
+: > "$STUB_LOG"; out="$("$DEVBOX" up 2>&1)" || fail "up, PROJECTS_MCP_PROJECTS in the project"
+has "PROJECTS_MCP_PROJECTS in the project: ignored, says so" "$out" "PROJECTS_MCP_PROJECTS in $P/.devbox.conf is ignored"
+eq "PROJECTS_MCP_PROJECTS in the project: no socket" "$(grep -c DEVBOX_PROJECTS_SOCK "$STUB_LOG" || true)" 0
+sed -i '/^PROJECTS_MCP_PROJECTS=/d' .devbox.conf
+"$DEVBOX" down >/dev/null 2>&1
 echo "PROJECTS_MCP_PROJECTS=(~/elsewhere $P)" >> "$G"
 : > "$STUB_LOG"; "$DEVBOX" up >/dev/null 2>&1 || fail "up, in PROJECTS_MCP_PROJECTS"
 has "PROJECTS_MCP_PROJECTS with it: socket for Claude" "$(grep -- '--name proj ' "$STUB_LOG")" "DEVBOX_PROJECTS_SOCK=$d/sock"
