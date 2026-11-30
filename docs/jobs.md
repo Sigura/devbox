@@ -76,6 +76,10 @@ Claude continues); `stop_project NAME`, `devbox stop` when one runs. Nothing els
 other command, flag or folder. It is what Telegram's `/projects` and `/devbox NAME [start|restart|stop]`
 do for the admin (telegram/README.md).
 
+`PROJECTS_MCP_PROJECTS=(~/telegram-bot)` in `~/.config/devbox/default.conf` limits it to the folders
+it names: `PROJECTS_MCP=on` anywhere else is ignored (`devbox up` and `doctor` say so). Empty, the
+default, any project may turn it on.
+
 It is `off` by default: a project with it can start, restart and stop any other project's session, and that session
 runs Claude with that project's own mounts and settings. Turn it on only where Claude may do that;
 `devbox restart` applies it. The server's log is `~/.devbox/projects/<container>.log`, `devbox up`'s

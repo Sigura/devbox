@@ -421,6 +421,8 @@ JOB_MCP=auto             # devbox-jobs, MCP tools for Claude over this project's
                          # auto: restart, but off with SAMPLES_ANONYMIZE (a job reads what Claude must not)
 PROJECTS_MCP=off         # on: devbox-projects, MCP tools for Claude to list your projects and start, restart or stop one's session
                          # (devbox up on the host); only for a project you trust with that (docs/jobs.md)
+PROJECTS_MCP_PROJECTS=() # empty: PROJECTS_MCP=on works in any project; else only in these folders (e.g.
+                         # (~/telegram-bot) in ~/.config/devbox/default.conf): elsewhere it is ignored
 PACKAGE_CACHE=""         # DIR: one folder for what builds and installs download (the image, conda, pip, uv, pnpm,
                          # npm), mounted in every container and reused by all projects (docs/package-cache.md)
 OFFLINE=auto             # with PACKAGE_CACHE. auto: when OFFLINE_PROBE doesn't answer, build nothing and install

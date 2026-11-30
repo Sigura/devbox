@@ -92,7 +92,7 @@ TS
   said() { wait_for "grep -qF -- \"$1\" \"\$F/calls.log\"" && ok "$2" || fail "$2: no [$1] in: $(grep sendMessage "$F/calls.log")"; }
   bun "$F/api.ts" "$F" > "$F/port" & api=$!
   wait_for '[ -s "$F/port" ]' || fail "fake API starts"
-  export TG_API_BASE="http://127.0.0.1:$(cat "$F/port")"
+  TG_API_BASE="http://127.0.0.1:$(cat "$F/port")"; export TG_API_BASE
   daemon() { bun "$ROOT/telegram/scripts/tg-daemon.ts" 2>"$T/d.log" & d=$!; wait_for '[ -S "$TELEGRAM_STATE_DIR/daemon.sock" ]' || fail "daemon listens: $(cat "$T/d.log")"; }
   daemon
   send 1 555 /projects; said '▶ alpha (running)' "/projects: the first paired account is the admin"

@@ -325,7 +325,8 @@ doctor() {
     elif gh_running "$NAME"; then d_ok "devbox-gh: running for $NAME, pushes to $GH_PUSH_BRANCHES (log: .devbox/logs/gh.log)"
     else d_note "devbox-gh: not running for $NAME: devbox up starts it"; fi
   fi
-  if [ "$PROJECTS_MCP" = on ]; then
+  if [ "$PROJECTS_MCP" = on ] && ! projmcp_on; then d_info "devbox-projects: off here: PROJECTS_MCP=on, but PROJECTS_MCP_PROJECTS doesn't list $PROJECT"
+  elif [ "$PROJECTS_MCP" = on ]; then
     if projects_running "$NAME"; then d_ok "devbox-projects: running for $NAME, PROJECTS_MCP=on: Claude starts, restarts and stops the projects in $PROJECTS_ROOT (log: ~/.devbox/projects/$NAME.log)"
     else d_note "devbox-projects: not running for $NAME (PROJECTS_MCP=on): devbox up starts it"; fi
   fi

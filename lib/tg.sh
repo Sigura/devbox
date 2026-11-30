@@ -72,6 +72,13 @@ tg_weights() {
 # /projects and /devbox), one per container with PROJECTS_MCP=on. Each folder is mounted into its
 # container only, never TG_STATE: every project's container can write there.
 projects_dir() { echo "$HOME/.devbox/projects/$1"; }
+# PROJECTS_MCP=on, and PROJECTS_MCP_PROJECTS empty or naming this project.
+projmcp_on() {
+  [ "$PROJECTS_MCP" = on ] || return 1
+  [ ${#PROJECTS_MCP_PROJECTS[@]} -gt 0 ] || return 0
+  local p; for p in "${PROJECTS_MCP_PROJECTS[@]}"; do [ "$(readlink -f "${p/#\~/$HOME}")" != "$(readlink -f "$PROJECT")" ] || return 0; done
+  return 1
+}
 projects_running() { command -v python3 >/dev/null && python3 -I "$DEVBOX_DIR/gh-mcp.py" ping "$(projects_dir "$1")/sock"; }
 projects_up() {  # projects_up NAME [OWN_PROJECT]
   local d root; d="$(projects_dir "$1")"; root="${PROJECTS_ROOT/#\~/$HOME}"

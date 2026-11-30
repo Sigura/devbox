@@ -458,7 +458,7 @@ inspect() {
   echo "  Network: FIREWALL=$FIREWALL${ALLOW_DOMAINS:+, ALLOW_DOMAINS=$ALLOW_DOMAINS}"
   if gh_on; then echo "  MCP from devbox: devbox-gh (GH_PR=on, pushes to $GH_PUSH_BRANCHES)"
   elif [ "$GH_PR" = on ]; then echo "  MCP from devbox: devbox-gh off: GH_PR=on, but no $(gh_lack) on the host"; fi
-  [ "$PROJECTS_MCP" != on ] || echo "  MCP from devbox: devbox-projects (PROJECTS_MCP=on: Claude lists the projects in $PROJECTS_ROOT and starts their sessions)"
+  ! projmcp_on || echo "  MCP from devbox: devbox-projects (PROJECTS_MCP=on: Claude lists the projects in $PROJECTS_ROOT and starts their sessions)"
   ! jobmcp_on || echo "  MCP from devbox: devbox-jobs (JOB_MCP=$(jobmcp_mode): Claude $([ "$(jobmcp_mode)" = on ] && echo "starts, restarts" || echo restarts) and stops devbox jobs)"
   if [ -n "$LLM_PROVIDER" ]; then
     echo "  Model: $LLM_MODEL, small: ${LLM_SMALL_MODEL:-$LLM_MODEL}${LLM_AGENTS[*]:+, agents: ${LLM_AGENTS[*]}} (LLM_PROVIDER=$LLM_PROVIDER: devbox llm shows its servers)"
@@ -630,7 +630,8 @@ up() {
   fi
   gh_up
   jobmcp_up
-  [ "$PROJECTS_MCP" != on ] || projects_up "$NAME" "$PROJECT"
+  if projmcp_on; then projects_up "$NAME" "$PROJECT"
+  elif [ "$PROJECTS_MCP" = on ]; then echo "devbox: PROJECTS_MCP=on, but PROJECTS_MCP_PROJECTS doesn't list $PROJECT, so Claude has no devbox-projects here" >&2; fi
   jobs_reap
   mkdir -p "$LIVE_DIR"
   if exists; then
@@ -675,7 +676,7 @@ up() {
   fi
   ! gh_on || a+=(-e DEVBOX_GH_SOCK="$(gh_dir "$NAME")/sock" -v "$(gh_dir "$NAME"):$(gh_dir "$NAME")")
   ! jobmcp_on || a+=(-e DEVBOX_JOBS_SOCK="$(jobmcp_dir "$NAME")/sock" -v "$(jobmcp_dir "$NAME"):$(jobmcp_dir "$NAME")")
-  [ "$PROJECTS_MCP" != on ] || a+=(-e DEVBOX_PROJECTS_SOCK="$(projects_dir "$NAME")/sock" -v "$(projects_dir "$NAME"):$(projects_dir "$NAME")")
+  ! projmcp_on || a+=(-e DEVBOX_PROJECTS_SOCK="$(projects_dir "$NAME")/sock" -v "$(projects_dir "$NAME"):$(projects_dir "$NAME")")
   agent_args
   history_args
   login_note
