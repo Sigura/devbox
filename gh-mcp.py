@@ -28,6 +28,7 @@ reads as data and pushes from the mirror; fetch sends origin's branches back the
 """
 import argparse
 import base64
+import fcntl
 import fnmatch
 import json
 import os
@@ -542,16 +543,33 @@ class Projects:
 
     def up(self, name, path, verb):
         """devbox up or restart, which may build an image for minutes: detached, its output in the project."""
-        os.makedirs(os.path.join(path, ".devbox", "logs"), exist_ok=True)
-        log = os.path.join(path, ".devbox", "logs", "projects-up.log")
-        with open(log, "w") as f:
-            p = subprocess.Popen([self.devbox, verb], cwd=path, stdin=subprocess.DEVNULL, stdout=f,
-                                 stderr=subprocess.STDOUT, start_new_session=True)
+        logs = os.path.join(path, ".devbox", "logs")
+        os.makedirs(logs, exist_ok=True)
+        log = os.path.join(logs, "projects-up.log")
+        # Held until devbox exits, by whichever devbox-projects server started it (the daemon's or a
+        # PROJECTS_MCP one): a second start or restart meanwhile would run devbox up twice.
+        lock = open(os.path.join(logs, "projects-up.lock"), "w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with open(log, "w") as f:
+                p = subprocess.Popen([self.devbox, verb], cwd=path, stdin=subprocess.DEVNULL, stdout=f,
+                                     stderr=subprocess.STDOUT, start_new_session=True)
+        except BlockingIOError:
+            lock.close()
+            raise ToolError(f"{name}: a devbox up or restart is still going there; its log: {log}")
+        except OSError:
+            lock.close()
+            raise
+
+        def release():
+            p.wait()
+            lock.close()
         try:
             code = p.wait(UP_WAIT_S)
         except subprocess.TimeoutExpired:
-            threading.Thread(target=p.wait, daemon=True).start()
+            threading.Thread(target=release, daemon=True).start()
             return f"{name}: devbox {verb} is still going after {UP_WAIT_S} s (an image build?); its log: {log}"
+        lock.close()
         with open(log) as f:
             tail = "".join(f.readlines()[-20:]).strip()
         if code != 0:

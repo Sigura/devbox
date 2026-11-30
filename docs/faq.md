@@ -207,6 +207,23 @@ in Claude lists them (and pending pairings, groups). Strangers' messages are dro
 - *`⚠️ whisper-… ran on the CPU`*: no GPU of the Telegram container had room for Whisper; the text is
   right but came slower.
 
+*`/projects` or `/devbox NAME` answers with an error.* Both work in the bot's own chat, outside
+topics, for the admin only ([telegram/README.md](../telegram/README.md#projects-from-telegram-projects-devbox-name));
+`devbox doctor` has `devbox-projects:` lines:
+- *`/projects is for the bot's admin only (TG_ADMIN)`*: the admin is `TG_ADMIN` (a user id, in
+  `~/.config/devbox/default.conf`), or the first paired account when it is empty; then `devbox tg restart`.
+- *`devbox-projects isn't running on the host`*, doctor's *`devbox-projects: not running for devbox-tg`*:
+  `devbox tg up` starts it (it needs `python3` on the host); its log is `~/.devbox/projects/devbox-tg.log`.
+- *`this daemon was started without devbox-projects`*, or `devbox tg up` says *`was made before /projects
+  or with another TG_ADMIN`*: `devbox tg restart`.
+- *`no project NAME under …`*: a project is a folder with a `.devbox.conf` at most two levels under
+  `PROJECTS_ROOT` (default `~`); hidden folders aren't looked into.
+- *`devbox up is still going after 90 s`*: it goes on (often an image build); its log is
+  `<project>/.devbox/logs/projects-up.log`. Until it ends, another start or restart of that project,
+  from Telegram or a Claude with `PROJECTS_MCP=on`, answers *`a devbox up or restart is still going there`*.
+- Claude has no devbox-projects tools: doctor says *`not running for NAME (PROJECTS_MCP=on)`* (`devbox up`
+  starts it) or *`off here: … PROJECTS_MCP_PROJECTS doesn't list`* (add the folder there, then `devbox restart`).
+
 ## Model servers
 
 *`devbox doctor`: `model big (local): no answer from its /health (http://llm-local:8080/v1)`.* doctor

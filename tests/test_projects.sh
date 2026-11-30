@@ -17,6 +17,7 @@ cat > "$T/bin/devbox" <<'STUB'
 echo "$PWD $*" >> "$STUB_UP"
 case "$1" in up) echo "devbox: started ${PWD##*/}" ;; stop) echo "devbox: stopped ${PWD##*/}" ;; restart) echo "devbox: made ${PWD##*/} again" ;; esac
 [ "${PWD##*/}" != broken ] || { echo "devbox: no image"; exit 3; }
+[ "${PWD##*/}" != slow ] || sleep 2
 STUB
 chmod +x "$T/bin/docker" "$T/bin/devbox"; export PATH="$T/bin:$PATH"
 
@@ -60,6 +61,12 @@ ocall() { SOCK="$S/own" call "$@"; }
 : > "$STUB_UP"; has "own project: no stop" "$(ocall stop_project '{"name":"alpha"}')" "ERROR: alpha is this session's own project"
 has "own project: no restart" "$(ocall restart_project '{"name":"linked"}')" "ERROR: linked is this session's own project"
 eq "own project: no devbox run" "$(cat "$STUB_UP")" ""
+mkdir -p "$R/slow"; : > "$R/slow/.devbox.conf"
+call start_project '{"name":"slow"}' > "$T/slow.out" & first=$!; sleep 0.5
+has "start: one devbox up at a time, across servers" "$(ocall restart_project '{"name":"slow"}')" "ERROR: slow: a devbox up or restart is still going there"
+wait "$first"; has "start: the first one ends" "$(cat "$T/slow.out")" "slow: started"
+eq "start: devbox ran once" "$(cat "$STUB_UP")" "$R/slow up"
+: > "$STUB_UP"; has "start: free again once it ended" "$(ocall restart_project '{"name":"slow"}')" "slow: restarted"
 kill "$own"; wait "$own" 2>/dev/null || true
 has "tools: nothing else" "$(call stop '{}')" "ERROR: unknown tool stop"
 
