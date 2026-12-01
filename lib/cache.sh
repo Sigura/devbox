@@ -20,9 +20,19 @@ offline() {
   if [ -z "${OFFLINE_NOW:-}" ]; then
     OFFLINE_NOW=1
     ! timeout 3 bash -c ': </dev/tcp/$0/$1' "${OFFLINE_PROBE%:*}" "${OFFLINE_PROBE##*:}" 2>/dev/null || OFFLINE_NOW=0
-    [ "$OFFLINE_NOW" = 0 ] || echo "devbox: no answer from $OFFLINE_PROBE: working offline, from $PACKAGE_CACHE (OFFLINE=off: don't)" >&2
+    [ "$OFFLINE_NOW" = 0 ] || echo "devbox: no answer from $OFFLINE_PROBE in 3 s: working offline, from $PACKAGE_CACHE; $(offline_fix)" >&2
   fi
   [ "$OFFLINE_NOW" = 1 ]
+}
+# Settings are sourced over devbox's defaults, so OFFLINE in the environment changes nothing: name the file.
+offline_fix() {
+  if [ "$OFFLINE" = on ]; then
+    echo "OFFLINE=on is set: OFFLINE=auto in ${GLOBAL_CONF/#$HOME/\~} or .devbox.conf once the network is back"
+    return 0
+  fi
+  local proxy=""
+  [ -z "${https_proxy:-${HTTPS_PROXY:-}}" ] || proxy=" (https_proxy is set: the probe connects directly, not through it)"
+  echo "network there after all$proxy? Put OFFLINE=off, or OFFLINE_PROBE=HOST:PORT that answers, in ${GLOBAL_CONF/#$HOME/\~}, then run the command again (devbox restart for a running container). Check: timeout 3 bash -c ': </dev/tcp/${OFFLINE_PROBE%:*}/${OFFLINE_PROBE##*:}' && echo answers"
 }
 
 # box_args' part: the folder (writable in Claude's container, which installs; read-only in jobs and
@@ -55,7 +65,7 @@ image_save() {
   cache_writable || return 0
   local f old; f="$(image_tar "$2")"
   mkdir -p "${f%/*}"
-  echo "devbox: saving $1 to $f, for a machine or a day without a network" >&2
+  echo "devbox: saving $1 to $f: a missing image then loads from it instead of rebuilding, offline too" >&2
   if docker save -o "$f.part-$$" "$1" && mv "$f.part-$$" "$f"; then
     [ -z "${3:-}" ] || for old in "$PACKAGE_CACHE"/docker/$3; do [ "$old" = "$f" ] || rm -f "$old"; done
     cache_log "image $1 saved as ${f##*/}"

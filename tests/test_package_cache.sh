@@ -75,7 +75,8 @@ has "offline: jobs too" "$(job_line)" "-e PIP_FIND_LINKS=$C/pip/wheels"
 # OFFLINE=auto: by whether the probe answers.
 conf "PACKAGE_CACHE=$C" "OFFLINE_PROBE=127.0.0.1:1"
 : > "$STUB_LOG"; out="$("$DEVBOX" up </dev/null 2>&1)" || fail "up, no answer: $out"
-has "auto: no answer, said" "$out" "no answer from 127.0.0.1:1: working offline, from $C"
+has "auto: no answer, said" "$out" "no answer from 127.0.0.1:1 in 3 s: working offline, from $C"
+has "auto: no answer, where the fix goes" "$out" "OFFLINE=off, or OFFLINE_PROBE=HOST:PORT that answers, in ~/.config/devbox/default.conf"
 has "auto: no answer, offline" "$(run_line)" "-e DEVBOX_OFFLINE=1"
 python3 -c 'import socket, sys, time
 s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(); print(s.getsockname()[1], flush=True); time.sleep(60)' > "$T/port" &

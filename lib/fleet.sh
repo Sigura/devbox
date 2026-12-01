@@ -70,7 +70,7 @@ need_image() {
         echo "devbox: warning: offline: that image was built from other files than $DEVBOX_DIR has; devbox build once the network is back" >&2
       elif [ -n "$old" ]; then
         echo "devbox: warning: offline: $IMAGE was built from older files than $DEVBOX_DIR has, and stays; devbox build once the network is back" >&2
-      else die "offline, and no image in $PACKAGE_CACHE/docker: devbox build needs the network once (OFFLINE=off to try anyway)"; fi
+      else die "offline, and no image in $PACKAGE_CACHE/docker: devbox build needs the network once; $(offline_fix)"; fi
       return 0
     fi
   fi
@@ -106,7 +106,7 @@ need_box_image() {
   BOX_IMAGE="$(box_image)"
   [ "$BOX_IMAGE" != "$IMAGE" ] && ! docker image inspect "$BOX_IMAGE" >/dev/null 2>&1 || return 0
   ! image_load "$BOX_IMAGE" || return 0
-  ! offline || die "offline, and no $BOX_IMAGE in $PACKAGE_CACHE/docker: its APT_PACKAGES or $EXTRA_DOCKERFILE need the network once (OFFLINE=off to try anyway)"
+  ! offline || die "offline, and no $BOX_IMAGE in $PACKAGE_CACHE/docker: its APT_PACKAGES or $EXTRA_DOCKERFILE need the network once; $(offline_fix)"
   local id; id="$(docker image inspect -f '{{.Id}}' "$IMAGE")"
   echo "devbox: building $BOX_IMAGE: $IMAGE + ${APT_PACKAGES[*]:-}$([ ! -s "$PROJECT/$EXTRA_DOCKERFILE" ] || echo " + $EXTRA_DOCKERFILE")" >&2
   derived_dockerfile | docker build --label devbox.derived=1 --label devbox.base="$id" --label devbox.project="$PROJECT" -t "$BOX_IMAGE" - >&2 \

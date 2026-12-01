@@ -380,7 +380,7 @@ doctor() {
   done
   if [ -n "$PACKAGE_CACHE" ]; then
     if ! cache_on; then d_note "package cache $PACKAGE_CACHE missing (PACKAGE_CACHE): containers start without it, downloads aren't kept; mkdir it, then devbox restart"
-    elif offline 2>/dev/null; then d_note "package cache: $PACKAGE_CACHE; offline now (OFFLINE=$OFFLINE): nothing is built, installs come from the cache only"
+    elif offline 2>/dev/null; then d_note "package cache: $PACKAGE_CACHE; offline now (OFFLINE=$OFFLINE): nothing is built, installs come from the cache only; $(offline_fix)"
     else d_ok "package cache: $PACKAGE_CACHE ($(cache_writable && echo writable || echo read-only)), online (devbox cache: its contents)"; fi
   fi
   [ -z "$ENV_FILE" ] || [ -f "$ENV_FILE" ] || d_fail "ENV_FILE $ENV_FILE missing: devbox up stops on it"
