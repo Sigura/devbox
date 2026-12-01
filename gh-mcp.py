@@ -17,7 +17,8 @@
 
 Each tool is a fixed git/gh command with checked arguments: pushes go only to branches matching
 --branches, never to master, main or the repo's default branch, and forced only when asked (never with --force off), with a
-lease on the remote branch as the container last fetched it; there is no merge, close or other repo.
+lease on the remote branch as the container last fetched it; delete_branch takes only such branches,
+with the same lease and none that an open PR comes from; there is no merge, close or other repo.
 
 The host never runs git in DIR: the container can write all of DIR/.git, and git takes its config
 (core.sshCommand, the remote, ...) from there, via a .git/commondir or a .git it swapped in, too.
@@ -290,6 +291,28 @@ class Project:
                 *[x for l in labels for x in ("-f", f"labels[]={l}")])
         return f"added {', '.join(labels)} to PR #{n}"
 
+    def delete_branch(self, a):
+        if "lease" not in a:
+            raise ToolError("delete_branch needs origin/BRANCH from the bridge: this container's devbox-gh-mcp is older "
+                            "than the host's devbox; ask the user to run devbox build, then devbox restart")
+        b = self.branch(a.get("branch"))
+        if not a["lease"]:
+            raise ToolError(f"no origin/{b} here: fetch first, to see what you would delete")
+        lease = sha(a["lease"], "lease")
+        repo = self.repo()
+        prs = self.gh("api", f"repos/{repo}/pulls?state=open&head={repo.split('/')[0]}:{b}", "--jq", ".[].number").split()
+        if prs:
+            raise ToolError(f"{b} is the head of open PR #{', #'.join(prs)}: deleting it would close the PR")
+        p = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "push",
+                            "--no-verify", "--porcelain", f"--force-with-lease=refs/heads/{b}:{lease}",
+                            "origin", f":refs/heads/{b}"],
+                           cwd=self.mirror, capture_output=True, text=True, timeout=300)
+        out = (p.stdout + p.stderr).strip()
+        if p.returncode != 0:
+            raise ToolError(f"deleting {b} refused or failed (when stale: the remote branch changed since your last "
+                            f"fetch; fetch and see what is new there first):\n{out[-2000:]}")
+        return f"deleted {b} on {repo}"
+
     def list_prs(self, a):
         state = a.get("state") or "open"
         if state not in ("open", "closed", "merged", "all"):
@@ -367,6 +390,10 @@ TOOLS = {
               "the branch's history rewritten"}}, []),
     "fetch": ("git fetch origin on the host (the container has no credentials): updates origin/* "
               "so you can rebase or merge on the remote branch.", {}, []),
+    "delete_branch": ("Delete a branch on GitHub that is no longer needed (merged, abandoned): only branches push may "
+                      "push to, never master, main or the default branch, not while a PR from it is open, and only "
+                      "as origin/BRANCH was at your last fetch.",
+                      {"branch": {"type": "string"}}, ["branch"]),
     "create_pr": ("Open a pull request from a pushed branch. Returns its number and URL.",
                   {"branch": BRANCH, "title": S, "body": S, "base": {"type": "string", "description": "default: the repo's default branch"},
                    "draft": B}, ["title"]),
@@ -738,6 +765,13 @@ def origin_tips():
     return local_git("for-each-ref", "--format=%(objectname)", "refs/remotes/origin/").split()
 
 
+def origin_tip(b):
+    """origin/b's commit as this repo last fetched it, the lease of a forced push or a delete; None without one."""
+    p = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{b}^{{commit}}"],
+                       capture_output=True, text=True) if isinstance(b, str) else None
+    return p.stdout.strip() if p and p.returncode == 0 else None
+
+
 def bundle_of(rev):
     """A bundle of rev's commits that origin/* don't have, base64; None when there are none."""
     if local_git("rev-list", "--count", rev, "--not", "--remotes=origin", "--").strip() == "0":
@@ -750,7 +784,7 @@ def bundle_of(rev):
 
 
 def prepare(name, a):
-    """The bridge's part of push, create_pr and fetch: what only the container's own repo knows."""
+    """The bridge's part of push, create_pr, fetch and delete_branch: what only the container's own repo knows."""
     a = dict(a)
     if name in ("push", "create_pr") and not a.get("branch"):
         a["branch"] = checked_out()
@@ -762,9 +796,9 @@ def prepare(name, a):
         if a["sha"]:
             a["bundle"] = bundle_of(f"refs/heads/{b}")
         if a["sha"] and a.get("force"):
-            p = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{b}^{{commit}}"],
-                               capture_output=True, text=True)
-            a["lease"] = p.stdout.strip() if p.returncode == 0 else None
+            a["lease"] = origin_tip(b)
+    if name == "delete_branch":
+        a["lease"] = origin_tip(a.get("branch"))
     if name == "fetch":
         a["have"] = origin_tips()
     return a
@@ -857,7 +891,7 @@ def bridge(args):
         return {"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": text}], "isError": True}}
 
     def local_call(msg):
-        """push, create_pr and fetch: filled in from the container's repo, sent on a connection of their
+        """push, create_pr, fetch and delete_branch: filled in from the container's repo, sent on a connection of their
         own, and fetch's reply applied to that repo before Claude gets it."""
         mid, p = msg.get("id"), msg.get("params") or {}
         try:
@@ -872,6 +906,12 @@ def bridge(args):
             return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": f"devbox-gh: {e}"}}
         if not isinstance(reply, dict):
             return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": "devbox-gh: no reply"}}
+        name = p.get("name")
+        if name == "delete_branch" and isinstance(reply.get("result"), dict) and not reply["result"].get("isError"):
+            try:
+                local_git("update-ref", "-d", f"refs/remotes/origin/{p['arguments']['branch']}")
+            except ToolError as e:
+                return tool_result(mid, f"deleted on GitHub, but origin/* here wasn't updated (fetch): {e}")
         extra = (reply.get("result") or {}).pop("devbox", None)
         if extra is not None and not reply["result"].get("isError"):
             try:
@@ -888,7 +928,7 @@ def bridge(args):
             mid = msg.get("id")
         except ValueError:
             continue
-        if msg.get("method") == "tools/call" and (msg.get("params") or {}).get("name") in ("push", "create_pr", "fetch"):
+        if msg.get("method") == "tools/call" and (msg.get("params") or {}).get("name") in ("push", "create_pr", "fetch", "delete_branch"):
             emit(local_call(msg))
             continue
         with lock:

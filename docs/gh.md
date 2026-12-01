@@ -17,6 +17,7 @@ devbox restart
 |---|---|
 | `push` | push a branch (default: the checked-out one); only `GH_PUSH_BRANCHES` (`feat/* fix/* claude/*`), never `master`, `main` or the default branch. `force: true` replaces the remote branch after a rebase, with `--force-with-lease` on `origin/<branch>` as the container last fetched it; `GH_FORCE_PUSH=off` (`.devbox.conf`, then `devbox restart`) turns that off |
 | `fetch` | `git fetch origin` on the host (the container can't), into the container's `origin/*`, so Claude can rebase onto the remote branch |
+| `delete_branch` | delete a branch on GitHub that is no longer needed (merged, abandoned): only `GH_PUSH_BRANCHES`, never `master`, `main` or the default branch, not while a PR from it is open, and only as `origin/<branch>` was at the container's last fetch (`--force-with-lease`) |
 | `create_pr` | open a PR from a pushed branch (draft if asked); returns its number and URL |
 | `update_pr` | change a PR's title or description (ticking checklist items, say) |
 | `comment` | comment on a PR |
@@ -26,7 +27,7 @@ devbox restart
 | `rerun_ci` | re-run the failed jobs of a PR's head-commit runs (`gh run rerun --failed`), for a failure that isn't the change's: a network flake, a runner problem |
 | `review_comments`, `reply_review_comment` | inline review comments (with ids), reviews and comments; reply to one |
 
-No merge, close, branch deletion or other repo. A typical run: Claude commits, `push`, `create_pr`
+No merge, close or other repo. A typical run: Claude commits, `push`, `create_pr`
 (number 12), then `pr_status 12` until CI ends, `ci_logs 12` when it fails, fixes (or `rerun_ci 12` when the failure is a flake), commits, `push`
 again, and `update_pr 12` with the result. With Telegram it can send you the link.
 

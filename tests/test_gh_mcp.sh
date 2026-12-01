@@ -29,6 +29,7 @@ case "$*" in
   "run view 11"*) { echo "  FAIL early test"; seq 1 300 | sed 's/^/log line /'; } ;;
   "run view"*) echo "wrong run" ;;
   "api --paginate repos/o/r/labels"*) printf 'bug\nagent-authored\n' ;;
+  "api repos/o/r/pulls?state=open&head=o:feat/open "*) echo 9 ;;
 esac
 EOF
 chmod +x "$T/bin/gh"; export PATH="$T/bin:$PATH"
@@ -59,7 +60,7 @@ for l in sys.stdin:
 out="$(mcp '{"jsonrpc":"2.0","id":1,"method":"tools/list"}')"
 has "initialize: server name" "$out" '"name": "devbox-gh"'
 eq "tools listed" "$(sed -n 2p <<<"$out" | python3 -c 'import json,sys; print(" ".join(t["name"] for t in json.load(sys.stdin)["result"]["tools"]))')" \
-  "push fetch create_pr update_pr comment add_labels list_prs pr_status ci_logs rerun_ci review_comments reply_review_comment"
+  "push fetch delete_branch create_pr update_pr comment add_labels list_prs pr_status ci_logs rerun_ci review_comments reply_review_comment"
 
 has "push: current branch" "$(call push '{}')" "pushed feat/x to o/r"
 eq "push: on origin" "$(git --git-dir="$T/origin.git" rev-parse feat/x)" "$sha"
@@ -114,6 +115,24 @@ eq "fetch: another's branch and commit" "$(git rev-parse origin/feat/theirs 2>&1
 git cat-file -e "$theirs" && ok "fetch: its objects arrive" || fail "fetch: its objects arrive"
 git rev-parse --verify -q origin/gone >/dev/null && fail "fetch: a deleted branch goes" || ok "fetch: a deleted branch goes"
 has "fetch: nothing new" "$(call fetch '{}')" "fetched o/r"
+
+# delete_branch: only push's branches, as origin/* was at the last fetch, and none with an open PR.
+git branch -q feat/del master; git branch -q feat/open master
+call push '{"branch":"feat/del"}' >/dev/null; call push '{"branch":"feat/open"}' >/dev/null
+has "delete_branch: no origin/* refused" "$(call delete_branch '{"branch":"feat/del"}')" "ERROR: no origin/feat/del here: fetch first"
+call fetch '{}' >/dev/null
+has "delete_branch: master refused" "$(call delete_branch '{"branch":"master"}')" "ERROR: master is protected"
+has "delete_branch: main refused" "$(call delete_branch '{"branch":"main"}')" "ERROR: main is protected"
+has "delete_branch: other patterns refused" "$(call delete_branch '{"branch":"other"}')" "ERROR: other doesn't match the branches"
+has "delete_branch: an open PR's head refused" "$(call delete_branch '{"branch":"feat/open"}')" "ERROR: feat/open is the head of open PR #9"
+git --git-dir="$T/origin.git" rev-parse -q --verify feat/open >/dev/null && ok "delete_branch: open PR's branch stays" || fail "delete_branch: open PR's branch stays"
+git update-ref refs/remotes/origin/feat/del "$sha"
+has "delete_branch: a stale origin/* refused" "$(call delete_branch '{"branch":"feat/del"}')" "ERROR: deleting feat/del refused or failed"
+git --git-dir="$T/origin.git" rev-parse -q --verify feat/del >/dev/null && ok "delete_branch: stale, stays" || fail "delete_branch: stale, stays"
+git update-ref refs/remotes/origin/feat/del "$(git rev-parse master)"
+has "delete_branch" "$(call delete_branch '{"branch":"feat/del"}')" "deleted feat/del on o/r"
+git --git-dir="$T/origin.git" rev-parse -q --verify feat/del >/dev/null && fail "delete_branch: gone on origin" || ok "delete_branch: gone on origin"
+git rev-parse -q --verify origin/feat/del >/dev/null && fail "delete_branch: origin/* updated" || ok "delete_branch: origin/* updated"
 
 : > "$GH_LOG"
 out="$(call create_pr '{"branch":"feat/z","title":"T","body":"line1\nline2"}')"
