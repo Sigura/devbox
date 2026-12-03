@@ -128,7 +128,7 @@
 #                                                   https with the host's gh login; then restarts this project's
 #                                                   running container (--continue)
 #   devbox [-s NAME] restart [SETUP OPTS]           recreate (picks up config/mount changes) + --continue
-#   devbox [-s NAME] mount SRC [rw]                 live-mount SRC at /mnt/devbox/<name> (needs sudo)
+#   devbox [-s NAME] mount SRC [rw]                 live-mount SRC at its own path (needs sudo)
 #   devbox [-s NAME] umount NAME
 #   devbox [-s NAME] stop                           stop, keep the container (`up` starts it again)
 #   devbox [-s NAME] down                           stop and remove (history stays in ~/.claude)
@@ -812,18 +812,34 @@ case "$cmd" in
   mount)
     val mount "${1:-}" "a folder: devbox mount SRC [rw]"; [ -d "$1" ] || die "mount: $1 is not a folder"
     mode="${2:-ro}"; case "$mode" in ro|rw) ;; *) die "mount SRC [rw|ro]: not '$mode'" ;; esac
-    src="$(readlink -f "$1")"; dst="$LIVE_DIR/$(basename "$src")"
-    ! mountpoint -q "$dst" 2>/dev/null || die "mount: /mnt/devbox/$(basename "$src") is mounted already (devbox umount $(basename "$src"))"
-    # A bind mount on the host needs root; the container has no capabilities to do it itself.
+    src="$(readlink -f "$1")"; base="$(basename "$src")"; dst="$LIVE_DIR/$base"
+    ! mountpoint -q "$dst" 2>/dev/null || die "mount: /mnt/devbox/$base is mounted already (devbox umount $base)"
+    pid="$(docker inspect -f '{{.State.Pid}}' "$NAME" 2>/dev/null)" || pid=0
+    # A bind mount on the host needs root; the container has no capabilities to do it itself. The
+    # bind shows up at /mnt/devbox (rslave); nsenter binds that again at SRC in the container's own
+    # mount namespace, so its path is the host's, unless something is there already (exit 3).
     echo "devbox: bind-mounting $src into $NAME needs root on this machine: sudo mount --bind ($mode)" >&2
     mkdir -p "$dst"
-    sudo sh -c 'mount --bind "$1" "$2" && { [ "$3" = rw ] || mount -o remount,bind,ro "$2"; }' sh "$src" "$dst" "$mode" \
-      || { rmdir "$dst" 2>/dev/null; die "mount: sudo mount --bind $src failed (output above)"; }
-    echo "devbox: $src -> /mnt/devbox/$(basename "$src") ($mode); permanent: add it to .devbox.conf" ;;
+    rc=0; sudo sh -c 'mount --bind "$1" "$2" && { [ "$3" = rw ] || mount -o remount,bind,ro "$2"; } || exit 1; [ "$4" -gt 0 ] || exit 0; nsenter -t "$4" -m -- sh -c "$6" sh "$1" "/mnt/devbox/$5" "$3" || { [ $? = 3 ] && exit 3; exit 4; }' \
+      sh "$src" "$dst" "$mode" "$pid" "$base" \
+      '[ ! -e "$1" ] || [ -z "$(ls -A "$1")" ] || exit 3; mkdir -p "$1" && mount --bind "$2" "$1" && { [ "$3" = rw ] || mount -o remount,bind,ro "$1"; }' || rc=$?
+    case $rc in
+      0) if [ "$pid" -gt 0 ]; then echo "$pid $src" > "$LIVE_DIR/.$base.path"; inside="$src"
+         else inside="/mnt/devbox/$base"; echo "devbox: $NAME isn't running: it sees $src at /mnt/devbox/$base" >&2; fi ;;
+      3) inside="/mnt/devbox/$base"; echo "devbox: $src isn't empty inside $NAME, so it stays there as it is" >&2 ;;
+      4) inside="/mnt/devbox/$base"; echo "devbox: binding it at $src inside $NAME failed (output above)" >&2 ;;
+      *) rmdir "$dst" 2>/dev/null; die "mount: sudo mount --bind $src failed (output above)" ;;
+    esac
+    echo "devbox: $src -> $inside ($mode); permanent: add it to .devbox.conf" ;;
   umount)  val umount "${1:-}" "a name under /mnt/devbox: devbox umount NAME"
            mountpoint -q "$LIVE_DIR/$1" 2>/dev/null || die "umount: nothing mounted at /mnt/devbox/$1 (ls $LIVE_DIR)"
+           pid="$(docker inspect -f '{{.State.Pid}}' "$NAME" 2>/dev/null)" || pid=0
+           inside=""; [ ! -f "$LIVE_DIR/.$1.path" ] || read -r was inside < "$LIVE_DIR/.$1.path"
+           # Another pid: the container was recreated, its bind at that path went with it (and one there now is someone else's).
+           [ "${was:-}" = "$pid" ] || inside=""
            echo "devbox: unmounting needs root on this machine: sudo umount" >&2
-           sudo umount "$LIVE_DIR/$1" && rmdir "$LIVE_DIR/$1" ;;
+           sudo sh -c '[ -z "$2" ] || [ "$3" -le 0 ] || nsenter -t "$3" -m -- sh -c '"'"'! mountpoint -q "$1" || umount "$1"'"'"' sh "$2" || exit 1
+             umount "$1"' sh "$LIVE_DIR/$1" "$inside" "$pid" && rmdir "$LIVE_DIR/$1" && rm -f "$LIVE_DIR/.$1.path" ;;
   config)
     # shellcheck disable=SC2090  # names, not expansions
     declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT GPUS FIREWALL TG_BOT TG_DAEMON TG_NAME CLAUDE_RULES CLAUDE_HOME \

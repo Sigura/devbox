@@ -90,7 +90,7 @@ Install: see the [README](../README.md#quick-start).
 ### 3.3 Changing mounts/links while the container runs
 Docker can't add mounts to a running container. Two options:
 - **Planned mounts**: edit `.devbox.conf` on the host, then `devbox restart` (`devbox up` says so when the settings changed since the container was made). The container is recreated and claude starts with `--continue`, so the conversation is kept (it lives in `~/.claude`) and you lose ~5 s. This is the normal path.
-- **Ad-hoc mounts**: `devbox mount /mnt/other/dataset`. On the host it `sudo mount --bind`s into `~/.devbox/mounts/<container>/`, which is mounted with `rslave` propagation, so it appears live at `/mnt/devbox/dataset` (ro by default). The catch: it's not at the original path, so absolute symlinks into it won't resolve. Use `devbox umount dataset` to remove it.
+- **Ad-hoc mounts**: `devbox mount /mnt/other/dataset`. On the host it `sudo mount --bind`s into `~/.devbox/mounts/<container>/`, which is mounted with `rslave` propagation, so it appears live at `/mnt/devbox/dataset` (ro by default). In the same sudo call, `nsenter` into the container's mount namespace binds that again at the original path (`/mnt/other/dataset`), so paths and absolute symlinks are the host's. It skips that step, and says so, when the path isn't empty inside the container (something is there already) or the container isn't running; the bind at the original path is gone after `devbox restart`, `/mnt/devbox/dataset` stays. Use `devbox umount dataset` to remove both.
 - **Symlinks**: point them only at paths that are mounted at the same path. A symlink to an unmounted path is dangling inside, and that's the intended isolation.
 
 ### 3.4 Managing sessions and containers

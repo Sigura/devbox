@@ -17,7 +17,7 @@ case "$1" in
                       else echo "${STUB_CTX_HOST:-unix:///var/run/docker.sock}"; fi ;;
              show) echo anton ;;
            esac ;;
-  inspect) case "$*" in *devbox.project*) echo /elsewhere ;; *) exit 1 ;; esac ;;
+  inspect) case "$*" in *devbox.project*) echo /elsewhere ;; *State.Pid*) [ -n "${STUB_PID:-}" ] || exit 1; echo "$STUB_PID" ;; *) exit 1 ;; esac ;;
   ps) case "$*" in
         *devbox.job=1*status=exited*) echo old-job-20261030-101500 ;;
         *status=exited*)              echo sleepy ;;
@@ -87,7 +87,35 @@ out="$("$DEVBOX" mount "$T/data" 2>&1)" && fail "mount: sudo refused exits non-z
 has "mount: sudo refused" "$out" "sudo mount --bind $T/data failed"
 [ ! -d "$HOME/.devbox/mounts/proj/data" ] && ok "mount: refused leaves no dir" || fail "mount: refused leaves no dir"
 has "umount: nothing there" "$("$DEVBOX" umount data 2>&1 || true)" "nothing mounted at /mnt/devbox/data"
-rm "$T/bin/sudo"
+# mount in a running container: the sudo script runs (mount, nsenter, mountpoint stubbed: logged, not done),
+# and binds /mnt/devbox/<name> again at the folder's own path in the container's namespace.
+printf '#!/bin/sh\n"$@"\n' > "$T/bin/sudo"
+printf '#!/bin/sh\necho "mount $*" >> "$STUB_LOG"\n' > "$T/bin/mount"
+printf '#!/bin/sh\necho "umount $*" >> "$STUB_LOG"\n' > "$T/bin/umount"
+printf '#!/bin/sh\necho "nsenter $1 $2 $3" >> "$STUB_LOG"; shift 4; exec "$@"\n' > "$T/bin/nsenter"
+printf '#!/bin/sh\n[ -n "${STUB_MOUNTED:-}" ] && [ "$2" = "%s" ]\n' "$HOME/.devbox/mounts/proj/data" > "$T/bin/mountpoint"
+chmod +x "$T/bin/sudo" "$T/bin/mount" "$T/bin/umount" "$T/bin/nsenter" "$T/bin/mountpoint"
+export STUB_PID=4242; : > "$STUB_LOG"; rm -rf "$HOME/.devbox/mounts/proj/data"
+out="$("$DEVBOX" mount "$T/data" 2>&1 || true)"
+has "mount: at its own path" "$out" "$T/data -> $T/data (ro)"
+has "mount: in the container's namespace" "$(cat "$STUB_LOG")" "nsenter -t 4242 -m"
+has "mount: binds /mnt/devbox again" "$(cat "$STUB_LOG")" "mount --bind /mnt/devbox/data $T/data"
+has "mount: read-only inside too" "$(cat "$STUB_LOG")" "mount -o remount,bind,ro $T/data"
+: > "$STUB_LOG"; STUB_MOUNTED=1 "$DEVBOX" umount data >/dev/null 2>&1 || true
+has "umount: the bind at its path first" "$(cat "$STUB_LOG")" "nsenter -t 4242 -m"
+[ ! -e "$HOME/.devbox/mounts/proj/.data.path" ] && ok "umount: forgets the path" || fail "umount: forgets the path"
+echo "1111 $T/data" > "$HOME/.devbox/mounts/proj/.data.path"; mkdir -p "$HOME/.devbox/mounts/proj/data"; : > "$STUB_LOG"
+STUB_MOUNTED=1 "$DEVBOX" umount data >/dev/null 2>&1 || true
+eq "umount: recreated container's mounts untouched" "$(grep -c nsenter "$STUB_LOG")" 0
+touch "$T/data/x"; rm -rf "$HOME/.devbox/mounts/proj/data"; : > "$STUB_LOG"
+out="$("$DEVBOX" mount "$T/data" 2>&1 || true)"
+has "mount: taken path stays" "$out" "isn't empty inside proj, so it stays there as it is"
+has "mount: then at /mnt/devbox" "$out" "$T/data -> /mnt/devbox/data (ro)"
+eq "mount: nothing bound over it" "$(grep -c "bind /mnt/devbox" "$STUB_LOG")" 0
+printf '#!/bin/sh\necho "nsenter: cannot open /proc/4242/ns/mnt" >&2; exit 1\n' > "$T/bin/nsenter"; rm -rf "$HOME/.devbox/mounts/proj/data"
+out="$("$DEVBOX" mount "$T/data" 2>&1)" && ok "mount: failing inside keeps the host bind" || fail "mount: failing inside keeps the host bind"
+has "mount: says the inside step failed" "$out" "binding it at $T/data inside proj failed"
+rm "$T/bin/sudo" "$T/bin/mount" "$T/bin/umount" "$T/bin/nsenter" "$T/bin/mountpoint" "$T/data/x"; unset STUB_PID
 
 # stop/down with a name: refused, so this folder's container isn't stopped in the other's place.
 : > "$STUB_LOG"
