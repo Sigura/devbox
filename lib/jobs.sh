@@ -296,11 +296,11 @@ jobs_prune() {
 # A detached host process per container (gh-mcp.py serve-jobs) runs `devbox jobs` and `devbox job
 # logs|stop|restart` (JOB_MCP=on: also `devbox job -- CMD`) in the project folder; the container gets
 # its socket's folder, and Claude an MCP server (devbox-gh-mcp bridge) that relays to it.
-# auto: restart, but off with SAMPLES_ANONYMIZE: there a job reads data Claude must not see, and a
-# restarted job runs the project's code as Claude last left it.
+# auto: on, but off with SAMPLES_ANONYMIZE: there a job reads data Claude must not see, and a
+# job runs the project's code as Claude last left it.
 jobmcp_mode() {
   case "$JOB_MCP" in
-    auto) if [ -n "$SAMPLES_ANONYMIZE" ]; then echo off; else echo restart; fi ;;
+    auto) if [ -n "$SAMPLES_ANONYMIZE" ]; then echo off; else echo on; fi ;;
     *)    echo "$JOB_MCP" ;;
   esac
 }

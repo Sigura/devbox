@@ -461,7 +461,8 @@ class Jobs:
         self.instructions = (f"devbox jobs of {path}: full runs in their own containers on the host. "
                              + ("Start, restart" if mode == "on" else "Restart")
                              + " and stop them with these tools when the user asks for it"
-                             + ("." if mode == "on" else "; a new command is the user's to start: devbox job -- CMD.")
+                             + ("." if mode == "on" else "; a new command is the user's to start: devbox job -- CMD (when you hand it over, "
+                                                           "add that JOB_MCP=on in .devbox.conf and devbox restart let you start it).")
                              + " The serve_ tools do the same for its services (devbox serve): list, logs, stop and "
                              "restart; a new or a stopped one is the user's to start.")
 

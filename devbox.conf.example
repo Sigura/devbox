@@ -55,8 +55,8 @@ ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com
 #                               # (then devbox tg setup: new token; it offers your existing pairing)
 # TG_DAEMON=off                 # don't start the Telegram daemon container (default: auto)
 # JOB_NOTIFY=off                # no Telegram message when a devbox job ends (default: auto, if Telegram is set up)
-# JOB_MCP=on                    # Claude may also start devbox jobs (default: auto = list, logs, stop and restart
-#                               # them and the services; off with SAMPLES_ANONYMIZE). off: no job tools; devbox restart applies it
+# JOB_MCP=restart               # Claude may list, log, stop and restart devbox jobs and services, not start one (default: auto =
+#                               # on, which also starts them; off with SAMPLES_ANONYMIZE). off: no job tools; devbox restart applies it
 # PROJECTS_MCP=on               # Claude may list your projects and start, restart or stop their sessions (devbox-projects, docs/jobs.md;
 #                               # default: off). devbox restart applies it
 # PROJECTS_MCP_PROJECTS=(~/telegram-bot)   # machine-wide: only these projects may have PROJECTS_MCP=on

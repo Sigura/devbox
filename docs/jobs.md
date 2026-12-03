@@ -50,22 +50,23 @@ the project folder:
 | `restart` | `list`, `logs`, `stop`, `restart`: the jobs you started, their command and GPUs again |
 | `on` | also `start`: a new command as a job, optionally with `gpus` |
 | `off` | none |
-| `auto` (default) | `restart`; `off` when `SAMPLES_ANONYMIZE` is set |
+| `auto` (default) | `on`; `off` when `SAMPLES_ANONYMIZE` is set |
 
 Unless `JOB_MCP` is `off`, it also has `serve_list`, `serve_logs`, `serve_stop` and `serve_restart`
 for the project's [services](#services): `serve_restart` is `devbox serve restart NAME`, and a new
 or a stopped service stays yours to start.
 
-So after a change Claude restarts the bot, the service or the run itself when you ask, instead of
-handing you the command. `devbox restart` applies a changed setting; the server's log is
+So after a change Claude starts or restarts the bot, the service or the run itself when you ask, instead of
+handing you the command. Without the tools, Claude hands you the command and names `JOB_MCP` as the way
+to let it do that next time. `devbox restart` applies a changed setting; the server's log is
 `.devbox/logs/jobs-mcp.log`, and `devbox doctor` says whether it runs.
 
 **What remains.** A job sees what Claude's container may not: the full data when the samples are
-anonymised, writable `RW_MOUNTS`. `restart` is not a wall in front of that: the restarted job runs
+anonymised, writable `RW_MOUNTS`. `restart` is not a wall in front of that either: the restarted job runs
 the project's code as Claude last left it (and its command is kept in the project, which Claude
 can write), and its log is Claude's to read. Hence `off` with `SAMPLES_ANONYMIZE`; set
-`JOB_MCP=off` yourself wherever a job reads data that must not reach the API, and `on` only where
-Claude may run anything on what the job mounts.
+`JOB_MCP=off` yourself wherever a job reads data that must not reach the API, and `restart` where
+Claude should not start new commands on what the job mounts.
 
 ## Projects from Claude (`PROJECTS_MCP`)
 `PROJECTS_MCP=on` gives Claude **devbox-projects** (the same script and bridge, on a socket of its

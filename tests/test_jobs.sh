@@ -334,15 +334,19 @@ has "mcp on: gpus checked" "$(call start '{"command":["true"],"gpus":"--rm"}')" 
 rm "$T/s/sock"; for _ in $(seq 40); do kill -0 "$jsrv" 2>/dev/null || break; sleep 0.1; done
 ! kill -0 "$jsrv" 2>/dev/null && ok "mcp: the server ends with its socket" || fail "mcp: the server ends with its socket"
 
-# JOB_MCP in up: restart by default, off with SAMPLES_ANONYMIZE or JOB_MCP=off.
+# JOB_MCP in up: on by default, off with SAMPLES_ANONYMIZE or JOB_MCP=off.
 d="$HOME/.devbox/jobs/proj"
 : > "$STUB_LOG"; "$DEVBOX" up >/dev/null 2>&1 || fail "up"
 has "up: socket for Claude" "$(grep -- '--name proj ' "$STUB_LOG")" "DEVBOX_JOBS_SOCK=$d/sock -v $d:$d "
 python3 -I "$GHMCP" ping "$d/sock" && ok "up: server running" || fail "up: server running"
-has "up: restart mode" "$(pgrep -af -- "--sock $d/sock" | grep -v bash)" "--mode restart"
+has "up: on by default" "$(pgrep -af -- "--sock $d/sock" | grep -v bash)" "--mode on"
 pid="$(cat "$d/pid")"; "$DEVBOX" down >/dev/null 2>&1
 for _ in $(seq 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
 ! kill -0 "$pid" 2>/dev/null && [ ! -e "$d" ] && ok "down: server stopped" || fail "down: server stopped"
+echo "SAMPLES_ANONYMIZE='cp \"\$1\" \"\$2\"'" >> .devbox.conf
+: > "$STUB_LOG"; "$DEVBOX" up >/dev/null 2>&1 || fail "up, SAMPLES_ANONYMIZE"
+eq "SAMPLES_ANONYMIZE: no socket by default" "$(grep -c DEVBOX_JOBS_SOCK "$STUB_LOG" || true)" 0
+"$DEVBOX" down >/dev/null 2>&1; sed -i '/^SAMPLES_ANONYMIZE=/d' .devbox.conf
 echo 'JOB_MCP=off' >> .devbox.conf
 : > "$STUB_LOG"; "$DEVBOX" up >/dev/null 2>&1 || fail "up, JOB_MCP=off"
 eq "JOB_MCP=off: no socket" "$(grep -c DEVBOX_JOBS_SOCK "$STUB_LOG" || true)" 0
