@@ -26,7 +26,8 @@ case "$1" in
       *devbox.serve.cmd*)     cat "$f.cmd" ;;
     esac ;;
   run) n="$(sed -n 's/.*--name \([^ ]*\) .*--label devbox.serve=1.*/\1/p' <<<"$*")"
-       [ -z "$n" ] || { echo running > "$STUB_ST/$n"; echo "127.0.0.1:8000:8000" > "$STUB_ST/$n.ports"; echo "srv" > "$STUB_ST/$n.cmd"; } ;;
+       [ -z "$n" ] || { echo running > "$STUB_ST/$n"; echo "127.0.0.1:8000:8000" > "$STUB_ST/$n.ports"; echo "srv" > "$STUB_ST/$n.cmd"
+                        printf '%s' "${*: -1}" > "$STUB_ST/$n.script"; } ;;
   stop) echo exited > "$f" ;;
   rm) rm -f "$STUB_ST/$last"* ;;
   logs) [ "${2:-}" != -f ] || { trap '' INT; exec sleep 30; } ;;   # a CLI that doesn't exit on Ctrl+C
@@ -92,6 +93,29 @@ has "llm: the provider's ports let through" "$(run_line)" "-e DEVBOX_LLM_ALLOW=1
 has "llm: unknown provider" "$("$DEVBOX" serve r2 --llm nope -- srv 2>&1 || true)" "no $HOME/.config/devbox/llm/nope.conf"
 printf "GPUS=none\nROLE=none\n" > .devbox.conf
 has "shared: needs a port" "$("$DEVBOX" serve llm2 --shared -- srv 2>&1 || true)" "which port"
+
+# A command that exits 0 is finished: marked, not run again, shown by ls, replaced by serve; a failed one isn't.
+L="$P/.devbox/logs/proj-serve-eval1.log" F="$P/.devbox/logs/proj-serve-eval1.finished"
+"$DEVBOX" serve eval1 -- echo the-output >/dev/null 2>&1 || fail "serve eval1"
+rc=0; timeout 5 bash -c "$(cat "$T/st/proj-serve-eval1.script")" >/dev/null || rc=$?; eq "finished: the container idles" "$rc" 124
+has "finished: its output" "$(cat "$L")" "the-output"
+has "finished: said in the log" "$(tail -1 "$L")" " finished"
+[ -e "$F" ] && ok "finished: marked" || fail "finished: marked"
+n="$(wc -l < "$L")"; timeout 1 bash -c "$(cat "$T/st/proj-serve-eval1.script")" >/dev/null || [ $? = 124 ]
+eq "finished: not run again after a reboot" "$(wc -l < "$L")" "$n"
+has "ls: finished" "$("$DEVBOX" serve ls 2>&1)" "eval1            finished"
+: > "$STUB_LOG"; "$DEVBOX" serve eval1 -- echo again >/dev/null 2>&1 || fail "serve over a finished one"
+has "finished: serve replaces it" "$(cat "$STUB_LOG")" "docker rm -f proj-serve-eval1"
+[ ! -e "$F" ] && ok "finished: serve clears the mark" || fail "finished: serve clears the mark"
+touch "$F"; "$DEVBOX" serve restart eval1 >/dev/null 2>&1
+[ ! -e "$F" ] && ok "finished: restart clears the mark" || fail "finished: restart clears the mark"
+touch "$F"; "$DEVBOX" serve stop eval1 >/dev/null 2>&1
+[ ! -e "$F" ] && ok "finished: stop clears the mark" || fail "finished: stop clears the mark"
+"$DEVBOX" serve bad -- false >/dev/null 2>&1 || fail "serve bad"
+rc=0; timeout 5 bash -c "$(cat "$T/st/proj-serve-bad.script")" || rc=$?; eq "failed: exits for Docker to restart" "$rc" 1
+[ ! -e "$P/.devbox/logs/proj-serve-bad.finished" ] && ok "failed: not marked" || fail "failed: not marked"
+has "ls: a failed one still running" "$("$DEVBOX" serve ls 2>&1)" "bad              running"
+"$DEVBOX" serve stop bad >/dev/null 2>&1
 
 # A stopped one is replaced, not refused.
 echo exited > "$T/st/proj-serve-legacy"

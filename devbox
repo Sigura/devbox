@@ -100,7 +100,8 @@
 #                                                   A job's container goes when it ends; it posts to Telegram
 #   devbox serve NAME [--port N]... [--shared] [--llm NAME] [--gpus G] -- CMD...   a long-running service in its own container
 #                                                   (like a job), ports on localhost, restarted by Docker until
-#                                                   stopped (also after a reboot); no Telegram notice.
+#                                                   stopped (also after a reboot); no Telegram notice. A command
+#                                                   that exits 0 is finished (serve ls): not run again.
 #                                                   --shared: its ports also answer other containers of this
 #                                                   machine, at llm-local (a model server: docs/opencode.md).
 #                                                   --llm NAME: it reaches that provider's servers at llm-local

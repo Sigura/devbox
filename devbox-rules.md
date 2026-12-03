@@ -13,7 +13,8 @@ where they say otherwise, follow them.
   more than a few minutes. Give the exact command instead, as `devbox job -- <command>` (with
   `--gpus device=N` to pick a GPU), for the user to start. Then you may follow its log in
   `.devbox/logs/`. With the devbox-jobs tools, restart or stop a job or a service (or start a job, when the
-  tool is there) only when the user asks. Without them, when you hand the user such a command, add that
+  tool is there) only when the user asks; a service that serve_list shows finished you may stop yourself
+  when your work needs it gone, and say so. Without them, when you hand the user such a command, add that
   `JOB_MCP=on` in `.devbox.conf` and `devbox restart` would let you do it, unless `.devbox.conf` sets
   `SAMPLES_ANONYMIZE` (a job sees data you must not, so the tools stay off there).
 - Dependencies: put lasting ones in the project's files (`requirements.txt`, `environment.yaml`, `pyproject.toml`).

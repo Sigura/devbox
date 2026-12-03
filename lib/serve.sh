@@ -1,8 +1,11 @@
 # shellcheck shell=bash
 # Long-running services (devbox serve): a named container per service, like a job but with ports,
 # restarted by Docker until `serve stop` (also after a reboot), and no Telegram notice. Sourced by devbox.
+# A command that exits 0 is finished: a .finished mark beside its log keeps it from running again
+# (its container idles, so serve ls shows it), until serve or serve restart clears the mark.
 
 serve_name() { echo "$NAME-serve-$1"; }
+serve_fin() { echo "$PROJECT/.devbox/logs/$1.finished"; }
 serve_names() { docker ps -a --filter label=devbox.serve=1 --filter "label=devbox.project=$PROJECT" --format '{{.Names}}' | sort; }
 
 serve() {
@@ -42,15 +45,15 @@ serve() {
     gpus="$(gpus_value "serve: --gpus" "$gpus")" || exit 1
     GPUS="$gpus"
   fi
-  local sname log; sname="$(serve_name "$svc")"; log="$PROJECT/.devbox/logs/$sname.log"
+  local sname log fin; sname="$(serve_name "$svc")"; log="$PROJECT/.devbox/logs/$sname.log"; fin="$(serve_fin "$sname")"
   if docker inspect "$sname" >/dev/null 2>&1; then
-    [ "$(docker inspect -f '{{.State.Running}}' "$sname")" != true ] \
+    [ "$(docker inspect -f '{{.State.Running}}' "$sname")" != true ] || [ -e "$fin" ] \
       || die "$svc is already running (devbox serve stop $svc, then serve it again)"
     docker rm -f "$sname" >/dev/null
   fi
   need_image; need_box_image
   conda_need
-  mkdir -p "$(dirname "$log")"
+  mkdir -p "$(dirname "$log")"; rm -f "$fin"
   local a=(run -d --name "$sname" --hostname "$sname" --restart unless-stopped --label devbox.serve=1
     --label devbox.serve.name="$svc" --label devbox.serve.cmd="$*" --label devbox.serve.ports="${ports[*]}")
   box_args job "$sname"
@@ -58,7 +61,10 @@ serve() {
   # --llm: a service in front of the model servers (a router) reaches them at llm-local, as OpenCode does.
   [ -z "$llm" ] || { llm_servers; llm_allow; }
   # Each (re)start appends to the log under a marker line, so Docker's restarts show in it.
-  run_box "$sname" "${a[@]}" "$BOX_IMAGE" bash -lc "set -o pipefail; echo \"--- \$(date -Is) started\" >> $(printf '%q' "$log"); $(printf '%q ' "$@") 2>&1 | tee -a $(printf '%q' "$log")"
+  local ql qf; ql="$(printf '%q' "$log")"; qf="$(printf '%q' "$fin")"
+  run_box "$sname" "${a[@]}" "$BOX_IMAGE" bash -lc "set -o pipefail; [ ! -e $qf ] || exec sleep infinity; \
+echo \"--- \$(date -Is) started\" >> $ql; $(printf '%q ' "$@") 2>&1 | tee -a $ql \
+&& { echo \"--- \$(date -Is) finished\" >> $ql; touch $qf; exec sleep infinity; }"
   echo "devbox: $svc started as $sname${ports[*]:+ on ${ports[*]}}${gpus:+ (GPUs $GPUS)}, log: $log (devbox serve logs -f $svc)"
 }
 
@@ -75,6 +81,7 @@ serve_ls() {
   printf '%-16s %-11s %-8s %-24s %s\n' SERVICE STATE RESTARTS PORTS COMMAND
   for s in $all; do
     read -r state restarts < <(docker inspect -f '{{.State.Status}} {{.RestartCount}}' "$s")
+    [ "$state" != running ] || [ ! -e "$(serve_fin "$s")" ] || state=finished
     ports="$(label "$s" devbox.serve.ports)"; [ "$ports" != "<no value>" ] || ports=""
     printf '%-16s %-11s %-8s %-24s %s\n' "$(label "$s" devbox.serve.name)" "$state" "$restarts" "${ports:--}" "$(label "$s" devbox.serve.cmd)"
   done
@@ -99,7 +106,7 @@ serve_logs() {
 serve_restart() {
   local s; s="$(serve_find "${1:-}" restart)"
   docker inspect "$s" >/dev/null 2>&1 || die "$1 was stopped and removed: serve it again (devbox serve $1 [--port N]... -- CMD...)"
-  docker restart -t 30 "$s" >/dev/null
+  rm -f "$(serve_fin "$s")"; docker restart -t 30 "$s" >/dev/null
   echo "devbox: restarted $1 (devbox serve logs -f $1)"
 }
 
@@ -108,6 +115,6 @@ serve_stop() {
   docker inspect "$s" >/dev/null 2>&1 || { echo "devbox: $1 is not running"; return 0; }
   docker stop -t 30 "$s" >/dev/null
   docker rm "$s" >/dev/null
-  rm -f "$PROXY_DIR/clients/$s"
+  rm -f "$PROXY_DIR/clients/$s" "$(serve_fin "$s")"
   echo "devbox: stopped $1 (log kept: .devbox/logs/$s.log)"
 }

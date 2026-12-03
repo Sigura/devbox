@@ -100,8 +100,10 @@ anonymised:
 ## Services
 `devbox serve NAME -- CMD` runs a server the way `devbox job` runs a job: its own container
 `<project>-serve-NAME`, with the same image, env (read-only), mounts, GPUs, firewall and secrets, and
-no Claude. Unlike a job, it can forward ports, Docker restarts it when it exits (also after a reboot,
-`--restart unless-stopped`) until you stop it, and it sends no Telegram notice.
+no Claude. Unlike a job, it can forward ports, Docker restarts it when it fails (also after a reboot,
+`--restart unless-stopped`) until you stop it, and it sends no Telegram notice. A command that exits 0
+is finished: `serve ls` shows it so, its container idles and doesn't run it again, and Claude may stop
+it without asking when its work needs it gone.
 ```bash
 devbox serve legacy --port 8000 -- ./scripts/start.sh legacy-server
 devbox serve                       # service, state, restarts, ports, command
@@ -111,7 +113,7 @@ devbox serve stop legacy           # stops and removes the container; the log st
 ```
 - `--port N` forwards `127.0.0.1:N` to the same port in the container, so the server has to listen
   on `0.0.0.0` there. A port in Claude's `PORTS` can't also be a service's: Docker refuses the second.
-- Starting a name that is already running fails; stop it first. A stopped one is replaced.
+- Starting a name that is already running fails; stop it first. A stopped or finished one is replaced.
 - `restart` keeps the container, so a changed setting, image or port needs `serve stop` and `serve` again.
 - The firewall applies as for jobs: hosts the server talks to (a database, an API) go into
   `ALLOW_DOMAINS` or `devbox net allow HOST`, which also reaches running services in proxy mode.

@@ -437,12 +437,14 @@ JOB_TOOLS = {
 SERVE_NAME = {"type": "string", "description": "the service's name, as serve_list shows"}
 SERVE_TOOLS = {
     "serve_list": ("The project's devbox services (long-running servers in their own containers on the host): "
-                   "state, restarts, ports, command.", {}, []),
+                   "state, restarts, ports, command. State finished: its command exited 0 and won't run again.",
+                   {}, []),
     "serve_logs": ("The last lines of a service's log (the whole file is in the project: "
                    ".devbox/logs/<project>-serve-<name>.log).",
                    {"name": SERVE_NAME, "lines": {"type": "integer", "description": "default 100, at most 2000"}}, ["name"]),
     "serve_stop": ("Stop a service and remove its container (SIGTERM, SIGKILL after 30 s); the log stays. Starting it "
-                   "again is the user's: devbox serve NAME ... -- CMD. Only when the user asked for it.",
+                   "again is the user's: devbox serve NAME ... -- CMD. Only when the user asked for it, or when serve_list "
+                   "shows it finished and your work needs it gone: then stop it yourself and say so.",
                    {"name": SERVE_NAME}, ["name"]),
     "serve_restart": ("Restart a service in its container: the same command, ports and GPUs, with the project's files "
                       "as they are now. Only when the user asked for the restart.", {"name": SERVE_NAME}, ["name"]),
@@ -464,7 +466,8 @@ class Jobs:
                              + ("." if mode == "on" else "; a new command is the user's to start: devbox job -- CMD (when you hand it over, "
                                                            "add that JOB_MCP=on in .devbox.conf and devbox restart let you start it).")
                              + " The serve_ tools do the same for its services (devbox serve): list, logs, stop and "
-                             "restart; a new or a stopped one is the user's to start.")
+                             "restart; a new or a stopped one is the user's to start, and a finished one "
+                             "(serve_list) you may stop yourself.")
 
     def devbox(self, *args):
         return run([*self.cmd, *args], self.path, timeout=300)
