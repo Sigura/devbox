@@ -102,8 +102,16 @@ TS
   wait_for '[ -s "$F/port" ]' || fail "fake API starts"
   TG_API_BASE="http://127.0.0.1:$(cat "$F/port")"; export TG_API_BASE
   daemon() { bun "$ROOT/telegram/scripts/tg-daemon.ts" 2>"$T/d.log" & d=$!; wait_for '[ -S "$TELEGRAM_STATE_DIR/daemon.sock" ]' || fail "daemon listens: $(cat "$T/d.log")"; }
+  mkdir -p "$R/a&b"; : > "$R/a&b/.devbox.conf"
   daemon
   send 1 555 /projects; said '▶ alpha (running)' "/projects: the first paired account is the admin"
+  said '<code>/devbox alpha restart</code>\n<code>/devbox alpha stop</code>' "/projects: restart and stop for a running one"
+  said '<code>/devbox broken</code>' "/projects: just /devbox NAME for a stopped one"
+  said '· a&amp;b\n▶ alpha' "/projects: the list is escaped for HTML"
+  said '<code>/devbox a&amp;b</code>' "/projects: so are the commands"
+  pl="$(grep 'Tap to copy' "$F/calls.log")"
+  has "/projects: sent as HTML" "$pl" '"parse_mode":"HTML"'
+  eq "/projects: four commands at most" "$(grep -o '<code>' <<<"$pl" | wc -l)" 4
   send 2 777 /projects; said '/projects is for the bot' "/projects: anyone else is refused"
   : > "$STUB_UP"; send 3 555 '/devbox other/beta'; said 'other/beta: started' "/devbox NAME: started"
   eq "/devbox: devbox up in its folder" "$(cat "$STUB_UP")" "$R/other/beta up"

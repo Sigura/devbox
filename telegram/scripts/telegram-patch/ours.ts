@@ -940,7 +940,7 @@ bot.command('help', async ctx => {
     `/cost, /context — tokens and context use of this session\n` +
     `/resume — pick a recent session in this directory to switch to\n` +
     `/po TEXT — a model polishes the text; you send it to Claude, or the original, with a button\n` +
-    `/projects, /devbox NAME [start|restart|stop] — outside topics, for the admin: your devbox projects, and start, restart or stop one's session\n\n` +
+    `/projects, /devbox NAME [start|restart|stop] — outside topics, for the admin: your devbox projects, and start, restart or stop one's session (e.g. /devbox NAME restart); /projects gives ready commands\n\n` +
     `Permission prompts show the Bash command or the Edit/Write change; ` +
     `tap the quote to expand, "See more" for the raw input.`
   )

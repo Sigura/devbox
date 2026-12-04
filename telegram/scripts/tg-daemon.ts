@@ -319,8 +319,24 @@ function projectsCall(tool: string, args: object): Promise<string> {
   })
 }
 
+const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+// list_projects' lines ("▶ NAME (running)", "· NAME") → up to four commands for those projects.
+function projectExamples(list: string): string[] {
+  const on: string[] = [], off: string[] = []
+  for (const line of list.split('\n')) {
+    const m = /^([▶·]) (\S+)( \(running\))?$/.exec(line)
+    if (m) (m[1] === '▶' ? on : off).push(m[2])
+  }
+  return [
+    ...on.slice(0, 1).flatMap(n => [`/devbox ${n} restart`, `/devbox ${n} stop`]),
+    ...off.map(n => `/devbox ${n}`),
+    ...on.slice(1).map(n => `/devbox ${n} restart`),
+  ].slice(0, 4)
+}
+
 async function projectsCommand(chat: string, from: string | undefined, cmd: string, name?: string, action?: string): Promise<void> {
-  const say = (text: string) => api('sendMessage', { chat_id: chat, text })
+  const say = (text: string, html = false) => api('sendMessage', { chat_id: chat, text, ...(html && { parse_mode: 'HTML' }) })
   if (!from || from !== admin()) return void await say(`/${cmd} is for the bot's admin only (TG_ADMIN).`)
   const tool = cmd === 'projects' ? 'list_projects'
     : ['start', 'restart', 'stop'].includes(action ?? 'start') ? `${action ?? 'start'}_project` : undefined
@@ -329,8 +345,11 @@ async function projectsCommand(chat: string, from: string | undefined, cmd: stri
   }
   if (tool !== 'list_projects' && tool !== 'stop_project') await say(`${tool === 'start_project' ? 'Starting' : 'Restarting'} ${name}…`)
   try {
-    await say(cmd === 'projects' ? `Projects (▶ running) — /devbox NAME [start|restart|stop]:\n\n${await projectsCall(tool!, {})}`
-      : await projectsCall(tool!, { name }))
+    if (cmd !== 'projects') return void await say(await projectsCall(tool!, { name }))
+    const list = await projectsCall(tool!, {})
+    const examples = projectExamples(list)
+    await say(`Projects (▶ running) — /devbox NAME [start|restart|stop]:\n\n${escapeHtml(list)}` +
+      (examples.length ? `\n\nTap to copy:\n${examples.map(e => `<code>${escapeHtml(e)}</code>`).join('\n')}` : ''), true)
   } catch (err) {
     await say(`/${cmd}: ${(err as Error).message}`)
   }

@@ -180,7 +180,9 @@ In the bot's own chat (outside topics), the admin lists the devbox projects and 
 `/projects` shows the folders under `PROJECTS_ROOT` (default `~`, two levels deep) that have a
 `.devbox.conf`, ▶ for those with a running session; `/devbox NAME` runs `devbox up` there when none
 runs (NAME as `/projects` shows it, or the folder's name when only one has it), `/devbox NAME restart`
-`devbox restart` (Claude continues), `/devbox NAME stop` `devbox stop`.
+`devbox restart` (Claude continues), `/devbox NAME stop` `devbox stop`. Below the list, `/projects`
+gives up to four of these commands for the real projects, tap to copy: restart and stop for a running
+one, `/devbox NAME` for a stopped one.
 - **Who:** `TG_ADMIN` (a Telegram user id, in `~/.config/devbox/default.conf`); empty, the first id
   in `access.json`'s `allowFrom`. Everyone else gets a refusal. `devbox tg restart` applies a change.
 - **How:** the daemon's container has no docker, so `tg-daemon.ts` calls devbox-projects, a host
@@ -324,7 +326,8 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
   [its section](#voice-messages-as-text-tg_voice).
 
 - **`/projects` and `/devbox NAME`** (`tg-daemon.ts`: `projectsCommand`, before the plain chat's
-  session gets the message; `ours.ts`: the two lines in `setMyCommands` and `/help`). See
+  session gets the message; `ours.ts`: the two lines in `setMyCommands` and `/help`, whose line
+  shows `/devbox NAME restart` as an example and says `/projects` gives ready commands). See
   [its section](#projects-from-telegram-projects-devbox-name).
 
 `tests/test_telegram.sh` covers the daemon change. It also showed that the original starts a
