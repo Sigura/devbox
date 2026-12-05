@@ -121,6 +121,9 @@
 #                                                   host); files already there are kept
 #   devbox inspect                                  what Claude loads in the container: devbox's settings, hooks,
 #                                                   skills, commands, agents, MCP servers, CLAUDE.md files
+#   devbox features                                 the settings overview: each feature on or off, what it does,
+#                                                   the flag or line that switches it (up shows it when it makes
+#                                                   the container with settings it hasn't shown yet)
 #   devbox plugin [--global] ARGS...                claude plugin ARGS (marketplace add, install, update…) in a
 #                                                   one-off container: for this project only (.devbox/claude-plugins,
 #                                                   loaded by its container alone), --global into ~/.claude (every
@@ -214,7 +217,7 @@ label() { docker inspect -f "{{index .Config.Labels \"$2\"}}" "$1"; }
 all_boxes() { docker ps -a --filter label=devbox=1 --format '{{.Names}}' | sort; }
 all_jobs() { docker ps -a --filter label=devbox.job=1 --format '{{.Names}}' | sort; }
 all_serves() { docker ps -a --filter label=devbox.serve=1 --format '{{.Names}}' | sort; }
-COMMANDS="up attach sh run install job jobs serve llm samples restart stop down logs mount umount config approvals inspect plugin template doctor \
+COMMANDS="up attach sh run install job jobs serve llm samples restart stop down logs mount umount config approvals inspect features plugin template doctor \
 reset init login ide ls stats build upgrade images cache prune clean tg net help"
 
 # `devbox CMD --help`: the header lines about CMD (its line and the indented ones under it).
@@ -583,7 +586,7 @@ case "$cmd" in
   ide) [ "${1:-list}" != sync ] || need_docker ;;
   cache) [ "${1:-}" != seed ] || need_docker ;;
 esac
-case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net|ide|llm|approvals|inspect|template|doctor|version|cache|_job-notify) ;; *) mine ;; esac
+case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net|ide|llm|approvals|inspect|features|template|doctor|version|cache|_job-notify) ;; *) mine ;; esac
 
 # Options: up/restart/init take the setup answers too; samples only its own.
 case "$cmd" in
@@ -743,6 +746,7 @@ case "$cmd" in
            ux -it "$NAME" tmux attach -t claude ;;
   approvals) approvals_audit ;;
   inspect) inspect ;;
+  features) features ;;
   plugin)  plugin_cmd "$@"
            [ "${1:-}" != --global ] || { shift; echo "devbox: other running containers load it after devbox restart"; }
            case " $* " in "  "|*" list "*|*" validate "*) exit 0 ;; esac

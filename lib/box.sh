@@ -469,6 +469,103 @@ inspect() {
   approve_py inventory --plugins "$HOME/.claude/plugins/installed_plugins.json" --project "$PROJECT" \
     --claude-json "$(claude_home)/.claude.json" "${files[@]}"
 }
+# Settings overview (devbox features; up when it makes a container with settings not shown yet).
+# KEY;group;label;what it does;switch while on;switch while off. --flag means devbox up --flag.
+FEATURES=(
+  "AGENT;Agent;Agent;the coding agent in tmux;AGENT=claude|opencode;AGENT=claude|opencode"
+  "CLAUDE_ARGS;Agent;Asks first;Claude asks before acting;--ask commands|always;--ask never"
+  "APPROVALS;Agent;Approvals;prompts with nobody to answer;--approvals wait;--approvals approve"
+  "CLAUDE_HOME;Agent;Claude home;history, sessions and login;--claude-home shared|container|host;--claude-home shared|container|host"
+  "GH_PR;GitHub and tools;PRs;push and open PRs (devbox-gh);GH_PR=off;GH_PR=on"
+  "JOB_MCP;GitHub and tools;Jobs MCP;the agent runs devbox jobs;JOB_MCP=restart|off;JOB_MCP=on"
+  "PROJECTS_MCP;GitHub and tools;Projects MCP;the agent starts other projects;PROJECTS_MCP=off;PROJECTS_MCP=on (trusted only)"
+  "FIREWALL;Network;Firewall;outbound allowlist;--network proxy|open;--network ip"
+  "ROLE;Project;Role;ml: conda and a project env;--role ml|web|none;--role ml|web|none"
+  "GPUS;Project;GPUs;GPUs for the containers;--gpus none;--gpus all"
+  "SAMPLES;Project;Samples;data samples in $SAMPLES_DEST;SAMPLES=();--samples DIR[:N]"
+  "PACKAGE_CACHE;Project;Package cache;downloads shared by projects;PACKAGE_CACHE=;PACKAGE_CACHE=DIR"
+  "IDE_EXTENSIONS;Editor;Extensions;VS Code / Cursor extensions;--ide none;--ide project"
+  "LOGIN_SHELL;Editor;Shell;your shell in the container;--shell bash|zsh|fish;--shell bash|zsh|fish"
+  "DOTFILES;Editor;Dotfiles;your config files, read-only;--dotfiles none;--dotfiles all"
+  "TG_DAEMON;Telegram;Topic;a Telegram topic per project;TG_DAEMON=off;devbox tg setup"
+  "JOB_NOTIFY;Telegram;Job notices;finished jobs post to the topic;JOB_NOTIFY=off;JOB_NOTIFY=auto"
+  "TG_VOICE;Telegram;Voice;voice messages reach it as text;--voice off;--voice on"
+  "TG_POLISH;Telegram;Polish;/po polishes a message first;--polish off;--polish on"
+)
+declare -A FEATURE_DOCS=([Agent]=docs/approvals.md ["GitHub and tools"]="docs/gh.md, docs/jobs.md" [Network]=docs/network.md
+  [Project]=docs/roles.md [Editor]=docs/editors.md [Telegram]=telegram/README.md)
+# KEY → state;value[;note;fix]: state on, off, warn (set on but can't work: note says why, fix how) or
+# skip (doesn't apply here). An empty note keeps the row's text, an empty fix its switch.
+feature_state() {
+  local m
+  case "$1" in
+    AGENT) echo "on;$AGENT" ;;
+    CLAUDE_ARGS) if [ "$AGENT" != claude ]; then echo skip
+                 elif bypass; then echo "on;never"
+                 elif [[ $CLAUDE_ARGS == *acceptEdits* ]]; then echo "off;commands"
+                 else echo "off;always"; fi ;;
+    APPROVALS) case "$(approvals)" in allow) echo "on;approve" ;; deny) echo "on;refuse" ;; *) echo "off;wait" ;; esac ;;
+    CLAUDE_HOME) if [ "$AGENT" != claude ]; then echo skip; else echo "on;${CLAUDE_HOME/#devbox/shared}"; fi ;;
+    GH_PR) if [ "$GH_PR" != on ]; then echo "off;off"
+           elif [ -n "$(gh_lack)" ]; then echo "warn;on;no $(gh_lack) on the host;install it, then devbox restart"
+           else echo "on;on"; fi ;;
+    JOB_MCP) m="$(jobmcp_mode)"
+             if [ "$m" = off ]; then echo "off;off$([ "$JOB_MCP" != auto ] || echo ' (anonymized)')"
+             elif ! command -v python3 >/dev/null; then echo "warn;$m;no python3 on the host;install it, then devbox restart"
+             else echo "on;$m"; fi ;;
+    PROJECTS_MCP) if projmcp_on; then echo "on;on"
+                  elif [ "$PROJECTS_MCP" = on ]; then echo "warn;on;PROJECTS_MCP_PROJECTS lacks this project;add it in the machine file"
+                  else echo "off;off"; fi ;;
+    FIREWALL) case "$FIREWALL" in 0) echo "warn;open;no network limits;--network ip" ;; proxy) echo "on;proxy" ;; *) echo "on;ip" ;; esac ;;
+    ROLE) echo "on;$ROLE" ;;
+    GPUS) if [ "$GPUS" = none ]; then echo "off;none"; else echo "on;${GPUS//\"/}"; fi ;;
+    SAMPLES) if [ ${#SAMPLES[@]} -eq 0 ]; then echo "off;none"; else echo "on;${#SAMPLES[@]} source(s)"; fi ;;
+    PACKAGE_CACHE) if [ -z "$PACKAGE_CACHE" ]; then echo "off;off"; else echo "on;on"; fi ;;
+    IDE_EXTENSIONS) m="$(ide_wanted | wc -l)"; if [ "$m" -eq 0 ]; then echo "off;none"; else echo "on;$m"; fi ;;
+    LOGIN_SHELL) echo "on;$LOGIN_SHELL" ;;
+    DOTFILES) if [ ${#DOTFILES[@]} -eq 0 ]; then echo "off;none"; else echo "on;${#DOTFILES[@]} file(s)"; fi ;;
+    TG_DAEMON) if tg_wanted; then echo "on;on"
+               elif [ "$TG_DAEMON" = off ]; then echo "off;off;;TG_DAEMON=auto, then devbox tg setup"
+               else echo "off;not set up"; fi ;;
+    JOB_NOTIFY|TG_VOICE|TG_POLISH) if ! tg_wanted; then echo skip; elif [ "${!1}" = off ]; then echo "off;off"; else echo "on;${!1}"; fi ;;
+  esac
+}
+# Which file sets KEY: project, machine or nothing (devbox's default).
+conf_origin() {
+  local re="^[[:space:]]*(export[[:space:]]+)?$1="
+  if grep -qE "$re" "$PROJECT/.devbox.conf" 2>/dev/null; then echo project
+  elif grep -qE "$re" "$GLOBAL_CONF" 2>/dev/null; then echo machine; fi
+}
+# Colours on a terminal only, and not with NO_COLOR, decided when it runs: up sends it to stderr.
+features() {
+  local on="" warn="" dim="" bold="" end="" row key group label desc hon hoff st v note fix hint mark col last=""
+  if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then on=$'\e[32m' warn=$'\e[33m' dim=$'\e[2m' bold=$'\e[1m' end=$'\e[0m'; fi
+  echo "${bold}devbox: settings of $NAME${end} ${dim}(devbox features shows them again)${end}"
+  for row in "${FEATURES[@]}"; do
+    IFS=';' read -r key group label desc hon hoff <<<"$row"
+    IFS=';' read -r st v note fix <<<"$(feature_state "$key")"
+    [ "$st" != skip ] || continue
+    [ "$group" = "$last" ] || { echo " ${bold}$group${end} ${dim}${FEATURE_DOCS[$group]}${end}"; last="$group"; }
+    [ "$(conf_origin "$key")" != machine ] || v+=" (machine)"
+    case "$st" in
+      on)   mark="✓" col="$on" hint="$hon" ;;
+      off)  mark="–" col="$dim" hint="$hoff" ;;
+      *)    mark="!" col="$warn" hint="$hon" ;;
+    esac
+    [ -z "$note" ] || desc="$note"; [ -z "$fix" ] || hint="$fix"
+    printf '  %s%s %-13s %-16s%s %-31s %s\n' "$col" "$mark" "$label" "$v" "$end" "$desc" "$hint"
+  done
+  echo "${dim} --flag: devbox up --flag (saves it, remakes the container). KEY=value: in .devbox.conf, or the"
+  echo "  machine's ~/.config/devbox/default.conf for (machine), then devbox restart.${end}"
+}
+# On the first make of a container, and when its settings changed since they were last shown.
+features_note() {
+  local f="$HOME/.devbox/features/$NAME" sum
+  sum="$(conf_sum)"
+  [ "$(cat "$f" 2>/dev/null)" != "$sum" ] || return 0
+  features >&2
+  mkdir -p "${f%/*}"; echo "$sum" > "$f"
+}
 approvals_audit() {
   local mode files=() rc=0 out
   mode="$(approvals)"; mapfile -t files < <(claude_settings_files)
@@ -691,6 +788,7 @@ up() {
   esac
 
   run_box "$NAME" "${a[@]}" "$BOX_IMAGE"
+  features_note
   update_notice; hold_note
   echo "devbox: started $NAME — devbox ${SESSION:+-s $SESSION }attach"
 }
