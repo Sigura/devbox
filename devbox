@@ -413,6 +413,7 @@ SAMPLES_COPY=0           # 0: symlink (DIR gets mounted ro); 1: copy (Claude may
 SAMPLES_REFRESH=0        # 0: keep an existing pick across up/restart; 1: pick again
 SAMPLES_ANONYMIZE=""     # command run on the host per sample with IN OUT as $1 $2; Claude sees only OUT
 IDE_EXTENSIONS=""        # VS Code / Cursor extension IDs for the containers (+ the project's .vscode/extensions.json)
+IDE_AGENT=on             # on: VS Code chat in the container gets devbox's MCP tools, rules and approvals (docs/editors.md); off
 JOB_NOTIFY=auto          # auto: a finished `devbox job` posts exit code, run time and log tail to the
                          # project's Telegram topic (when Telegram is set up); off
 APPROVALS=auto           # prompts Claude Code still shows (ask rules, hooks answering "ask", flagged rm):
@@ -533,6 +534,7 @@ case "$OFFLINE" in auto|on|off) ;; *) die "OFFLINE must be auto, on or off" ;; e
 case "$GH_FORCE_PUSH" in on|off) ;; *) die "GH_FORCE_PUSH must be on or off" ;; esac
 case "$JOB_MCP" in auto|off|restart|on) ;; *) die "JOB_MCP must be auto, off, restart or on" ;; esac
 case "$PROJECTS_MCP" in off|on) ;; *) die "PROJECTS_MCP must be off or on" ;; esac
+case "$IDE_AGENT" in on|off) ;; *) die "IDE_AGENT must be on or off" ;; esac
 [[ $TG_ADMIN =~ ^[0-9]*$ ]] || die "TG_ADMIN must be a Telegram user id (digits), or empty"
 case "$TG_POLISH" in on) ;; off) TG_POLISH_MODELS="" TG_POLISH_URL="" ;; *) die "TG_POLISH must be on or off" ;; esac
 case "$TG_VOICE" in on|off) ;; *) die "TG_VOICE must be on or off" ;; esac
@@ -847,5 +849,5 @@ case "$cmd" in
   config)
     # shellcheck disable=SC2090  # names, not expansions
     declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT GPUS FIREWALL TG_BOT TG_DAEMON TG_NAME CLAUDE_RULES CLAUDE_HOME \
-             CLAUDE_ARGS BASH_MAX_OUTPUT ALLOW_DOMAINS IDE_EXTENSIONS JOB_NOTIFY APPROVALS LOGIN_SHELL DOTFILES ROLE ROLE_TEMPLATES RO_MOUNTS RW_MOUNTS PACKAGE_CACHE OFFLINE PORTS APT_PACKAGES SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
+             CLAUDE_ARGS BASH_MAX_OUTPUT ALLOW_DOMAINS IDE_EXTENSIONS IDE_AGENT JOB_NOTIFY APPROVALS LOGIN_SHELL DOTFILES ROLE ROLE_TEMPLATES RO_MOUNTS RW_MOUNTS PACKAGE_CACHE OFFLINE PORTS APT_PACKAGES SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
 esac

@@ -126,6 +126,49 @@ has "Cursor server on a volume" "$run" "-v devbox-cursor-$(id -un):$HOME/.cursor
 label="$(grep -o 'devcontainer.metadata=.*\]' <<<"$run" | sed 's/^devcontainer.metadata=//; s/\] -.*$/]/')"
 meta="$(python3 -c 'import json,sys; m=json.loads(sys.argv[1])[0]; v=m["customizations"]["vscode"]; print(m["remoteUser"], " ".join(v["extensions"]), v["settings"]["python.defaultInterpreterPath"], m["postAttachCommand"])' "$label" 2>&1)"
 eq "label: valid JSON with user, extensions, interpreter, sync" "$meta" "$(id -un) eamodio.gitlens ms-python.python charliermarsh.ruff $HOME/.devbox/conda/envs/proj/bin/python devbox-ide-sync"
+has "IDE_AGENT on by default" "$run" "DEVBOX_IDE_AGENT=on "
+
+# --- IDE_AGENT: VS Code chat approves tools when APPROVALS allows (FIREWALL=0: auto asks)
+auto_approve() {
+  : > "$STUB_LOG"; printf 'GPUS=none\nFIREWALL=0\n%s\n' "$1" > .devbox.conf
+  "$DEVBOX" up >/dev/null 2>&1 || fail "up $1"
+  grep -- '--name proj ' "$STUB_LOG" | grep -o 'devcontainer.metadata=.*\]' | sed 's/^devcontainer.metadata=//; s/\] -.*$/]/' \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["customizations"]["vscode"].get("settings", {}).get("chat.tools.global.autoApprove", "unset"))'
+}
+eq "IDE_AGENT, APPROVALS=allow: auto-approve" "$(auto_approve APPROVALS=allow)" True
+eq "IDE_AGENT, APPROVALS=auto behind the firewall: auto-approve" "$(auto_approve 'FIREWALL=1')" True
+eq "IDE_AGENT, APPROVALS=auto with FIREWALL=0: asks" "$(auto_approve APPROVALS=auto)" False
+eq "IDE_AGENT, APPROVALS=ask: asks" "$(auto_approve APPROVALS=ask)" False
+eq "IDE_AGENT, APPROVALS=deny: asks (VS Code can't refuse)" "$(auto_approve APPROVALS=deny)" False
+eq "IDE_AGENT=off: no approval setting" "$(auto_approve $'IDE_AGENT=off\nAPPROVALS=allow')" unset
+has "IDE_AGENT=off reaches the container" "$(cat "$STUB_LOG")" "DEVBOX_IDE_AGENT=off "
+has "IDE_AGENT=bad refused" "$(printf 'GPUS=none\nIDE_AGENT=yes\n' > .devbox.conf; "$DEVBOX" up 2>&1)" "IDE_AGENT must be on or off"
+
+# --- devbox-ide-agent: the files VS Code chat reads, in a fresh home
+a="$T/agent"; mkdir -p "$a/.vscode-server/data/User"
+printf '# devbox rules\n- be careful\n' > "$T/rules.md"
+printf '{"servers": {"mine": {"type": "stdio", "command": "x"}}, "inputs": [{"id": "k"}]}\n' > "$a/.vscode-server/data/User/mcp.json"
+agent() { HOME="$a" DEVBOX_IDE_RULES="$T/rules.md" DEVBOX_GH_SOCK=/s/gh bash "$ROOT/ide-agent.sh" "$@"; }
+DEVBOX_IDE_AGENT=on agent || fail "ide-agent"
+eq "rules: frontmatter for every file, then the rules" "$(cat "$a/.copilot/instructions/devbox.instructions.md")" $'---\napplyTo: "**"\n---\n# devbox rules\n- be careful'
+eq "Copilot runtime: the three servers, socket from the env" \
+  "$(jq -c '.mcpServers["devbox-jobs"]' "$a/.copilot/mcp-config.json")" \
+  '{"type":"local","command":"devbox-gh-mcp","args":["bridge","--name","devbox-jobs","--env","DEVBOX_JOBS_SOCK"],"tools":["*"]}'
+vsj="$a/.vscode-server/data/User/mcp.json"
+eq "VS Code: devbox's servers as stdio, no socket path" "$(jq -c '.servers["devbox-gh"]' "$vsj")" \
+  '{"type":"stdio","command":"devbox-gh-mcp","args":["bridge","--name","devbox-gh","--env","DEVBOX_GH_SOCK"]}'
+eq "VS Code: foreign server and inputs kept" "$(jq -c '[.servers.mine.command, .inputs[0].id, (.servers | keys)]' "$vsj")" \
+  '["x","k",["devbox-gh","devbox-jobs","devbox-projects","mine"]]'
+cp "$vsj" "$T/before.json"; DEVBOX_IDE_AGENT=on agent
+eq "a second start leaves the shared file as it is" "$(cmp -s "$T/before.json" "$vsj"; echo $?)" 0
+DEVBOX_IDE_AGENT=on agent --note "- conda failed"
+eq "--note appends to the rules" "$(tail -1 "$a/.copilot/instructions/devbox.instructions.md")" "- conda failed"
+printf '// mine\n{}\n' > "$vsj"
+has "JSONC mcp.json: left alone, said" "$(DEVBOX_IDE_AGENT=on agent 2>&1; echo "rc=$?")" "isn't plain JSON (comments?), left alone"
+eq "JSONC mcp.json: unchanged" "$(cat "$vsj")" $'// mine\n{}'
+rm -rf "$a"; mkdir -p "$a"
+DEVBOX_IDE_AGENT=off agent; agent
+eq "IDE_AGENT=off (or unset) writes nothing" "$(find "$a" -mindepth 1 | wc -l)" 0
 
 # --- devbox-ide-sync against fake VS Code and Cursor servers
 h="$T/sync"; vs="$h/.vscode-server/bin/abc123/bin"; cu="$h/.cursor-server/cli/servers/Stable-x/server/bin"; mkdir -p "$vs" "$cu"

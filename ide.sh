@@ -83,13 +83,19 @@ ide_wanted() {
 
 # devcontainer.metadata for VS Code's attach: run as you, install the extensions, point Python at
 # the container's conda env, and run devbox-ide-sync after each attach (Cursor and leftovers).
+# Dev Containers writes "settings" into the shared volume's data/Machine/settings.json on attach.
+# IDE_AGENT=on with APPROVALS allowing: VS Code chat runs tools without asking, like the agent in tmux
+# (VS Code has no setting that refuses, so deny asks there). Otherwise false, spelled out: the file is
+# shared, and another container's true must not carry over.
 ide_metadata() {
-  local ids py="" ext
+  local ids py="" ext set=()
   ids="$(ide_wanted | sed 's/.*/"&"/' | paste -sd, -)"
   ! conda_on || py="$(conda_env)/bin/python"
   py="${py//\\/\\\\}"; py="${py//\"/\\\"}"
   ext="\"extensions\":[$ids]"
-  [ -z "$py" ] || ext+=",\"settings\":{\"python.defaultInterpreterPath\":\"$py\"}"
+  [ -z "$py" ] || set+=("\"python.defaultInterpreterPath\":\"$py\"")
+  [ "$IDE_AGENT" != on ] || set+=("\"chat.tools.global.autoApprove\":$([ "$(approvals)" = allow ] && echo true || echo false)")
+  [ ${#set[@]} -eq 0 ] || ext+=",\"settings\":{$(IFS=,; echo "${set[*]}")}"
   printf '[{"remoteUser":"%s","customizations":{"vscode":{%s}},"postAttachCommand":"devbox-ide-sync"}]' "$(id -un)" "$ext"
 }
 

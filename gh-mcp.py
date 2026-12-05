@@ -10,8 +10,9 @@
   gh-mcp.py serve-projects --root DIR --sock PATH --devbox DEVBOX [--own PROJECT]
                      on the host: devbox-projects, the projects under DIR and devbox up for one
                      (PROJECTS_MCP, and Telegram's /projects and /devbox)
-  gh-mcp.py bridge [--name devbox-jobs] PATH
+  gh-mcp.py bridge [--name devbox-jobs] PATH | --env VAR
                      in the container (devbox-gh-mcp): Claude's stdio MCP server, relayed to PATH
+                     (or $VAR's path; VAR unset: no tools, for VS Code's shared mcp.json)
   gh-mcp.py ping PATH
                      exit 0 when a server answers on PATH
 
@@ -826,10 +827,43 @@ def apply_fetch(extra):
         raise ToolError(f"updating origin/* failed: {p.stderr.strip()[-1000:]}")
 
 
+def empty_server(name):
+    for line in sys.stdin.buffer:
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        method, mid = msg.get("method"), msg.get("id")
+        if mid is None:
+            continue
+        if method == "initialize":
+            reply = {"result": {"protocolVersion": (msg.get("params") or {}).get("protocolVersion", "2025-06-18"),
+                                "capabilities": {"tools": {}}, "serverInfo": {"name": name, "version": "1"},
+                                "instructions": f"{name} is off in this container: no tools."}}
+        elif method == "ping":
+            reply = {"result": {}}
+        elif method == "tools/list":
+            reply = {"result": {"tools": []}}
+        else:
+            reply = {"error": {"code": -32601, "message": f"{name} is off in this container"}}
+        sys.stdout.buffer.write((json.dumps({"jsonrpc": "2.0", "id": mid, **reply}) + "\n").encode())
+        sys.stdout.buffer.flush()
+    return 0
+
+
 def bridge(args):
     """Relays Claude's stdio to the server, and outlives it: when the server restarts (an update,
     devbox restart, its watchdog), the bridge connects to the new one. Requests that were in flight
-    get an error back; the server keeps no session state, so later calls just work."""
+    get an error back; the server keeps no session state, so later calls just work.
+    With --env, one config serves every container (VS Code's mcp.json sits on a volume they share):
+    where the variable is unset, the feature is off there and the bridge is a server without tools."""
+    if args.env:
+        args.sock = os.environ.get(args.env, "")
+        if not args.sock:
+            return empty_server(args.name)
+    elif not args.sock:
+        print("bridge needs SOCK or --env VAR", file=sys.stderr)
+        return 2
     lock = threading.Lock()
     out_lock = threading.Lock()
     state = {"sock": None, "closing": False}
@@ -978,7 +1012,8 @@ def main():
     p.add_argument("--own", default="", help="the project of the container it serves: no restart or stop of it")
     p = sub.add_parser("bridge")
     p.add_argument("--name", default="devbox-gh")
-    p.add_argument("sock")
+    p.add_argument("--env", help="read the socket path from this variable; unset: a server without tools")
+    p.add_argument("sock", nargs="?")
     sub.add_parser("ping").add_argument("sock")
     args = ap.parse_args()
     return {"serve": serve, "serve-jobs": serve, "serve-projects": serve, "bridge": bridge, "ping": ping}[args.cmd](args) or 0

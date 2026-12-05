@@ -84,6 +84,7 @@ COPY devbox /tmp/devbox
 RUN awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' /tmp/devbox > /usr/local/share/devbox/help.txt && rm /tmp/devbox
 COPY allowlist.txt /etc/devbox/allowlist.txt
 COPY ide-sync.sh /usr/local/bin/devbox-ide-sync
+COPY ide-agent.sh /usr/local/bin/devbox-ide-agent
 COPY conda.sh /usr/local/bin/devbox-conda
 COPY opencode-config.sh /usr/local/bin/devbox-opencode-config
 COPY opencode-gate.js /usr/local/share/devbox/opencode-gate.js

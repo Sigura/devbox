@@ -38,7 +38,7 @@ pre=""
 if [ -n "${DEVBOX_CONDA_ROOT:-}" ] && { [ ! -x "$DEVBOX_CONDA_ENV/bin/python" ] || [ ! -f "$DEVBOX_PROJECT/.devbox/conda-env.sha256" ]; }; then
   log="$DEVBOX_PROJECT/.devbox/logs/conda-$(date +%Y%m%d-%H%M%S).log"; mkdir -p "${log%/*}"
   note="- Installing conda and the project env (devbox-conda install) failed (log: $log), so they may be missing or partial. Tell the user, read the log and fix it; devbox-conda update tries again, and lasting deps go in the project's files."
-  pre="set -o pipefail; devbox-conda install 2>&1 | tee $(printf '%q' "$log") || echo $(printf '%q' "$note") >> $rules; set +o pipefail; . /etc/profile.d/devbox.sh; "
+  pre="set -o pipefail; devbox-conda install 2>&1 | tee $(printf '%q' "$log") || { echo $(printf '%q' "$note") >> $rules; devbox-ide-agent --note $(printf '%q' "$note"); }; set +o pipefail; . /etc/profile.d/devbox.sh; "
 fi
 # devbox sh, run and install start the container without the agent (the host's .devbox/agent-hold-NAME):
 # window 0 waits here, after the conda install, until devbox attach or up removes the file.
@@ -76,6 +76,8 @@ fi
 
 # VS Code / Cursor extensions for whichever IDE attaches (ide-sync.sh)
 [ -z "${DEVBOX_IDE_EXTENSIONS:-}" ] || { devbox-ide-sync --watch >/dev/null 2>&1 & }
+# IDE_AGENT=on: VS Code chat gets the rules and MCP servers above (ide-agent.sh); a failure doesn't stop the agent.
+devbox-ide-agent || echo "devbox: devbox-ide-agent failed; VS Code chat may lack devbox's rules or tools" >&2
 
 # AGENT=opencode: OpenCode in window 0 instead of Claude Code, configured by devbox-opencode-config.
 if [ "${DEVBOX_AGENT:-claude}" = opencode ]; then

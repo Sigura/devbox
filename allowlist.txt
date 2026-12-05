@@ -14,6 +14,9 @@ registry.npmjs.org
 update.code.visualstudio.com vscode.download.prss.microsoft.com az764295.vo.msecnd.net
 marketplace.visualstudio.com vscode.gallerycdn.vsassets.io gallerycdn.vsassets.io
 vscode.blob.core.windows.net
+# GitHub Copilot in VS Code chat (IDE_AGENT; the editor's login). FIREWALL=1 resolves only the names spelled out
+.githubcopilot.com api.githubcopilot.com api.individual.githubcopilot.com api.business.githubcopilot.com
+api.enterprise.githubcopilot.com copilot-proxy.githubusercontent.com
 # Open VSX, the extension registry of Cursor and other VS Code forks
 open-vsx.org openvsxorg.blob.core.windows.net
 # Hugging Face: hub, LFS and Xet storage. The dotted entries cover the proxy; FIREWALL=1 resolves

@@ -191,6 +191,26 @@ kill "$late"; wait "$late" 2>/dev/null || true
 
 has "bridge without a server" "$(python3 -I "$GHMCP" bridge "$T/s/none" </dev/null 2>&1 || true)" "no server on $T/s/none"
 
+# --env VAR (VS Code's shared mcp.json): the socket from the container's env; unset: a server without tools.
+envmcp() {
+  { echo '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}'
+    echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+    echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+    echo '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_prs","arguments":{}}}'; } \
+    | python3 -I "$GHMCP" bridge --name devbox-jobs --env DEVBOX_T_SOCK
+}
+out="$(DEVBOX_T_SOCK="$sock" envmcp)"
+has "bridge --env: relays to the socket in the variable" "$out" '"name": "list_prs"'
+out="$(env -u DEVBOX_T_SOCK bash -c "$(declare -f envmcp); GHMCP='$GHMCP' envmcp" 2>&1; echo "rc=$?")"
+eq "bridge --env unset: initialize, no tools, calls refused, exit 0" "$(python3 -c 'import json,sys
+r = {}
+for l in sys.stdin:
+    if l.startswith("rc="): r["rc"] = l.strip(); continue
+    m = json.loads(l); r[m["id"]] = m
+print(r[0]["result"]["serverInfo"]["name"], r[1]["result"]["tools"], r[2]["error"]["message"], r["rc"])' <<<"$out")" \
+  "devbox-jobs [] devbox-jobs is off in this container rc=0"
+has "bridge without SOCK or --env" "$(python3 -I "$GHMCP" bridge </dev/null 2>&1; echo "rc=$?")" "rc=2"
+
 # One bridge (one Claude session) across a server restart: the next call reaches the new server.
 coproc BR { python3 -I "$GHMCP" bridge "$sock" 2>"$T/bridge.err"; }
 ask() { echo "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":\"tools/list\"}" >&"${BR[1]}"; read -r -t 20 reply <&"${BR[0]}"; echo "$reply"; }

@@ -50,6 +50,7 @@ ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com
 
 # VS Code / Cursor extensions for the container (devbox init picks them from your editor; devbox ide import FILE)
 # IDE_EXTENSIONS="ms-python.python ms-python.vscode-pylance ms-toolsai.jupyter eamodio.gitlens"
+# IDE_AGENT=off              # VS Code chat without devbox's MCP tools, rules and approvals (default: on; docs/editors.md)
 # CONTAINER_NAME=ps          # default: the project folder name
 # TG_BOT=perfectsmile           # own bot for this project; default: the shared bot, one topic per project
 #                               # (then devbox tg setup: new token; it offers your existing pairing)

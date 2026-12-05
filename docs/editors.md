@@ -84,3 +84,24 @@ is still missing into each VS Code or Cursor server, which covers Cursor and any
 didn't. Cursor installs from Open VSX, so Microsoft-only extensions (Pylance, C/C++) are skipped
 there and noted in `~/.cache/devbox-ide-sync.log`. `devbox ide import` restarts a running container
 so it gets the new list (Claude continues); `devbox ide sync` installs at once.
+
+## Chat in VS Code (`IDE_AGENT`)
+`IDE_AGENT=on` (the default, any `AGENT`) gives VS Code's chat in an attached container what the agent
+in tmux has. Each container start writes, inside the container:
+- **Rules:** `~/.copilot/instructions/devbox.instructions.md` (`applyTo: "**"`), devbox's rules and the
+  role's, plus a note when the conda install failed. The project's `CLAUDE.md`/`AGENTS.md` and your
+  `~/.claude/CLAUDE.md` reach the chat by VS Code's own settings (`chat.useClaudeMdFile`).
+- **MCP tools** (devbox-gh, devbox-jobs, devbox-projects, as they are on for the project):
+  `~/.copilot/mcp-config.json` for the Copilot runtime, and the remote user `mcp.json`
+  (`~/.vscode-server/data/User/mcp.json`) for VS Code's chat; servers you added there stay. That file is
+  on the volume all your containers share, so its entries name no socket: each container's bridge reads
+  its own from the environment and offers no tools where the feature is off. VS Code may ask once to
+  trust them after they change. The project's `.vscode/` is never written.
+- **Approvals:** with `APPROVALS` allowing (`allow`, or `auto` with the default never-ask), the
+  container's label sets `chat.tools.global.autoApprove: true`, so the chat runs tools without asking;
+  otherwise false. VS Code has no setting that refuses, so `deny` asks there like `ask`. The label goes
+  into the shared `data/Machine/settings.json` on attach, so the last attached container decides.
+
+Copilot signs in with the editor's GitHub account: no token goes into the container. Its hosts are in
+the base allowlist. `IDE_AGENT=off` in `.devbox.conf`, then `devbox restart`, writes none of this
+(files written before stay until you delete them).

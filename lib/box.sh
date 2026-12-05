@@ -484,6 +484,7 @@ FEATURES=(
   "GPUS;Project;GPUs;GPUs for the containers;--gpus none;--gpus all"
   "SAMPLES;Project;Samples;data samples in $SAMPLES_DEST;SAMPLES=();--samples DIR[:N]"
   "PACKAGE_CACHE;Project;Package cache;downloads shared by projects;PACKAGE_CACHE=;PACKAGE_CACHE=DIR"
+  "IDE_AGENT;Editor;IDE chat;devbox tools/rules in VS Code chat;IDE_AGENT=off;IDE_AGENT=on"
   "IDE_EXTENSIONS;Editor;Extensions;VS Code / Cursor extensions;--ide none;--ide project"
   "LOGIN_SHELL;Editor;Shell;your shell in the container;--shell bash|zsh|fish;--shell bash|zsh|fish"
   "DOTFILES;Editor;Dotfiles;your config files, read-only;--dotfiles none;--dotfiles all"
@@ -521,6 +522,7 @@ feature_state() {
     GPUS) if [ "$GPUS" = none ]; then echo "off;none"; else echo "on;${GPUS//\"/}"; fi ;;
     SAMPLES) if [ ${#SAMPLES[@]} -eq 0 ]; then echo "off;none"; else echo "on;${#SAMPLES[@]} source(s)"; fi ;;
     PACKAGE_CACHE) if [ -z "$PACKAGE_CACHE" ]; then echo "off;off"; else echo "on;on"; fi ;;
+    IDE_AGENT) if [ "$IDE_AGENT" = on ]; then echo "on;on"; else echo "off;off"; fi ;;
     IDE_EXTENSIONS) m="$(ide_wanted | wc -l)"; if [ "$m" -eq 0 ]; then echo "off;none"; else echo "on;$m"; fi ;;
     LOGIN_SHELL) echo "on;$LOGIN_SHELL" ;;
     DOTFILES) if [ ${#DOTFILES[@]} -eq 0 ]; then echo "off;none"; else echo "on;${#DOTFILES[@]} file(s)"; fi ;;
@@ -754,7 +756,7 @@ up() {
     -e DEVBOX_TG_BOT="$TG_BOT" -e DEVBOX_CLAUDE_ARGS="$CLAUDE_ARGS" -e DEVBOX_RESUME="$resume" -e DEVBOX_SHELL="$LOGIN_SHELL"
     -e DEVBOX_APPROVALS="$(approvals)" -e DEVBOX_BYPASS="$(bypass && echo 1 || echo 0)"
     -v "devbox-vscode-$(id -un):$HOME/.vscode-server" -v "devbox-cursor-$(id -un):$HOME/.cursor-server"
-    -e DEVBOX_IDE_EXTENSIONS="$(ide_wanted | paste -sd' ' -)" --label devcontainer.metadata="$(ide_metadata)"
+    -e DEVBOX_IDE_EXTENSIONS="$(ide_wanted | paste -sd' ' -)" -e DEVBOX_IDE_AGENT="$IDE_AGENT" --label devcontainer.metadata="$(ide_metadata)"
     --mount "type=bind,src=$LIVE_DIR,dst=/mnt/devbox,bind-propagation=rslave")
   [ "$AGENT" != opencode ] || ALLOW_DOMAINS+=" opencode.ai models.dev registry.npmjs.org"   # its model list, provider packages
   box_args claude "$NAME"
