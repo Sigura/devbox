@@ -11,7 +11,11 @@ devbox restart        # each project: its container gets the folder
 ```
 
 Without `PACKAGE_CACHE` nothing changes: downloads stay on your `devbox-cache-<user>` volume
-(`~/.cache` in the containers), and there is no offline mode.
+(`~/.cache` in the containers; one per project with `CACHE_SCOPE=project`), and there is no offline mode.
+
+Every project's Claude container writes this folder and every project installs from it, so a
+hijacked agent in one project can leave packages that others install, offline without any check
+(design.md, 4.8). It is off by default.
 
 ## What is kept, and where
 | Folder | What | How it gets there |

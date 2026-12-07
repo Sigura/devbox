@@ -13,6 +13,20 @@ cache_on() { [ -n "$PACKAGE_CACHE" ] && [ -d "$PACKAGE_CACHE" ]; }
 cache_writable() { cache_on && [ -w "$PACKAGE_CACHE" ]; }
 cache_log() { ! cache_writable || echo "$(date -Is) $(id -un) $PROJECT: $*" >> "$PACKAGE_CACHE/installs.log"; }
 
+# The ~/.cache, ~/.vscode-server or ~/.cursor-server volume (home_vol cache|vscode|cursor): one per user,
+# shared by all their projects; CACHE_SCOPE=project gives each project its own, removed by devbox reset.
+home_vol() {
+  local v
+  if [ "$CACHE_SCOPE" = project ]; then v="$(conda_vol)"; echo "devbox-$1-${v#devbox-conda-}"
+  else echo "devbox-$1-$(id -un)"; fi
+}
+# home_mount KIND DIR: the -v of that volume at DIR; a project's own is made labelled with the project.
+home_mount() {
+  local v; v="$(home_vol "$1")"
+  [ "$CACHE_SCOPE" != project ] || vol_make "$v" "$PROJECT"
+  a+=(-v "$v:$2")
+}
+
 # OFFLINE=on|off; auto: with a package cache, when OFFLINE_PROBE (host:port) doesn't answer. Asked once a run.
 offline() {
   case "$OFFLINE" in on) return 0 ;; off) return 1 ;; esac
@@ -99,7 +113,7 @@ cache_status() {
 # ~/.cache): conda's packages, pip's and uv's caches, corepack's package managers. And the image.
 cache_seed() {
   cache_writable || die "cache seed: PACKAGE_CACHE must be a folder you can write (now: '${PACKAGE_CACHE}')"
-  local c="$PACKAGE_CACHE" v d; v="devbox-cache-$(id -un)"
+  local c="$PACKAGE_CACHE" v d; v="$(home_vol cache)"
   for d in "${CACHE_DIRS[@]}"; do mkdir -p "$c/$d"; done
   if vol_exists "$v"; then
     echo "devbox: copying conda, pip, uv and corepack downloads from the $v volume to $c"

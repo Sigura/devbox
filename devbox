@@ -432,6 +432,9 @@ PROJECTS_MCP_PROJECTS=() # empty: PROJECTS_MCP=on works in any project; else onl
                          # (~/telegram-bot) in ~/.config/devbox/default.conf): elsewhere it is ignored
 PACKAGE_CACHE=""         # DIR: one folder for what builds and installs download (the image, conda, pip, uv, pnpm,
                          # npm), mounted in every container and reused by all projects (docs/package-cache.md)
+CACHE_SCOPE=user         # the ~/.cache volume (pip, uv, HF, torch hub) and the IDE server volumes: user: one per
+                         # user, shared by all their projects; project: one per project, so a project can't
+                         # leave code there that another one runs (docs/design.md, Accepted risks)
 OFFLINE=auto             # with PACKAGE_CACHE. auto: when OFFLINE_PROBE doesn't answer, build nothing and install
                          # from the cache only; on: always; off: never
 OFFLINE_PROBE=pypi.org:443   # host:port whose answer means the network is there
@@ -535,6 +538,7 @@ case "$LOGIN_SHELL" in bash|zsh|fish) ;; *) die "LOGIN_SHELL must be bash, zsh o
 case "$APPROVALS" in auto|allow|deny|ask) ;; *) die "APPROVALS must be auto, allow, deny or ask" ;; esac
 case "$GIT_SIGNING" in host|off) ;; *) die "GIT_SIGNING must be host or off" ;; esac
 case "$OFFLINE" in auto|on|off) ;; *) die "OFFLINE must be auto, on or off" ;; esac
+case "$CACHE_SCOPE" in user|project) ;; *) die "CACHE_SCOPE must be user or project" ;; esac
 [ "$OFFLINE" != on ] || [ -n "$PACKAGE_CACHE" ] || die "OFFLINE=on needs PACKAGE_CACHE=DIR: offline installs come from it"
 [[ $OFFLINE_PROBE =~ ^[A-Za-z0-9.-]+:[0-9]+$ ]] || die "OFFLINE_PROBE must be host:port"
 case "$GH_FORCE_PUSH" in on|off) ;; *) die "GH_FORCE_PUSH must be on or off" ;; esac

@@ -37,6 +37,20 @@ conf ""
 : > "$STUB_LOG"; "$DEVBOX" up -y </dev/null >/dev/null 2>&1 || fail "up without a cache"
 has "no cache: conda's packages on the cache volume" "$(run_line)" "-e CONDA_PKGS_DIRS=$HOME/.cache/conda/pkgs "
 eq "no cache: no offline" "$(run_line | grep -c DEVBOX_OFFLINE || true)" 0
+u="$(id -un)"
+has "CACHE_SCOPE=user: the user's cache volume" "$(run_line)" "-v devbox-cache-$u:$HOME/.cache "
+has "CACHE_SCOPE=user: the user's IDE volume" "$(run_line)" "-v devbox-vscode-$u:$HOME/.vscode-server "
+
+# CACHE_SCOPE=project: the project's own volumes, labelled so devbox reset removes them.
+conf "" CACHE_SCOPE=project
+: > "$STUB_LOG"; "$DEVBOX" up -y </dev/null >/dev/null 2>&1 || fail "up with CACHE_SCOPE=project"
+pv="p-$(printf '%s' "$PWD" | sha256sum | cut -c1-8)"
+has "CACHE_SCOPE=project: the project's cache volume" "$(run_line)" "-v devbox-cache-$pv:$HOME/.cache "
+has "CACHE_SCOPE=project: the project's cursor volume" "$(run_line)" "-v devbox-cursor-$pv:$HOME/.cursor-server "
+has "CACHE_SCOPE=project: made with the project's label" "$(grep 'volume create' "$STUB_LOG")" "--label devbox.project=$PWD devbox-cache-$pv"
+eq "CACHE_SCOPE=project: no shared cache volume" "$(run_line | grep -c "devbox-cache-$u:" || true)" 0
+has "CACHE_SCOPE: checked" "$(conf CACHE_SCOPE=team; "$DEVBOX" config 2>&1 || true)" "CACHE_SCOPE must be user or project"
+conf ""
 has "OFFLINE=on needs a cache" "$(conf OFFLINE=on; "$DEVBOX" config 2>&1 || true)" "OFFLINE=on needs PACKAGE_CACHE=DIR"
 
 # Claude's container: the folder writable, its docker/ read-only, each tool's cache in it.

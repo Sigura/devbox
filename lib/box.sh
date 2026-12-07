@@ -247,8 +247,8 @@ box_args() {
     -w "$PROJECT" -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)"
     --cap-add SETUID --cap-add SETGID --cap-add CHOWN --cap-add KILL -e TERM=xterm-256color -e TZ="$(cat /etc/timezone 2>/dev/null || echo UTC)"
     -e DEVBOX_PROJECT="$PROJECT"
-    -v "$PROJECT:$PROJECT"
-    -v "devbox-cache-$(id -un):$HOME/.cache")
+    -v "$PROJECT:$PROJECT")
+  home_mount cache "$HOME/.cache"
   [ "$kind" = claude ] && cache_writable || a+=(-e CONDA_PKGS_DIRS="$HOME/.cache/conda/pkgs")
   case "$FIREWALL" in
     1)     a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=1 -e DEVBOX_ALLOW_DOMAINS="$ALLOW_DOMAINS") ;;
@@ -760,9 +760,9 @@ up() {
     -e CLAUDE_CONFIG_DIR="$HOME/.claude"
     -e DEVBOX_TG_BOT="$TG_BOT" -e DEVBOX_CLAUDE_ARGS="$CLAUDE_ARGS" -e DEVBOX_RESUME="$resume" -e DEVBOX_SHELL="$LOGIN_SHELL"
     -e DEVBOX_APPROVALS="$(approvals)" -e DEVBOX_BYPASS="$(bypass && echo 1 || echo 0)"
-    -v "devbox-vscode-$(id -un):$HOME/.vscode-server" -v "devbox-cursor-$(id -un):$HOME/.cursor-server"
     -e DEVBOX_IDE_EXTENSIONS="$(ide_wanted | paste -sd' ' -)" -e DEVBOX_IDE_AGENT="$IDE_AGENT" --label devcontainer.metadata="$(ide_metadata)"
     --mount "type=bind,src=$LIVE_DIR,dst=/mnt/devbox,bind-propagation=rslave")
+  home_mount vscode "$HOME/.vscode-server"; home_mount cursor "$HOME/.cursor-server"
   [ "$AGENT" != opencode ] || ALLOW_DOMAINS+=" opencode.ai models.dev registry.npmjs.org"   # its model list, provider packages
   box_args claude "$NAME"
   a+=(--label devbox.conf="$(conf_sum)")   # after box_args, which may create .devbox.conf
