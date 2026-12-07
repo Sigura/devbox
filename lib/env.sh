@@ -36,10 +36,12 @@ vol_make() {
 ux() { docker exec -u "$(id -u):$(id -g)" "$@"; }
 # docker logs -f that Ctrl+C always ends. As a background job of this non-interactive shell, docker
 # ignores SIGINT, so the trap gets it and kills docker even when the CLI wouldn't exit on its own.
+# The trap goes first: a SIGINT between the fork and the trap ended this shell and left docker running.
 follow_logs() {
-  docker logs -f "$@" & local pid=$!
-  trap 'kill -9 "$pid" 2>/dev/null' INT TERM
-  wait "$pid"
+  local prev="${!:-}"
+  trap '[ "${!:-}" = "$prev" ] || kill -9 "$!" 2>/dev/null; exit 130' INT TERM
+  docker logs -f "$@" &
+  wait "$!"
 }
 # jq on the host, or the image's.
 json_query() { if command -v jq >/dev/null; then jq -r "$@"; else docker run --rm -i --entrypoint jq "$IMAGE" -r "$@"; fi; }

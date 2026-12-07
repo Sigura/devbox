@@ -979,7 +979,20 @@ def bridge(args):
             try:
                 state["sock"].sendall(line)
             except OSError:
-                pass   # down() sees the socket close, answers this call and reconnects
+                # The server is gone, though down() may not have seen it yet: this line never reached it,
+                # so it waits for the new server instead of getting down()'s "restarted during this call".
+                pending.discard(mid)
+                old = state["sock"]
+                if not ready.wait_for(lambda: state["sock"] not in (None, old), RECONNECT_S):
+                    if mid is not None:
+                        emit({"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": f"{args.name}'s server is down"}})
+                    continue
+                if mid is not None:
+                    pending.add(mid)
+                try:
+                    state["sock"].sendall(line)
+                except OSError:
+                    pass   # down() sees the socket close, answers this call and reconnects
     with lock:
         state["closing"] = True
         if state["sock"] is not None:
