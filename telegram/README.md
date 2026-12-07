@@ -213,7 +213,10 @@ Claude Code can refuse `--channels` for the logged-in account (`--channels block
 or `Channels are not currently available`). It still starts the plugin, which connects to the
 daemon and gets the hook events, but drops every message the plugin hands it. The plugin then
 types each message into Claude's own tmux pane instead, as an ordinary prompt:
-- **When:** only once Claude's pane (`$TMUX_PANE`) shows one of those refusals; with channels
+- **When:** only once Claude's pane (`$TMUX_PANE`) shows one of those refusals, or Claude's log of
+  this MCP server says `Channel notifications skipped` (Claude Code 2.1.316 folds the refusal into
+  `1 more notice hidden`). The log is the newest file started before the server in
+  `~/.cache/claude-cli-nodejs/<project>/mcp-logs-plugin-telegram-telegram/`. With channels
   working nothing changes. Outside tmux (a host session started without it) there's no fallback.
 - **What is typed:** `<channel source="plugin:telegram:telegram" chat_id=… user=… ts=…>text</channel>`,
   the same tag a channel message has, so Claude replies with the `reply` tool and the status message,

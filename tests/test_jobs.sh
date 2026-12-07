@@ -58,6 +58,20 @@ has "device list quoted" "$(run_line)" '--gpus "device=0,1" '
 eq "--gpus=none: no GPU" "$(run_line | grep -c -- '--gpus' || true)" 0
 : > "$STUB_LOG"; "$DEVBOX" job -- true >/dev/null 2>&1
 has "default GPUS without --gpus" "$(run_line)" "--gpus all "
+eq "CAP_ADD/MEMLOCK off: none of theirs" "$(run_line | grep -cE -- 'SYS_NICE|IPC_LOCK|DEVBOX_CAPS|memlock' || true)" 0
+# NUMA (docs/jobs.md): only the listed capabilities, handed to the user's processes by the entrypoint.
+cp .devbox.conf "$T/conf.bak"; printf 'CAP_ADD=( SYS_NICE IPC_LOCK )\nMEMLOCK=unlimited\n' >> .devbox.conf
+: > "$STUB_LOG"; "$DEVBOX" job -- true >/dev/null 2>&1
+has "CAP_ADD: --cap-add each" "$(run_line)" "--cap-add SYS_NICE --cap-add IPC_LOCK "
+has "CAP_ADD: the entrypoint hands them on" "$(run_line)" "-e DEVBOX_CAPS=sys_nice,ipc_lock "
+has "MEMLOCK=unlimited" "$(run_line)" "--ulimit memlock=-1:-1 "
+echo 'CAP_ADD=( SYS_ADMIN )' >> .devbox.conf
+: > "$STUB_LOG"; out="$("$DEVBOX" job -- true 2>&1 || true)"
+has "CAP_ADD: others refused" "$out" "CAP_ADD: SYS_ADMIN isn't one devbox gives; only SYS_NICE"
+eq "CAP_ADD refused: no container" "$(run_line)" ""
+printf 'CAP_ADD=()\nMEMLOCK=1g\n' >> .devbox.conf
+has "MEMLOCK: only unlimited" "$("$DEVBOX" job -- true 2>&1 || true)" "MEMLOCK must be unlimited"
+cp "$T/conf.bak" .devbox.conf
 # Two jobs in the same second get different names (CI's smoke test starts them that fast).
 # A stub date pins the job's timestamp, so the clock can't move past the logs made for it.
 rm -f "$T"/st/*   # earlier jobs here may have started in this very second

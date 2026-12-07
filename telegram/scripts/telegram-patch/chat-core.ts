@@ -749,12 +749,25 @@ let channelsRefused = false
 // A permission dialog is open in the terminal: Enter there would answer it, so typing waits.
 let dialogOpen = false
 const typedQueue: string[] = []
+// Claude Code 2.1.316 folds that startup line into "N more notices hidden"; its log of this MCP
+// server still says it. One file per connection, named by its start time, which precedes this process.
+const startedAt = Date.now() - process.uptime() * 1000
+let mcpLogDir: string | undefined
+
+function mcpLogSaysSkipped(): boolean {
+  if (!mcpLogDir || !existsSync(mcpLogDir)) return false
+  const mine = readdirSync(mcpLogDir)
+    .map(name => ({ name, t: Date.parse(name.replace(/T(\d\d)-(\d\d)-(\d\d)-(\d+)Z\.jsonl$/, 'T$1:$2:$3.$4Z')) }))
+    .filter(f => f.t <= startedAt)
+    .sort((a, b) => b.t - a.t)[0]
+  return !!mine && /Channel notifications skipped/.test(readFileSync(join(mcpLogDir, mine.name), 'utf8'))
+}
 
 function checkChannelsRefused(): boolean {
   const pane = process.env.TMUX_PANE
   if (channelsRefused || !pane) return channelsRefused
   const r = spawnSync('tmux', ['capture-pane', '-p', '-J', '-t', pane, '-S', '-'], { encoding: 'utf8', timeout: 5000 })
-  if (r.status === 0 && CHANNELS_REFUSED.test(r.stdout)) {
+  if ((r.status === 0 && CHANNELS_REFUSED.test(r.stdout)) || mcpLogSaysSkipped()) {
     channelsRefused = true
     log('Claude Code refused --channels, typing messages into its terminal instead')
   }
@@ -935,7 +948,10 @@ export function channelSession(): { pid: number; cwd: string } | undefined {
     log('claude runs without --channels, not receiving messages')
     return
   }
-  return { pid, cwd: realpathSync(`/proc/${pid}/cwd`) }
+  const cwd = realpathSync(`/proc/${pid}/cwd`)
+  mcpLogDir = join(process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache'), 'claude-cli-nodejs',
+    cwd.replace(/[^A-Za-z0-9]/g, '-'), `mcp-logs-plugin-${cfg.name}-${cfg.name}`)
+  return { pid, cwd }
 }
 
 export function startBridge(claudePid: number, cwd: string): void {

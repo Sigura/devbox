@@ -168,6 +168,19 @@ has "ls lists a running job" "$("$DEVBOX" ls)" "$jid"
 has "job stop" "$("$DEVBOX" job stop "${jid##*-job-}")" "stopped $jid (exit"
 has "jobs: marked stopped" "$("$DEVBOX" jobs | grep "$jid")" "(stopped)"
 
+# CAP_ADD/MEMLOCK (docs/jobs.md): the job's command, as the user, holds SYS_NICE (bit 23 of CapAmb)
+# and an unlimited memlock; without them, neither.
+numa_job() { job_done "$("$DEVBOX" job -- sh -c 'id -un; grep CapAmb /proc/self/status; echo "memlock $(ulimit -l)"')" >/dev/null; "$DEVBOX" job logs; }
+out="$(numa_job)"
+has "numa off: no ambient caps" "$out" "CapAmb:	0000000000000000"
+has "numa off: Docker's memlock" "$out" "memlock 8192"
+cp .devbox.conf "$T/conf.bak"; printf 'CAP_ADD=( SYS_NICE )\nMEMLOCK=unlimited\n' >> .devbox.conf
+out="$(numa_job)"
+has "numa: the user's command" "$out" "$(id -un)"
+has "numa: SYS_NICE ambient" "$out" "CapAmb:	0000000000800000"
+has "numa: memlock unlimited" "$out" "memlock unlimited"
+cp "$T/conf.bak" .devbox.conf
+
 # APT_PACKAGES: restart builds the project's image FROM the base; the container and jobs run on it.
 echo 'APT_PACKAGES=( figlet )' >> .devbox.conf
 out="$("$DEVBOX" restart </dev/null 2>&1)" || { fail "apt: restart"; tail -30 <<<"$out"; }

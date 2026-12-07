@@ -266,6 +266,11 @@ box_args() {
   elif [ "$GPUS" != none ]; then a+=(--gpus "$GPUS" -e NVIDIA_DRIVER_CAPABILITIES="$NVIDIA_CAPS"); fi
   [ -n "$MEMORY" ] && a+=(--memory "$MEMORY")
   [ -n "$CPUS" ] && a+=(--cpus "$CPUS")
+  # Docker gives added capabilities to root only; DEVBOX_CAPS tells the entrypoint to hand them on.
+  local c caps=""
+  for c in ${CAP_ADD[@]+"${CAP_ADD[@]}"}; do a+=(--cap-add "$c"); caps+="${caps:+,}${c,,}"; done
+  [ -z "$caps" ] || a+=(-e DEVBOX_CAPS="$caps")
+  [ "$MEMLOCK" != unlimited ] || a+=(--ulimit memlock=-1:-1)
   [ -n "$ENV_FILE" ] && a+=(--env-file "$ENV_FILE")
   # Your git identity (name, email) from either place git reads it.
   for m in "$HOME/.gitconfig" "$HOME/.config/git/config"; do [ -f "$m" ] && a+=(-v "$m:$m:ro"); done

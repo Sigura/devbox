@@ -10,6 +10,9 @@ GPUS=all                        # or '"device=1"' to leave GPU 0 for yourself, o
 SHM_SIZE=32g                    # PyTorch DataLoader workers live in /dev/shm
 MEMORY=96g
 CPUS=16
+# CAP_ADD=( SYS_NICE )          # NUMA placement (numactl --interleave=all, mbind) for CPU-offloaded models;
+#                               # IPC_LOCK is the other one allowed. Claude's container, jobs and services
+# MEMLOCK=unlimited             # mlock without a cap (llama.cpp --mlock); off: Docker's 8 MiB (docs/jobs.md)
 
 # Read-only data and sibling repos (ml2perfect-smile loads ../ml2cv etc. by relative path).
 RO_MOUNTS=(

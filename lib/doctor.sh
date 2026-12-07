@@ -210,6 +210,17 @@ d_containers() {
   printf '%s' "$lines"
 }
 
+# CAP_ADD/MEMLOCK: shown where they matter (more than one NUMA node, or set), with what a failing check needs.
+d_numa() {
+  local nodes need=""
+  nodes="$(compgen -G "${DEVBOX_SYS:-/sys}/devices/system/node/node[0-9]*" | wc -l)"
+  [ "$nodes" -gt 1 ] || [ ${#CAP_ADD[@]} -gt 0 ] || [ -n "$MEMLOCK" ] || return 0
+  d_info "NUMA and locked memory ($nodes NUMA nodes here), for Claude's container, jobs and services: SYS_NICE $([[ " ${CAP_ADD[*]} " == *" SYS_NICE "* ]] && echo on || echo off), IPC_LOCK $([[ " ${CAP_ADD[*]} " == *" IPC_LOCK "* ]] && echo on || echo off) (CAP_ADD), MEMLOCK=${MEMLOCK:-off}"
+  [[ " ${CAP_ADD[*]} " == *" SYS_NICE "* ]] || need="numactl --interleave/--membind failing with \"set_mempolicy: Operation not permitted\" needs CAP_ADD=( SYS_NICE )"
+  [ "$MEMLOCK" = unlimited ] || need+="${need:+; }ulimit -l 8192 (mlock of a model fails) needs MEMLOCK=unlimited"
+  [ -z "$need" ] || d_info "$need in .devbox.conf; then devbox restart; a service: devbox serve stop NAME, and start it again (devbox serve NAME -- CMD) (docs/jobs.md)"
+}
+
 doctor() {
   local docker=1 have want owner m d n bi
   echo "${D_BOLD}devbox doctor${NAME:+ for $NAME} ($PROJECT):${D_OFF}"
@@ -251,9 +262,13 @@ doctor() {
         if behind="$(commits_behind "$NAME")" && [ "$behind" != 0 ]; then d_note "$NAME was made $behind commits ago: devbox upgrade brings everything up to date"; fi
         have="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$NAME" | sed -n 's/^DEVBOX_FIREWALL=//p')"
         [ "${have:-0}" = "$FIREWALL" ] || d_note "$NAME runs with FIREWALL=${have:-0}: devbox restart applies FIREWALL=$FIREWALL"
+        have="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$NAME" | sed -n 's/^DEVBOX_CAPS=//p')|$(docker inspect -f '{{range .HostConfig.Ulimits}}{{.Name}}{{end}}' "$NAME")"
+        want="$(IFS=,; echo "${CAP_ADD[*]+${CAP_ADD[*],,}}")|$([ "$MEMLOCK" != unlimited ] || echo memlock)"
+        [ "$have" = "$want" ] || d_note "$NAME runs with other CAP_ADD/MEMLOCK than .devbox.conf has: devbox restart applies them"
       fi
     fi
   fi
+  [ -z "$NAME" ] || d_numa
 
   [ $docker = 0 ] || d_containers
 

@@ -118,3 +118,22 @@ devbox serve stop legacy           # stops and removes the container; the log st
 - The firewall applies as for jobs: hosts the server talks to (a database, an API) go into
   `ALLOW_DOMAINS` or `devbox net allow HOST`, which also reaches running services in proxy mode.
 - `devbox down` leaves services running; `devbox reset` and `devbox clean` remove them.
+
+## NUMA and locked memory (`CAP_ADD`, `MEMLOCK`)
+A model offloaded to the CPU (llama.cpp, KTransformers) on a host with several NUMA nodes wants its
+memory spread over them and locked. Docker's defaults refuse both: `numactl --interleave=all` fails
+with `set_mempolicy: Operation not permitted` (mbind, set_mempolicy and move_pages need `SYS_NICE`),
+and `ulimit -l` is 8192 KiB, so `--mlock` can't lock the model. Both settings are off by default:
+```bash
+CAP_ADD=( SYS_NICE )   # SYS_NICE: NUMA placement; IPC_LOCK: the other one devbox allows; any other stops devbox
+MEMLOCK=unlimited      # docker --ulimit memlock=-1:-1
+```
+- They apply alike to Claude's container, jobs and services. `devbox restart` applies a change to
+  Claude's container and a new job gets it (`job restart` makes a new container too), but `serve restart`
+  keeps the container: `serve stop NAME` and `serve NAME … -- CMD` again.
+- The capabilities reach your processes (Claude's session, the job's or service's command and what
+  they start) as ambient capabilities; a `devbox sh` or `docker exec` shell doesn't get them, its
+  `ulimit -l` still is the container's.
+- `devbox doctor` shows both on a host with more than one NUMA node, and what a failing check needs.
+- Check in a job: `devbox job -- sh -c 'numactl --interleave=all true && echo ok; ulimit -l'` gives
+  `ok` and `unlimited` (numactl: `APT_PACKAGES=( numactl )`).

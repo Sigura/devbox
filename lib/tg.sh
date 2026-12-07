@@ -287,8 +287,11 @@ tg_check() {
     [ "${n:-0}" = 0 ] || d_note "Telegram is switched off for this project in /mcp ($f): the container switches it back on when it starts: devbox restart"
     # Claude Code can refuse --channels for the account's organization: the plugin still connects to
     # the daemon (the session and its topic look fine), and types each message into Claude's terminal
-    # as a prompt instead (telegram/README.md). Only Claude's startup lines say so.
-    if running && ux "$NAME" tmux capture-pane -p -t claude -S -3000 2>/dev/null | grep -q -- '--channels blocked by org policy'; then
+    # as a prompt instead (telegram/README.md). Claude's startup lines say so (2.1.316 folds them into
+    # "N more notices hidden"), and so does its log of the plugin's MCP server, newest file last.
+    if running && { ux "$NAME" tmux capture-pane -p -t claude -S -3000 2>/dev/null | grep -q -- '--channels blocked by org policy' \
+      || ux "$NAME" bash -c 'f="$(ls -1 "$1"/*.jsonl 2>/dev/null | tail -1)"; [ -n "$f" ] && grep -q "Channel notifications skipped" "$f"' \
+        sh "$HOME/.cache/claude-cli-nodejs/${PROJECT//[^a-zA-Z0-9]/-}/mcp-logs-plugin-telegram-telegram" 2>/dev/null; }; then
       d_note "channels blocked by your organization's policy for the account in $NAME (Claude: \"--channels blocked by org policy\"): Telegram messages are typed into Claude's terminal as prompts instead, and permission prompts are answered there (devbox attach). For channels proper, an Owner of the account's claude.ai organization enables Organization settings → Claude Code → Channels (channelsEnabled); /status in devbox attach shows Channels: Configured but not active (blocked by org policy), and the account"
     fi
   esac

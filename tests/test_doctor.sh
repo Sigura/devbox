@@ -41,7 +41,8 @@ case "$1 ${2:-}" in
   "logs "*)  case "$last" in devbox-tg) printf '%b' "${STUB_TG_LOGS:-}" ;; proj) printf '%b' "${STUB_BOX_LOGS:-}" ;; esac ;;
   "ps "*)    [ -z "${STUB_RUN:-}" ] || case "$*" in *devbox=1*) echo proj ;; esac ;;
   "stats "*) echo "proj: CPU 12.5%, memory 1GiB / 16GiB (6.25%), 40 processes" ;;
-  "exec -u")  case "$*" in *" proj tmux capture-pane"*) printf '%b' "${STUB_PANE:-}" ;; *) exit 1 ;; esac ;;
+  "exec -u")  case "$*" in *" proj tmux capture-pane"*) printf '%b' "${STUB_PANE:-}" ;;
+                *" proj bash -c "*"Channel notifications skipped"*) [ -n "${STUB_SKIPPED:-}" ] || exit 1 ;; *) exit 1 ;; esac ;;
   "exec proj") case "$*" in
                  *nvidia-smi*) [ -z "${STUB_NVML:-}" ] || { echo "Failed to initialize NVML: Unknown Error"; exit 255; }
                                echo "0, GPU-bbb" ;;
@@ -201,6 +202,9 @@ has "tg channels blocked: typed instead" "$out" "typed into Claude's terminal"
 has "tg channels blocked: who fixes it" "$out" "Organization settings → Claude Code → Channels"
 eq "tg channels blocked: no FAIL" "$(grep -c 'FAIL channels blocked' <<<"$out" || true)" 0
 grep -q 'capture-pane -p -t claude -S -' "$STUB_LOG" && ok "tg channels: reads Claude's pane" || fail "tg channels: reads Claude's pane"
+out="$(STUB_BOX=1 STUB_OWNER="$T/proj" STUB_RUN=true STUB_PANE='  1 more notice hidden\n' STUB_SKIPPED=1 "$DEVBOX" tg check 2>&1 || true)"
+has "tg channels skipped (MCP log, banner hidden): noted" "$out" "--   channels blocked by your organization's policy for the account in proj"
+grep -q 'mcp-logs-plugin-telegram-telegram' "$STUB_LOG" && ok "tg channels: reads the plugin's MCP log" || fail "tg channels: reads the plugin's MCP log"
 eq "tg channels fine: quiet" "$(STUB_BOX=1 STUB_OWNER="$T/proj" STUB_RUN=true STUB_PANE='Reconnected to plugin:telegram:telegram.\n' "$DEVBOX" tg check 2>&1 | grep -c 'channels blocked' || true)" 0
 eq "tg no 409: quiet" "$(STUB_TG_UP=600 STUB_TG_LOGS='2026-10-30T10:00:00 polling\n' "$DEVBOX" tg check 2>&1 | grep -c 'reads this bot' || true)" 0
 rm -r .claude "$HOME/.claude-devbox/shared/.claude.json" "$HOME/.claude/channels/telegram"
@@ -217,6 +221,16 @@ has "mount missing: a note, not a failure" "$out" "--   mount $T/gone missing"
 has "env file missing" "$out" "FAIL ENV_FILE $T/secrets.env missing"
 has "no GPU" "$out" "FAIL GPUs: GPUS=all but nvidia-smi finds none"
 has "proxy not running" "$out" "FIREWALL=proxy, devbox-proxy not running: devbox up starts it"
+# CAP_ADD/MEMLOCK: only where they matter (more than one NUMA node, or set), with what a failing check needs.
+mkdir -p "$T/sys1/devices/system/node/node0" "$T/sys8/devices/system/node/node"{0,1}
+eq "numa: one node, settings off: quiet" "$(DEVBOX_SYS="$T/sys1" "$DEVBOX" doctor 2>&1 | grep -c 'NUMA' || true)" 0
+out="$(DEVBOX_SYS="$T/sys8" "$DEVBOX" doctor 2>&1 || true)"
+has "numa: shown on a NUMA host" "$out" "info NUMA and locked memory (2 NUMA nodes here), for Claude's container, jobs and services: SYS_NICE off, IPC_LOCK off (CAP_ADD), MEMLOCK=off"
+has "numa: what numactl needs" "$out" "set_mempolicy: Operation not permitted\" needs CAP_ADD=( SYS_NICE ); ulimit -l 8192 (mlock of a model fails) needs MEMLOCK=unlimited in .devbox.conf"
+out="$(printf 'CAP_ADD=( SYS_NICE )\nMEMLOCK=unlimited\n' | cat .devbox.conf - > "$T/numa.conf"; cp .devbox.conf "$T/conf.bak"; cp "$T/numa.conf" .devbox.conf
+  DEVBOX_SYS="$T/sys1" "$DEVBOX" doctor 2>&1 || true; cp "$T/conf.bak" .devbox.conf)"
+has "numa: set, shown on" "$out" "SYS_NICE on, IPC_LOCK off (CAP_ADD), MEMLOCK=unlimited"
+eq "numa: set, nothing needed" "$(grep -c 'needs CAP_ADD\|needs MEMLOCK' <<<"$out" || true)" 0
 # A driver update without a reboot: nvidia-smi fails, and so would every --gpus container start;
 # they start without GPUs instead, with a warning.
 mkdir -p "$T/mismatch"

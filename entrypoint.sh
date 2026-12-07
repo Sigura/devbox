@@ -38,4 +38,7 @@ esac
 
 [ "${DEVBOX_FIREWALL:-0}" = 0 ] || /usr/local/bin/firewall.sh
 [ $# -gt 0 ] || set -- /usr/local/bin/session.sh
-exec setpriv --reuid="$DEVBOX_UID" --regid="$DEVBOX_GID" --init-groups --inh-caps=-all "$@"
+# CAP_ADD (DEVBOX_CAPS=sys_nice,ipc_lock): ambient, so the user's processes keep them across exec.
+caps=""
+for c in ${DEVBOX_CAPS//,/ }; do caps+=",+$c"; done
+exec setpriv --reuid="$DEVBOX_UID" --regid="$DEVBOX_GID" --init-groups --inh-caps="-all$caps" ${caps:+--ambient-caps="${caps#,}"} "$@"

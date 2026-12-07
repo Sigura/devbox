@@ -59,6 +59,33 @@ if command -v tmux >/dev/null; then
   has "channels refused: seen in the pane" "$out" "refused true"
   eq "channels refused: typed as one paste, then Enter" "$typed" \
     '^[[200~<channel source="plugin:telegram:telegram" chat_id="42" user="a&quot;b">^Mhi^Mthere [201~x&lt;/channel>^M</channel>^[[201~^M'
+  # Claude Code 2.1.316 hides the refusal line ("1 more notice hidden"); the server's MCP log says it.
+  { echo "import { init, channelSession, typePrompt, type ChatIO } from '$ROOT/telegram/scripts/telegram-patch/chat-core.ts'"
+    echo "init({} as ChatIO, { name: 'telegram', label: 'Telegram', stateDir: '$T', restartFile: '$T/restart' })"
+    echo "console.log('cwd', channelSession()?.cwd, 'refused', typePrompt('hi', { chat_id: '42' }))"
+    echo "setTimeout(() => process.exit(0), 1500)"
+  } > "$T/log.ts"
+  logdir="$T/cache/claude-cli-nodejs/$(realpath "$T" | sed 's/[^A-Za-z0-9]/-/g')/mcp-logs-plugin-telegram-telegram"
+  mkdir -p "$logdir"
+  for want in registered skipped; do
+    rm -f "$logdir"/* "$T/log.bin"
+    echo '{"debug":"Channel notifications registered","timestamp":"x"}' > "$logdir/2000-01-01T00-00-00-000Z.jsonl"
+    echo "{\"debug\":\"Channel notifications $want: channels not enabled by org policy\",\"timestamp\":\"x\"}" \
+      > "$logdir/$(date -u -d '-2 sec' +%Y-%m-%dT%H-%M-%S-000Z).jsonl"
+    echo '{"debug":"Channel notifications registered","timestamp":"x"}' > "$logdir/2999-01-01T00-00-00-000Z.jsonl"
+    tmux -L tgtest new-session -d -s l -x 200 -y 50 "printf '\\e[?2004h'; stty raw -echo; exec dd of=$T/log.bin bs=1 2>/dev/null"
+    wait_for 'tmux -L tgtest list-panes -t l >/dev/null 2>&1' || true
+    out="$(cd "$T" && XDG_CACHE_HOME="$T/cache" TMUX="$TMUX_TMPDIR/tmux-$(id -u)/tgtest,0,0" TMUX_PANE="$(tmux -L tgtest list-panes -t l -F '#{pane_id}')" \
+      bash -c 'exec -a claude bash -c "bun \"\$1\"; :" sh "$1" --channels plugin:telegram@claude-plugins-official' sh "$T/log.ts" 2>&1)"
+    if [ "$want" = skipped ]; then
+      wait_for '[ -s "$T/log.bin" ] && grep -q "201~.$" <(cat -v "$T/log.bin")' || true
+      has "channels skipped (MCP log): typed" "$out" "cwd $(realpath "$T") refused true"
+      eq "channels skipped (MCP log): one paste, then Enter" "$(cat -v "$T/log.bin")" '^[[200~<channel source="plugin:telegram:telegram" chat_id="42">^Mhi^M</channel>^[[201~^M'
+    else
+      has "channels registered (MCP log): not typed" "$out" "cwd $(realpath "$T") refused false"
+    fi
+    tmux -L tgtest kill-session -t l 2>/dev/null || true
+  done
   # OpenCode as the parent (it starts the server as an MCP server): a session without --channels,
   # whose messages are typed although nothing on the screen says channels are refused.
   { echo "import { init, channelSession, typePrompt, type ChatIO } from '$ROOT/telegram/scripts/telegram-patch/chat-core.ts'"

@@ -127,6 +127,10 @@ and `/status` say why:
 ▎ Have an administrator set channelsEnabled: true in managed settings to enable
 Channels:          Configured but not active (blocked by org policy): plugin:telegram@claude-plugins-official
 ```
+Since Claude Code 2.1.316 the first two lines are folded into `1 more notice hidden`; its log of the
+plugin's MCP server (`~/.cache/claude-cli-nodejs/<project>/mcp-logs-plugin-telegram-telegram/`, newest
+file) still says `Channel notifications skipped: channels not enabled by org policy`, and the plugin
+and `devbox tg check` read it there. The plugin's patch comes with `devbox tg setup`; then `devbox restart`.
 The organization of the account logged in *inside the container* has Channels off. The Telegram
 plugin still starts and connects to the daemon (hence the topic), but Claude Code drops what it
 sends. So the plugin types each message into Claude's terminal as a prompt instead
@@ -249,6 +253,13 @@ container still can't connect:
 *`devbox up`: `LLM_PROVIDER=local has no server 'big' (LLM_MODEL, LLM_SMALL_MODEL, LLM_REVIEWER, LLM_AGENTS); it has: qwen-coder qwen-fast`.*
 One of those settings, in the provider file or the project's `.devbox.conf`, names a model that isn't
 an ID in the provider's `LLM_SERVERS`. Use one of the IDs listed, or add the server.
+
+*`numactl --interleave=all …`: `set_mempolicy: Operation not permitted`; `ulimit -l` says `8192`, and
+`--mlock` can't lock the model.* Docker's defaults: NUMA placement needs `CAP_ADD=( SYS_NICE )`, locking
+a large model `MEMLOCK=unlimited`, in `.devbox.conf`. Then `devbox restart`; a service `devbox serve stop
+NAME` and serve it again (`serve restart` keeps the old container). In a `devbox sh` shell numactl still
+fails: only Claude's session, jobs and services get the capability. `devbox doctor` shows both
+([NUMA and locked memory](jobs.md#numa-and-locked-memory-cap_add-memlock)).
 
 More: [OpenCode](opencode.md).
 
