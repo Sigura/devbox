@@ -7,7 +7,7 @@ mkdir -p "$T/bin" "$T/sys" "$T/proj"; (cd "$T/proj" && git init -q)
 # The machine's commands, less the ones deps looks for, so the test doesn't depend on what this host has.
 for f in /usr/local/bin/* /usr/bin/* /bin/*; do
   n="${f##*/}"; case "$n" in jq|gh|curl|apt-get|sudo|docker|nvidia-smi|nvidia-ctk|nvidia-container-cli) continue ;; esac
-  [ -e "$T/sys/$n" ] || ln -s "$f" "$T/sys/$n"
+  [ -e "$T/sys/$n" ] || [ -L "$T/sys/$n" ] || ln -s "$f" "$T/sys/$n"
 done
 export STUB_LOG="$T/docker.log" STUB_INPUTS=""
 cat > "$T/bin/docker" <<'STUB'
