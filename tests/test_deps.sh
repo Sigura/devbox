@@ -35,6 +35,11 @@ printf 'voice whisper-tiny 0 org/repo abc model.bin %s 5\n' 2cf24dba5fb0a30e26e8
 cd "$T/proj" || exit 1
 printf 'GPUS=none\nGH_PR=off\nTG_VOICE=on\n' > .devbox.conf
 
+out="$("$DEVBOX" deps 2>&1)" || true
+grep -q "voice weights\|engine" <<<"$out" && fail "no bot: no weights or engine" || ok "no bot: no weights or engine"
+has "no bot: tg setup offered" "$out" "Telegram: optional, no bot yet: devbox tg setup"
+mkdir -p "$HOME/.claude/channels/telegram"; echo TELEGRAM_BOT_TOKEN=x > "$HOME/.claude/channels/telegram/.env"
+
 out="$("$DEVBOX" deps 2>&1)" && fail "missing deps: exit 1" || ok "missing deps: exit 1"
 has "docker" "$out" "ok   docker 27.0"
 has "jq missing" "$out" "FAIL jq: missing, for reading Claude's JSON (without it: a container per read): devbox deps install (apt package jq)"
@@ -55,8 +60,12 @@ has "engine env made" "$(cat "$STUB_LOG")" "devbox-claude:latest devbox-conda in
 has "weights ok after" "$out" "ok   voice weights: whisper-tiny (1 MB)"
 has "engine ok after" "$out" "ok   voice and /po engine: its env in $HOME/.devbox/tg-polish"
 
-# -y: apt runs without asking.
-"$DEVBOX" deps install -y </dev/null >/dev/null 2>&1 || true
+# No terminal and no -y: apt isn't run.
+"$DEVBOX" deps install </dev/null >/dev/null 2>&1 || true
+grep -q '^sudo' "$STUB_LOG" && fail "no sudo without a terminal" || ok "no sudo without a terminal"
+# -y: apt runs without asking, whatever the answer would be.
+echo n | "$DEVBOX" deps install -y >/dev/null 2>&1 || true
+has "apt update with -y" "$(cat "$STUB_LOG")" "sudo apt-get update"
 has "apt with -y" "$(cat "$STUB_LOG")" "sudo apt-get install -y jq"
 
 # A file whose SHA-256 differs is deleted, not kept.

@@ -23,10 +23,13 @@ deps_weight() {
   echo "$name $miss $total"
 }
 deps_mb() { echo "$(( ($1 + 1048575) / 1048576 )) MB"; }
-deps_engine() { [ "$TG_VOICE" = on ] || [ -n "$TG_POLISH_MODELS" ]; }
+# The weights and the engine only count where tg_up would start them: a bot set up, the daemon not off.
+deps_tg_on() { [ "$TG_DAEMON" != off ] && [ -f "$TG_STATE/.env" ]; }
+deps_voice() { deps_tg_on && [ "$TG_VOICE" = on ]; }
+deps_engine() { deps_tg_on && { [ "$TG_VOICE" = on ] || [ -n "$(tg_polish_dir || true)" ]; }; }
 deps_engine_made() { [ -f "$TG_POLISH_HOME/.devbox/conda-env.sha256" ]; }
 deps_card_mb() { local g; g="$(gpus_value TG_POLISH_GPUS "$TG_POLISH_GPUS")" || exit 1; tg_card_mb "$g"; }
-deps_tg_patched() { bash "$HOME/.claude/scripts/tg-patch.sh" check 2>/dev/null && ! tg_behind; }
+deps_desktop() { [[ "$(docker info -f '{{.OperatingSystem}}' 2>/dev/null)" == *"Docker Desktop"* ]]; }
 
 deps_ls() {
   local docker=1 t p why have want mb kind name miss total
@@ -42,7 +45,7 @@ deps_ls() {
   if [ "$GPUS" != none ]; then
     if ! command -v nvidia-smi >/dev/null; then d_fail "GPUs: GPUS=$GPUS but no NVIDIA driver (nvidia-smi): install it, or GPUS=none"
     elif ! command -v nvidia-ctk >/dev/null && ! command -v nvidia-container-cli >/dev/null \
-         && ! { [ $docker = 1 ] && docker info -f '{{json .Runtimes}}' 2>/dev/null | grep -q nvidia; }; then
+         && ! { [ $docker = 1 ] && { deps_desktop || docker info -f '{{json .Runtimes}}' 2>/dev/null | grep -q nvidia; }; }; then
       d_fail "GPUs: no nvidia-container-toolkit for docker: README: Requirements (or GPUS=none)"
     else d_ok "GPUs: NVIDIA driver and container toolkit"; fi
   fi
@@ -57,7 +60,7 @@ deps_ls() {
   fi
   d_info "Claude login: devbox doctor checks it; devbox login (or /login in devbox attach) makes one"
 
-  if [ "$TG_VOICE" = on ]; then
+  if deps_voice; then
     mb="$(deps_card_mb)"
     for kind in voice polish; do
       [ "$kind" = voice ] || tg_own_polish || continue
@@ -69,11 +72,13 @@ deps_ls() {
   if deps_engine; then
     if deps_engine_made; then d_ok "voice and /po engine: its env in $TG_POLISH_HOME"
     else d_fail "voice and /po engine: no env in $TG_POLISH_HOME yet (3.4 GB): devbox deps install (or the Telegram container's first start)"; fi
+    [ ! -f "$TG_POLISH_HOME/environment.yml" ] || cmp -s "$DEVBOX_DIR/telegram/scripts/polish/environment.yml" "$TG_POLISH_HOME/environment.yml" \
+      || d_note "voice and /po engine: its env was made from an older environment.yml: rm -rf $TG_POLISH_HOME, then devbox deps install makes it again"
   fi
   if [ -f "$TG_STATE/.env" ]; then
-    if deps_tg_patched; then d_ok "Telegram: plugin patched, scripts and hooks current in ~/.claude"
-    elif [ -f "$HOME/.claude/scripts/tg-patch.sh" ]; then d_fail "Telegram: the patch or scripts in ~/.claude are behind this checkout: devbox deps install"
-    else d_fail "Telegram: scripts not in ~/.claude: devbox tg setup"; fi
+    if [ ! -f "$HOME/.claude/scripts/tg-patch.sh" ]; then d_fail "Telegram: scripts not in ~/.claude: devbox tg setup"
+    elif tg_behind; then d_fail "Telegram: the patch or scripts in ~/.claude are behind this checkout: devbox deps install"
+    else d_ok "Telegram: plugin patched, scripts and hooks current in ~/.claude"; fi
   elif [ "$TG_DAEMON" != off ]; then
     d_info "Telegram: optional, no bot yet: devbox tg setup (asks for the bot's token and pairs your account)"
   fi
@@ -87,13 +92,15 @@ deps_install() {
   if [ ${#pkgs[@]} -gt 0 ]; then
     echo "devbox: deps: missing on this machine: ${pkgs[*]}"
     if ! command -v apt-get >/dev/null; then die "deps: no apt-get here: install ${pkgs[*]} with your package manager, then devbox deps install again"; fi
-    echo "  sudo apt-get install -y ${pkgs[*]}"
-    if [ "$YES" = 1 ] || w_yn "Run it now?" Y; then sudo apt-get install -y "${pkgs[@]}" || die "deps: apt-get failed"
+    echo "  sudo apt-get update && sudo apt-get install -y ${pkgs[*]}"
+    # Without a terminal to answer, only -y runs sudo.
+    if [ "$YES" = 1 ] || w_yn "Run it now?" "$([ -t 0 ] && echo Y || echo N)"; then
+      { sudo apt-get update && sudo apt-get install -y "${pkgs[@]}"; } || die "deps: apt-get failed"
     else echo "devbox: deps: skipped; the rest goes on without them"; fi
   fi
   need_docker
   need_image
-  if [ "$TG_VOICE" = on ]; then
+  if deps_voice; then
     command -v curl >/dev/null || die "deps: the weights need curl"
     mb="$(deps_card_mb)"
     tg_weights voice "$mb"
@@ -103,10 +110,7 @@ deps_install() {
     echo "devbox: deps: the voice and /po engine's env into $TG_POLISH_HOME (3.4 GB, several minutes)"
     tg_engine_env || die "deps: the engine's env didn't install; devbox deps install tries again"
   fi
-  if [ -f "$TG_STATE/.env" ] && [ -f "$HOME/.claude/scripts/tg-patch.sh" ] && ! deps_tg_patched; then
-    tg_copy
-    bash "$HOME/.claude/scripts/tg-patch.sh" apply || die "deps: the Telegram patch didn't apply to the plugin: devbox tg setup"
-  fi
+  if [ -f "$TG_STATE/.env" ] && tg_behind; then tg_update; fi
   echo
   deps_ls
 }
