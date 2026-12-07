@@ -26,6 +26,10 @@
 #                                                   each GPU's load and user, which host GPU is cuda:N in the
 #                                                   containers, the container's CPU/memory, ports, Telegram topic,
 #                                                   every devbox container running/stopped (this project's in bold)
+#   devbox deps [install] [-y]                      what the settings need outside the image: host tools (curl git
+#                                                   python3 jq, gh with GH_PR=on), GPU toolkit, the image, the
+#                                                   TG_VOICE/TG_POLISH weights for this GPU, their engine's env,
+#                                                   the Telegram patch; install gets them (apt asks first; -y: no)
 #   devbox [-s NAME] up [--continue|--resume ID] [--role ROLE] [SAMPLE OPTS] [SETUP OPTS]
 #                                                   create/start the container, claude runs in tmux; an empty
 #                                                   folder first gets ROLE's agent template in .claude/, if
@@ -217,7 +221,7 @@ label() { docker inspect -f "{{index .Config.Labels \"$2\"}}" "$1"; }
 all_boxes() { docker ps -a --filter label=devbox=1 --format '{{.Names}}' | sort; }
 all_jobs() { docker ps -a --filter label=devbox.job=1 --format '{{.Names}}' | sort; }
 all_serves() { docker ps -a --filter label=devbox.serve=1 --format '{{.Names}}' | sort; }
-COMMANDS="up attach sh run install job jobs serve llm samples restart stop down logs mount umount config approvals inspect features plugin template doctor \
+COMMANDS="up attach sh run install job jobs serve llm samples restart stop down logs mount umount config approvals inspect features plugin template doctor deps \
 reset init login ide ls stats build upgrade images cache prune clean tg net help"
 
 # `devbox CMD --help`: the header lines about CMD (its line and the indented ones under it).
@@ -350,7 +354,7 @@ case " $COMMANDS version _job-notify " in
      die "unknown command '$cmd'${s:+; did you mean: $s?} (devbox help lists them)" ;;
 esac
 case "$cmd" in
-  prune|clean|reset|upgrade|stop|down|restart|jobs|cache)
+  prune|clean|reset|upgrade|stop|down|restart|jobs|cache|deps)
     rest=(); for x in "$@"; do case "$x" in -y|--yes) YES=1 ;; *) rest+=("$x") ;; esac; done
     set -- ${rest[@]+"${rest[@]}"} ;;
 esac
@@ -556,7 +560,7 @@ IMAGE="${IMAGE:-$IMAGE_REPO:latest}"
 # Container name = project folder name (+ -session); CONTAINER_NAME in .devbox.conf overrides it.
 NAME="${CONTAINER_NAME:-$(basename "$PROJECT")}${SESSION:+-$SESSION}"
 NAME="$(printf '%s' "$NAME" | tr -c 'a-zA-Z0-9_.-' '-' | sed 's/^[^a-zA-Z0-9]*//')"
-case "$cmd" in build|upgrade|ls|stats|images|prune|clean|tg|login|net|doctor|version|cache) ;;   # fleet commands work from any dir
+case "$cmd" in build|upgrade|ls|stats|images|prune|clean|tg|login|net|doctor|deps|version|cache) ;;   # fleet commands work from any dir
   *) [ -n "$NAME" ] || die "can't make a container name from $PROJECT; set CONTAINER_NAME" ;; esac
 LIVE_DIR="$HOME/.devbox/mounts/$NAME"
 
@@ -587,6 +591,8 @@ LIVE_DIR="$HOME/.devbox/mounts/$NAME"
 . "$DEVBOX_DIR/lib/gh.sh"
 # shellcheck source=lib/doctor.sh
 . "$DEVBOX_DIR/lib/doctor.sh"
+# shellcheck source=lib/deps.sh
+. "$DEVBOX_DIR/lib/deps.sh"
 claude_project
 
 # Commands that talk to Docker say so up front when it can't be reached, instead of its raw error
@@ -598,7 +604,7 @@ case "$cmd" in
   ide) [ "${1:-list}" != sync ] || need_docker ;;
   cache) [ "${1:-}" != seed ] || need_docker ;;
 esac
-case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net|ide|llm|approvals|inspect|features|template|doctor|version|cache|_job-notify) ;; *) mine ;; esac
+case "$cmd" in build|upgrade|ls|stats|images|prune|config|samples|tg|init|login|net|ide|llm|approvals|inspect|features|template|doctor|deps|version|cache|_job-notify) ;; *) mine ;; esac
 
 # Options: up/restart/init take the setup answers too; samples only its own.
 case "$cmd" in
@@ -767,6 +773,11 @@ case "$cmd" in
            exec "$SELF" ${SESSION:+-s "$SESSION"} restart ;;
   template) template_cmd "$@" ;;
   doctor)  doctor ;;
+  deps)    case "${1:-ls}" in
+             ls)      deps_ls ;;
+             install) . "$DEVBOX_DIR/wizard.sh"; deps_install ;;
+             *)       die "deps [install] [-y]" ;;
+           esac ;;
   sh)      need; ux -it -w "$PROJECT" "$NAME" sh -c 's="${DEVBOX_SHELL:-bash}"; command -v "$s" >/dev/null || s=bash; exec "$s" -l "$@"' sh "$@" ;;
   install)
     keep=0; [ "${1:-}" != --keep ] || { keep=1; shift; }

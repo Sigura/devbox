@@ -41,11 +41,13 @@ tg_card_mb() {
     { if ($2 > all) all = $2; if (($1 in want) && $2 > mine) mine = $2 }
     END { print (mine ? mine : all) + 0 }' <<<"$cards"
 }
+tg_manifest() { echo "${DEVBOX_TG_WEIGHTS:-$DEVBOX_DIR/telegram/scripts/polish/weights.tsv}"; }
+tg_weights_name() { awk -v k="$1" -v mb="$2" '$1 == k && $3 <= mb && $3 >= best { best = $3; n = $2 } END { print n }' "$(tg_manifest)"; }
 # tg_weights KIND MB: KIND's weights for a machine whose largest card has MB, from the manifest into
 # TG_MODELS_HOME. A file of the manifest's size is taken as checked: its SHA-256 was, before it got its name.
 tg_weights() {
-  local man="${DEVBOX_TG_WEIGHTS:-$DEVBOX_DIR/telegram/scripts/polish/weights.tsv}" name kind n repo rev file sum bytes f try
-  name="$(awk -v k="$1" -v mb="$2" '$1 == k && $3 <= mb && $3 >= best { best = $3; n = $2 } END { print n }' "$man")"
+  local man name kind n repo rev file sum bytes f try
+  man="$(tg_manifest)"; name="$(tg_weights_name "$1" "$2")"
   [ -n "$name" ] || die "tg: no $1 weights for this machine in $man"
   while read -r kind n _ repo rev file sum bytes; do
     [ "$kind" = "$1" ] && [ "$n" = "$name" ] || continue
@@ -151,6 +153,18 @@ tg_up() {
   # The engine starts before the bot's token is in the environment, and its failure leaves the daemon running.
   docker "${a[@]}" "$IMAGE" bash -c '[ -z "${TG_POLISH_HOME:-}" ] || bash "$HOME/.claude/scripts/tg-polish.sh" & set -a; . "$TELEGRAM_STATE_DIR/.env"; set +a; exec bun "$HOME/.claude/scripts/tg-daemon.ts"' >/dev/null
   echo "devbox: started $TG_NAME (Telegram daemon for $TG_STATE)"
+}
+# The engine's env made ahead of the Telegram container's first start (devbox deps install), as tg-polish.sh makes it.
+tg_engine_env() {
+  need_image
+  mkdir -p "$TG_POLISH_HOME"; chmod 700 "$TG_POLISH_HOME"
+  [ -f "$TG_POLISH_HOME/environment.yml" ] || cp "$DEVBOX_DIR/telegram/scripts/polish/environment.yml" "$TG_POLISH_HOME/environment.yml"
+  local a=(run --rm --init --security-opt no-new-privileges --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add CHOWN --cap-add KILL
+    -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)"
+    -e DEVBOX_CONDA_ROOT="$TG_POLISH_HOME/conda" -e DEVBOX_CONDA_ENV="$TG_POLISH_HOME/env" -e DEVBOX_PROJECT="$TG_POLISH_HOME"
+    -v "$TG_POLISH_HOME:$TG_POLISH_HOME")
+  [ "$FIREWALL" != 0 ] && a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=1)
+  docker "${a[@]}" "$IMAGE" devbox-conda install
 }
 
 # Copies telegram/scripts and telegram/hooks into ~/.claude (a changed file of yours is kept as .bak).
