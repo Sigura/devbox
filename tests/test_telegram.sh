@@ -189,6 +189,7 @@ const stub = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
   if (at === 'GET /mcp') return Response.json({ gh: { status: 'connected' }, x: { status: 'failed', error: 'boom' } })
   if (at.endsWith('/prompt_async')) return new Response(null, { status: 204 })
   if (at === 'GET /event') { calls.pop(); return new Response(events.splice(0).map(e => \`data: \${JSON.stringify(e)}\n\n\`).join(''), { headers: { 'content-type': 'text/event-stream' } }) }
+  if (at === 'GET /permission' || at === 'GET /question' || at === 'GET /session/status') { calls.pop(); return Response.json(at.endsWith('status') ? {} : []) }
   return Response.json(true)
 } })
 process.env.DEVBOX_OPENCODE_URL = \`http://127.0.0.1:\${stub.port}/\`
@@ -216,7 +217,7 @@ console.log(calls.join('\\n'))
 process.exit(0)
 TS
 git init -q "$T/repo" && git -C "$T/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
-out="$(cd "$T" && env -u TMUX_PANE bash -c 'exec -a opencode bash -c "bun \"\$1\"; :" sh "$1"' sh "$T/ocs.ts" 2>&1)"
+out="$(cd "$T" && env -u TMUX_PANE -u DEVBOX_RESUME bash -c 'exec -a opencode bash -c "bun \"\$1\"; :" sh "$1"' sh "$T/ocs.ts" 2>&1)"
 eq "opencode server: messages and commands through its API, the turn and permissions from its events" "$out" "$(cat <<'EOT'
 telegram channel: OpenCode event skipped: TypeError: undefined is not an object (evaluating 'p.info.id')
 send 42 🔐 <b>OpenCode asks: edit</b>
@@ -250,27 +251,21 @@ gh: connected
 x: failed: boom
 true false Messages you send here go to the OpenCode session of this topic; it answers with the reply tool.
 POST /permission/per_1/reply {"reply":"always"}
-GET /session?roots=true&limit=1
+POST /tui/select-session {"sessionID":"ses_a"}
+POST /session/ses_a/prompt_async {"parts":[{"type":"text","text":"<channel source=\"plugin:telegram:telegram\" chat_id=\"42\">\nhi\n</channel>"}]}
+GET /session/ses_a
+GET /session/ses_a/message
+GET /config/providers
+GET /config/providers
+GET /config/providers
+POST /tui/select-session {"sessionID":"ses_a"}
+POST /session/ses_a/prompt_async {"parts":[{"type":"text","text":"<channel source=\"plugin:telegram:telegram\" chat_id=\"42\">\nagain\n</channel>"}],"model":{"providerID":"p","modelID":"n"}}
+GET /session/ses_a/message
+POST /session/ses_a/summarize {"providerID":"p","modelID":"n"}
 POST /session
 POST /tui/select-session {"sessionID":"ses_1"}
-POST /session/ses_1/prompt_async {"parts":[{"type":"text","text":"<channel source=\"plugin:telegram:telegram\" chat_id=\"42\">\nhi\n</channel>"}]}
-GET /session?roots=true&limit=1
-GET /session/ses_1
-GET /session/ses_1/message
-GET /config/providers
-GET /config/providers
-GET /config/providers
-GET /session?roots=true&limit=1
-POST /tui/select-session {"sessionID":"ses_1"}
-POST /session/ses_1/prompt_async {"parts":[{"type":"text","text":"<channel source=\"plugin:telegram:telegram\" chat_id=\"42\">\nagain\n</channel>"}],"model":{"providerID":"p","modelID":"n"}}
-GET /session?roots=true&limit=1
-GET /session/ses_1/message
-POST /session/ses_1/summarize {"providerID":"p","modelID":"n"}
 POST /session
 POST /tui/select-session {"sessionID":"ses_2"}
-POST /session
-POST /tui/select-session {"sessionID":"ses_3"}
-GET /session?roots=true&limit=1
 GET /session?roots=true&limit=8
 GET /session/ses_1
 POST /tui/select-session {"sessionID":"ses_1"}
@@ -297,6 +292,7 @@ const events = [
 const stub = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
   const u = new URL(req.url)
   if (u.pathname === '/event') return new Response(events.splice(0).map(e => \`data: \${JSON.stringify(e)}\n\n\`).join(''), { headers: { 'content-type': 'text/event-stream' } })
+  if (['/permission', '/question', '/session/status'].includes(u.pathname)) return Response.json(u.pathname.endsWith('status') ? {} : [])
   calls.push(\`\${req.method} \${u.pathname} \${await req.text()}\`)
   return Response.json(true)
 } })
@@ -317,7 +313,7 @@ askButton(ids[0]!, 'o1'); askButton(ids[0]!, 'o0'); askButton(ids[0]!, 'o1'); as
 console.log(calls.join('\\n'))
 process.exit(0)
 TS
-out="$(cd "$T" && env -u TMUX_PANE bash -c 'exec -a opencode bash -c "bun \"\$1\"; :" sh "$1"' sh "$T/ocq.ts" 2>&1)"
+out="$(cd "$T" && env -u TMUX_PANE -u DEVBOX_RESUME bash -c 'exec -a opencode bash -c "bun \"\$1\"; :" sh "$1"' sh "$T/ocq.ts" 2>&1)"
 eq "opencode server: its questions as buttons, answered through its API or in its terminal" "$out" "$(cat <<'EOT'
 send 42 ❓ Question 1/2
 <b>Python &lt;version&gt;?</b>
@@ -361,6 +357,71 @@ edit <b>Python &lt;version&gt;?</b>
 
 ✅ Answered 
 POST /question/que_1/reply {"answers":[["3.12"],["ruff","mypy"]]}
+EOT
+)"
+# OpenCode's turn from its events: two quick messages make one session; a request still pending at
+# connect comes once; apply_patch counts its files; a pruned (compacted) tool part, OpenCode's
+# synthetic "continue" prompt and another session's tools and idle don't touch the turn; an error
+# reported twice is one notice; a question without free text has no Other.
+cat > "$T/oct.ts" <<TS
+const calls: string[] = []
+const part = (sessionID: string, messageID: string, p: object) => ({ type: 'message.part.updated', properties: { sessionID, part: { messageID, sessionID, ...p } } })
+const tool = (sessionID: string, callID: string, name: string, status: string, input: object, time: object = {}) =>
+  part(sessionID, 'm2', { type: 'tool', tool: name, callID, state: { status, input, time } })
+const pending = { id: 'per_9', sessionID: 'ses_1', permission: 'bash', patterns: ['curl x'], always: [] }
+const events = [
+  { type: 'message.updated', properties: { sessionID: 'ses_1', info: { id: 'm1', role: 'user' } } },
+  part('ses_1', 'm1', { type: 'text', text: '<channel source="plugin:telegram:telegram" chat_id="42">\\none\\n</channel>' }),
+  { type: 'message.updated', properties: { sessionID: 'ses_1', info: { id: 'm2', role: 'assistant' } } },
+  tool('ses_1', 'p1', 'apply_patch', 'running', { patchText: '*** Begin Patch\\n*** Add File: a.py\\n+x\\n*** Update File: b.py\\n@@\\n*** Update File: c.py\\n*** Move to: d.py\\n@@\\n*** End Patch' }),
+  tool('ses_1', 'p1', 'apply_patch', 'completed', { patchText: '*** Begin Patch\\n*** Add File: a.py\\n+x\\n*** Update File: b.py\\n@@\\n*** Update File: c.py\\n*** Move to: d.py\\n@@\\n*** End Patch' }),
+  tool('ses_1', 'c0', 'edit', 'completed', { filePath: '/p/old.ts' }, { start: 1, end: 2, compacted: 3 }),
+  { type: 'message.updated', properties: { sessionID: 'ses_1', info: { id: 'm3', role: 'user' } } },
+  part('ses_1', 'm3', { type: 'text', text: 'Continue if you have next steps', synthetic: true }),
+  { type: 'permission.asked', properties: pending }, { type: 'permission.asked', properties: pending },
+  tool('ses_old', 'c9', 'bash', 'running', { command: 'sleep 9' }),
+  { type: 'session.idle', properties: { sessionID: 'ses_old' } },
+  { type: 'session.error', properties: { sessionID: 'ses_1', error: { name: 'APIError', data: { message: 'boom' } } } },
+  { type: 'session.error', properties: { sessionID: 'ses_1', error: { name: 'APIError', data: { message: 'boom' } } } },
+  { type: 'question.asked', properties: { id: 'que_7', sessionID: 'ses_1', questions: [{ question: 'Pick', header: 'P', custom: false, options: [{ label: 'a', description: '' }] }] } },
+  part('ses_1', 'm2', { type: 'text', text: 'Done.' }),
+  { type: 'session.idle', properties: { sessionID: 'ses_1' } },
+]
+let made = 0
+const stub = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
+  const u = new URL(req.url)
+  if (u.pathname === '/event') return new Response(events.splice(0).map(e => \`data: \${JSON.stringify(e)}\n\n\`).join(''), { headers: { 'content-type': 'text/event-stream' } })
+  if (u.pathname === '/permission') return Response.json([pending])
+  if (u.pathname === '/question') return Response.json([])
+  if (u.pathname === '/session/status') return Response.json({})
+  calls.push(\`\${req.method} \${u.pathname}\`)
+  if (req.method === 'POST' && u.pathname === '/session') { await new Promise(r => setTimeout(r, 50)); return Response.json({ id: 'ses_' + ++made, time: { created: 1, updated: 1 } }) }
+  return new Response(null, { status: 204 })
+} })
+process.env.DEVBOX_OPENCODE_URL = \`http://127.0.0.1:\${stub.port}\`
+const { init, channelSession, startBridge, typePrompt } = await import('$ROOT/telegram/scripts/telegram-patch/chat-core.ts')
+const io = { send: async (c: string, t: string, out?: any) => {
+  console.log('send', c, t.split('\\n')[0], out?.buttons ? JSON.stringify(out.buttons).replace(/ask:[0-9a-f]{8}/g, 'ask:ID') : ''); return t },
+  edit: async () => {}, allowed: () => true, typing: () => {}, isTyping: () => true }
+init(io as any, { name: 'telegram', label: 'Telegram', stateDir: '$T', restartFile: '$T/restart' })
+const sent = () => new Promise(f => setTimeout(f, 300))
+const s = channelSession()!
+typePrompt('one', { chat_id: '42' }); typePrompt('two', { chat_id: '42' }); await sent()
+startBridge(s.pid, '$T/repo'); await sent()
+console.log(calls.join('\\n'))
+process.exit(0)
+TS
+out="$(cd "$T" && env -u TMUX_PANE -u DEVBOX_RESUME bash -c 'exec -a opencode bash -c "bun \"\$1\"; :" sh "$1"' sh "$T/oct.ts" 2>&1)"
+eq "opencode server: the turn from the current session's events only" "$out" "$(cat <<'EOT'
+send 42 🔐 <b>OpenCode asks: bash</b> [[{"label":"✅ Allow","data":"ask:ID:ok"},{"label":"❌ Deny","data":"ask:ID:other"}]]
+send 42 🔔 <b>OpenCode</b> 
+send 42 ❓ OpenCode asks [[{"label":"a","data":"ask:ID:o0"}],[{"label":"🖥 Answer in terminal","data":"ask:ID:term"}]]
+send 42 ✅ Done in 0:00 · 1 tool · 3 files edited 
+POST /session
+POST /tui/select-session
+POST /session/ses_1/prompt_async
+POST /tui/select-session
+POST /session/ses_1/prompt_async
 EOT
 )"
 # Claude's AskUserQuestion through the hook bridge: a pick, then a multi-select with typed "Other" text,

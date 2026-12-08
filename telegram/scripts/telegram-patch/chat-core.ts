@@ -415,7 +415,8 @@ function send(chat_id: string, html: string, what: string): void {
 // AskUserQuestion and ExitPlanMode aren't relayed by the channel. A blocking
 // PreToolUse hook (telegram_bridge.py ask) holds its request open until the
 // question is answered here; no output hands the dialog back to the terminal.
-type AskQuestion = { question: string; options: { label: string; description?: string }[]; multiSelect: boolean }
+// custom: false, an OpenCode question that takes only its options.
+type AskQuestion = { question: string; options: { label: string; description?: string }[]; multiSelect: boolean; custom: boolean }
 type Ask = {
   id: string
   chat_id: string
@@ -447,6 +448,7 @@ function parseQuestions(input: Record<string, unknown>): AskQuestion[] {
     options: (Array.isArray(q.options) ? q.options as Record<string, unknown>[] : [])
       .map(o => ({ label: str(o.label) ?? '', description: str(o.description) })),
     multiSelect: q.multiSelect === true || q.multiple === true,
+    custom: q.custom !== false,
   }))
 }
 
@@ -474,7 +476,8 @@ function askButtons(a: Ask): Button[][] {
     q.options.forEach((o, i) => {
       rows.push([b(q.multiSelect ? `${a.selected.has(i) ? '☑' : '☐'} ${o.label}` : o.label, `o${i}`)])
     })
-    rows.push([...(q.multiSelect ? [b('✅ Submit', 'ok')] : []), b('✏️ Other', 'other')])
+    const last = [...(q.multiSelect ? [b('✅ Submit', 'ok')] : []), ...(q.custom ? [b('✏️ Other', 'other')] : [])]
+    if (last.length) rows.push(last)
   }
   rows.push([b('🖥 Answer in terminal', 'term')])
   return rows
@@ -613,7 +616,8 @@ function showOutcome(p: Permission): void {
 
 function onPermissionAsked(d: HookEvent): void {
   const request = str(d.id)
-  if (!remoteChat || !request) return
+  // The same request again: the event stream's catch-up after a reconnect (opencode.ts).
+  if (!remoteChat || !request || [...perms.values()].some(p => p.request === request)) return
   const id = randomBytes(4).toString('hex')
   const always = strings(d.always)
   const p: Permission = {
@@ -660,11 +664,16 @@ function onPermissionButton(p: Permission, action: string): void {
 
 // OpenCode's question tool: the same message as AskUserQuestion's. "Answer in terminal" and the
 // timeout leave the question to its TUI, where an answer closes the message here (QuestionReplied).
+// A request stays known until OpenCode says it was answered: the catch-up after a reconnect lists it
+// again while it waits, also once handed to the terminal.
+const questionsSeen = new Set<string>()
+
 function onQuestionAsked(d: HookEvent): void {
   const request = str(d.id)
   const chat = turn?.chat_id ?? remoteChat
   const questions = parseQuestions(d)
-  if (!request || !chat || !questions.length) return
+  if (!request || !chat || !questions.length || questionsSeen.has(request)) return
+  questionsSeen.add(request)
   io.typing(chat, false)
   const a: Ask = {
     id: randomBytes(4).toString('hex'),
@@ -691,6 +700,7 @@ function onQuestionAsked(d: HookEvent): void {
 
 // Also for a question rejected in the terminal, which has no answers.
 function onQuestionReplied(d: HookEvent): void {
+  questionsSeen.delete(str(d.id) ?? '')
   const a = [...asks.values()].find(x => x.request === str(d.id))
   if (!a) return
   const answers = Array.isArray(d.answers) ? d.answers.map(strings) : undefined
@@ -719,8 +729,10 @@ function onToolEvent(d: HookEvent): void {
     t.tools++
     t.waiting = undefined
     if (d.hook_event_name === 'PostToolUseFailure' && d.is_interrupt !== true) t.failed++
+    // file_paths: OpenCode's apply_patch, one call for several files (opencode.ts).
+    const paths = strings(input.file_paths)
     const path = str(input.file_path) ?? str(input.notebook_path)
-    if (d.hook_event_name === 'PostToolUse' && EDITING_TOOLS.has(name) && path) t.files.add(path)
+    if (d.hook_event_name === 'PostToolUse' && EDITING_TOOLS.has(name)) for (const p of paths.length ? paths : path ? [path] : []) t.files.add(p)
   }
   scheduleStatus(t)
 }

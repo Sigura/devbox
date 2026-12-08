@@ -16,8 +16,9 @@ const base = process.env.DEVBOX_OPENCODE_URL?.replace(/\/+$/, '')
 // devbox passes what the TUI was started with: `--continue` or `--resume ID` (session.sh).
 const resume = process.env.DEVBOX_RESUME ?? ''
 
+// The session the TUI shows. The API can't tell, so it is the one we selected, or the one a prompt
+// was last typed in or a session was last created in at the terminal (from the event stream).
 let current: string | undefined = /^--resume (\S+)$/.exec(resume)?.[1]
-let touched = Date.now()
 let model: ModelRef | undefined
 
 export function available(): boolean {
@@ -37,21 +38,25 @@ async function api<T>(method: 'GET' | 'POST', path: string, body?: unknown, time
 
 async function show(id: string): Promise<void> {
   current = id
-  touched = Date.now()
   await api('POST', '/tui/select-session', { sessionID: id })
 }
 
-// A session someone worked in at the terminal since our last message is the one the TUI shows now.
 async function session(): Promise<string | undefined> {
-  const [latest] = await api<Session[]>('GET', '/session?roots=true&limit=1')
-  if (latest && latest.id !== current && (latest.time.updated > touched || (!current && resume === '--continue'))) current = latest.id
+  if (!current && resume === '--continue') current = (await api<Session[]>('GET', '/session?roots=true&limit=1'))[0]?.id
   return current
 }
 
-export async function deliver(text: string): Promise<void> {
-  const id = await session() ?? (await api<Session>('POST', '/session', {})).id
-  await show(id)
-  await api('POST', `/session/${id}/prompt_async`, { parts: [{ type: 'text', text }], ...(model ? { model } : {}) })
+// One at a time: two messages right after a start would otherwise each create a session.
+let delivering: Promise<unknown> = Promise.resolve()
+
+export function deliver(text: string): Promise<void> {
+  const run = delivering.then(async () => {
+    const id = await session() ?? (await api<Session>('POST', '/session', {})).id
+    await show(id)
+    await api('POST', `/session/${id}/prompt_async`, { parts: [{ type: 'text', text }], ...(model ? { model } : {}) })
+  })
+  delivering = run.catch(() => {})
+  return run
 }
 
 export async function newSession(): Promise<string> {
@@ -72,9 +77,10 @@ export async function resumeSession(id: string): Promise<string> {
   return s.title ?? s.id
 }
 
+// An aborted answer has all its token counts at 0.
 async function lastAssistant(id: string): Promise<Message['info'] | undefined> {
   const messages = await api<Message[]>('GET', `/session/${id}/message`)
-  return messages.map(m => m.info).reverse().find(i => i.role === 'assistant' && i.tokens)
+  return messages.map(m => m.info).reverse().find(i => i.role === 'assistant' && i.tokens && i.tokens.input + i.tokens.cache.read + i.tokens.cache.write > 0)
 }
 
 // False when the session has no answer yet: nothing to compact, and no model to do it with.
@@ -127,47 +133,83 @@ export async function mcp(): Promise<Record<string, string>> {
 
 // The server's event stream as Claude Code's hook events, which chat-core.ts makes the status
 // message from: a tool part running or ended, a prompt, and the session idle again as Stop.
-// Subagents work in child sessions: their tools count, their idle isn't the turn's end.
+// Subagents work in child sessions: their tools count, their idle isn't the turn's end. Only the
+// current session's events make the turn: another one still working after /new or /resume would
+// end it early. Requests (permissions, questions) come from any session: someone has to answer them.
 // PermissionAsked and PermissionReplied are OpenCode's own (permission "ask" in its config), as are
 // QuestionAsked and QuestionReplied (its question tool).
 export type HookEvent = Record<string, unknown>
 const TOOLS: Record<string, string> = {
   bash: 'Bash', edit: 'Edit', write: 'Write', read: 'Read', grep: 'Grep', glob: 'Glob',
   todowrite: 'TodoWrite', webfetch: 'WebFetch', task: 'Task', question: 'AskUserQuestion',
+  apply_patch: 'Edit',
 }
 const ENDED: Record<string, string> = { completed: 'PostToolUse', error: 'PostToolUseFailure' }
-const children = new Set<string>()
+const parents = new Map<string, string>()
 const roles = new Map<string, string>()
 const running = new Set<string>()
 let lastText: string | undefined
+let busy = false
+let lastError = { text: '', at: 0 }
+// OpenCode reports one failure twice, the second after the session's idle.
+const ERROR_REPEAT_MS = 10_000
 
 // What the model wrote last in this turn.
 export function said(): string | undefined {
   return lastText
 }
 
+function root(id: string): string {
+  for (let p = parents.get(id); p; p = parents.get(id)) id = p
+  return id
+}
+
+const ours = (sessionID: string) => current != null && root(sessionID) === current
+
+// apply_patch (OpenCode's edit tool for gpt- models) names its files inside the patch.
+// "*** Move to:" right after an update renames that file.
+function patchFiles(patch: unknown): string[] {
+  const files: string[] = []
+  if (typeof patch !== 'string') return files
+  for (const m of patch.matchAll(/^\*\*\* (Add File|Update File|Move to): (.+)$/gm)) {
+    if (m[1] === 'Move to') files[files.length - 1] = m[2]!.trim()
+    else files.push(m[2]!.trim())
+  }
+  return files
+}
+
+function toolInput(tool: string, input: any): Record<string, unknown> {
+  if (input.filePath) return { ...input, file_path: input.filePath }
+  const files = tool === 'apply_patch' ? patchFiles(input.patchText) : []
+  return files.length ? { ...input, file_path: files[0], file_paths: files } : input
+}
+
 function hookEvents(type: string, p: any): HookEvent[] {
   if (type === 'session.created' || type === 'session.updated') {
-    if (p.info?.parentID) children.add(p.info.id)
+    if (p.info?.parentID) parents.set(p.info.id, p.info.parentID)
+    else if (type === 'session.created' && p.info?.id) current = p.info.id
   } else if (type === 'message.updated') {
     roles.set(p.info.id, p.info.role)
   } else if (type === 'message.part.updated' && p.part.type === 'tool') {
     const { callID, state } = p.part
+    // Pruning marks old tool output compacted: an update of a part that ended long ago.
+    if (!ours(p.sessionID ?? p.part.sessionID) || state.time?.compacted) return []
     const hook = state.status === 'running' ? (running.has(callID) ? undefined : 'PreToolUse') : ENDED[state.status]
     if (!hook) return []
     if (hook === 'PreToolUse') running.add(callID)
     else running.delete(callID)
-    const input = state.input ?? {}
-    return [{
-      hook_event_name: hook, tool_name: TOOLS[p.part.tool] ?? p.part.tool, tool_use_id: callID,
-      tool_input: input.filePath ? { ...input, file_path: input.filePath } : input,
-    }]
-  } else if (type === 'message.part.updated' && p.part.type === 'text' && !children.has(p.sessionID)) {
+    busy = true
+    return [{ hook_event_name: hook, tool_name: TOOLS[p.part.tool] ?? p.part.tool, tool_use_id: callID, tool_input: toolInput(p.part.tool, state.input ?? {}) }]
+  } else if (type === 'message.part.updated' && p.part.type === 'text' && !parents.has(p.sessionID)) {
+    // OpenCode's own text in the user's place, e.g. "continue" after compacting, isn't someone typing.
+    if (p.part.synthetic) return []
     if (roles.get(p.part.messageID) === 'user') {
+      current = p.sessionID
       lastText = undefined
+      busy = true
       return [{ hook_event_name: 'UserPromptSubmit', prompt: p.part.text }]
     }
-    if (p.part.text?.trim()) lastText = p.part.text
+    if (ours(p.sessionID) && p.part.text?.trim()) lastText = p.part.text
   } else if (type === 'permission.asked') {
     return [{ hook_event_name: 'PermissionAsked', id: p.id, permission: p.permission, patterns: p.patterns, always: p.always }]
   } else if (type === 'permission.replied') {
@@ -176,14 +218,34 @@ function hookEvents(type: string, p: any): HookEvent[] {
     return [{ hook_event_name: 'QuestionAsked', id: p.id, questions: p.questions }]
   } else if (type === 'question.replied' || type === 'question.rejected') {
     return [{ hook_event_name: 'QuestionReplied', id: p.requestID, answers: p.answers }]
-  } else if (type === 'session.error' && !children.has(p.sessionID)) {
-    return [{ hook_event_name: 'Notification', title: 'OpenCode', message: p.error?.data?.message ?? p.error?.name ?? 'error' }]
-  } else if (type === 'session.idle' && !children.has(p.sessionID)) {
-    roles.clear()
-    running.clear()
-    return [{ hook_event_name: 'Stop', last_assistant_message: lastText }]
+  } else if (type === 'session.error' && (!p.sessionID || (ours(p.sessionID) && !parents.has(p.sessionID)))) {
+    const text = p.error?.data?.message ?? p.error?.name ?? 'error'
+    const repeat = text === lastError.text && Date.now() - lastError.at < ERROR_REPEAT_MS
+    lastError = { text, at: Date.now() }
+    return repeat ? [] : [{ hook_event_name: 'Notification', title: 'OpenCode', message: text }]
+  } else if (type === 'session.idle' && p.sessionID === current) {
+    return stop()
   }
   return []
+}
+
+function stop(): HookEvent[] {
+  roles.clear()
+  running.clear()
+  busy = false
+  return [{ hook_event_name: 'Stop', last_assistant_message: lastText }]
+}
+
+// What happened while the stream was down: requests still waiting, and the turn's end.
+async function catchUp(): Promise<HookEvent[]> {
+  const [perms, questions, status] = await Promise.all([
+    api<any[]>('GET', '/permission'), api<any[]>('GET', '/question'), api<Record<string, { type: string }>>('GET', '/session/status'),
+  ])
+  return [
+    ...perms.flatMap(p => hookEvents('permission.asked', p)),
+    ...questions.flatMap(q => hookEvents('question.asked', q)),
+    ...(busy && current && (status[current]?.type ?? 'idle') === 'idle' ? stop() : []),
+  ]
 }
 
 export async function permissionReply(id: string, reply: 'once' | 'always' | 'reject'): Promise<void> {
@@ -196,16 +258,23 @@ export async function questionReply(id: string, answers: string[][]): Promise<vo
 }
 
 const RECONNECT_MS = 3000
+// The server sends a heartbeat every 10 s: silence for longer is a connection gone half-open.
+const SILENCE_MS = 30_000
 
 // Never returns: the stream ends when OpenCode restarts its server, and is opened again.
 export async function events(on: (e: HookEvent) => void, log: (msg: string) => void): Promise<void> {
   for (;;) {
+    const abort = new AbortController()
+    let silence = setTimeout(() => abort.abort(), SILENCE_MS)
     try {
-      const res = await fetch(base + '/event')
+      const res = await fetch(base + '/event', { signal: abort.signal })
       if (!res.ok || !res.body) throw new Error(`${res.status}`)
+      for (const hook of await catchUp().catch(err => { log(`OpenCode catch-up failed: ${err}`); return [] })) on(hook)
       const decoder = new TextDecoder()
       let buffered = ''
       for await (const chunk of res.body) {
+        clearTimeout(silence)
+        silence = setTimeout(() => abort.abort(), SILENCE_MS)
         buffered += decoder.decode(chunk, { stream: true })
         const frames = buffered.split('\n\n')
         buffered = frames.pop()!
@@ -224,6 +293,7 @@ export async function events(on: (e: HookEvent) => void, log: (msg: string) => v
     } catch (err) {
       log(`OpenCode's event stream: ${err}`)
     }
+    clearTimeout(silence)
     await new Promise(r => setTimeout(r, RECONNECT_MS))
   }
 }
