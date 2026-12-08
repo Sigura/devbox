@@ -4,11 +4,23 @@
 set -euo pipefail
 
 # doom_loop and external_directory ask by default, and nobody sits at the prompt: named explicitly.
+# OpenCode's last matching rule wins, in the order keys first appear across its config sources. So
+# `opencode-config.sh base` prints devbox's rules for OPENCODE_CONFIG, which loads before the project's
+# opencode.json: they come ahead of the project's own rules (also patterns inside one tool's), which
+# then still apply. The main config repeats them, so devbox's values win.
+# Refused outside the project in deny mode, but for what OpenCode itself reads there: skills (Claude's,
+# ~/.agents, its config folders), /tmp/opencode, its tool output.
+own="$(jq -cn --arg a "$HOME/.claude/skills/*" --arg b "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/*" \
+  --arg c "$HOME/.agents/skills/*" --arg d "${XDG_CONFIG_HOME:-$HOME/.config}/opencode/*" --arg e "${OPENCODE_CONFIG_DIR:+$OPENCODE_CONFIG_DIR/*}" \
+  --arg f "${XDG_DATA_HOME:-$HOME/.local/share}/opencode/tool-output/*" \
+  '[$a, $b, $c, $d, $e, "/tmp/opencode/*", $f] | map(select(. != "") | {key: ., value: "allow"}) | from_entries')"
 case "${DEVBOX_APPROVALS:-allow}" in
-  allow) perm='{"*": "allow", "external_directory": "allow", "doom_loop": "allow"}' ;;
-  deny)  perm='{"*": "allow", "external_directory": "deny", "doom_loop": "deny"}' ;;
-  *)     perm='null' ;;   # ask: OpenCode's own defaults
+  allow) perm='{"*": "allow", "external_directory": "allow", "doom_loop": "allow"}'; first="$perm" ;;
+  deny)  perm="$(jq -cn --argjson own "$own" '{"*": "allow", external_directory: ({"*": "deny"} + $own), doom_loop: "deny"}')"; first="$perm" ;;
+  # ask: OpenCode's defaults, which allow commands; they ask, as Claude's acceptEdits does.
+  *)     first='{"bash": "ask", "webfetch": "ask"}'; perm='null' ;;
 esac
+if [ "${1:-}" = base ]; then jq -n --argjson first "$first" '{permission: $first}'; exit 0; fi
 rules="${DEVBOX_RULES:-/etc/devbox/CLAUDE.md}"; [ "$rules" != none ] || rules=""
 # Claude's instruction files, named so they load whatever OpenCode discovers by itself: 1.x reads a
 # CLAUDE.md only where there is no AGENTS.md, 2.x not at all. A path it also finds is loaded once, a missing one skipped.

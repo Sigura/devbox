@@ -86,11 +86,16 @@ if [ "${DEVBOX_AGENT:-claude}" = opencode ]; then
   [ "${TG_DAEMON_EXTERNAL:-}" != 1 ] || [ -z "${DEVBOX_TG_PLUGIN:-}" ] \
     || echo '- A prompt inside <channel source="plugin:telegram:telegram" chat_id="..."> comes from the user'"'"'s Telegram chat, and they read only Telegram: answer with the telegram reply tool, passing chat_id back.' >> "$rules"
   OPENCODE_CONFIG_CONTENT="$(DEVBOX_RULES="$([ -s "$rules" ] && echo "$rules" || echo none)" devbox-opencode-config)"; export OPENCODE_CONFIG_CONTENT
-  export DEVBOX_OPENCODE_URL=http://127.0.0.1:4096
+  devbox-opencode-config base > /tmp/devbox-opencode-base.json; export OPENCODE_CONFIG=/tmp/devbox-opencode-base.json
   oc=(--port 4096)
   case "${DEVBOX_RESUME:-}" in --continue) oc+=(--continue) ;; --resume\ *) oc+=(--session "${DEVBOX_RESUME#--resume }") ;; esac
+  # Only this OpenCode listens on the port, so only it gets the address: one started by hand elsewhere
+  # gets its Telegram messages typed into its pane. Enter starts it again here, on the port.
   tmux new-session -d -s claude -n opencode -c "$DEVBOX_PROJECT" bash -c \
-    "${pre}opencode $(printf '%q ' "${oc[@]}"); echo 'opencode stopped; this is a shell'; exec $(printf '%q' "$SHELL") -l"
+    "${pre}export DEVBOX_OPENCODE_URL=http://127.0.0.1:4096; a=($(printf '%q ' "${oc[@]}"))
+    while opencode \"\${a[@]}\"; echo 'opencode stopped. Enter starts it again (its last session), Ctrl+D gives a shell.'; read -r; do
+      a=(--port 4096 --continue); export DEVBOX_RESUME=--continue
+    done; exec $(printf '%q' "$SHELL") -l"
   while tmux has-session -t claude 2>/dev/null; do sleep 10; done
   exit 0
 fi

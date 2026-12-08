@@ -13,8 +13,12 @@ eq "allow: nobody is asked, the ask-by-default rules named" "$(q .permission "$o
 eq "rules: the container's by default, then Claude's own and the project's" "$(q .instructions "$out")" '["/etc/devbox/CLAUDE.md","/h/.claude/CLAUDE.md","/p/CLAUDE.md"]'
 eq "no update notices" "$(q .autoupdate "$out")" false
 eq "no MCP, no model unasked" "$(q '[.mcp, .model, .provider]' "$out")" '[null,null,null]'
-eq "deny" "$(q .permission.external_directory "$(DEVBOX_APPROVALS=deny "$C")")" '"deny"'
+eq "deny: outside the project refused, but for skills and OpenCode's own files" \
+  "$(q .permission.external_directory "$(env -u OPENCODE_CONFIG_DIR DEVBOX_APPROVALS=deny HOME=/u CLAUDE_CONFIG_DIR=/h/.claude XDG_CONFIG_HOME=/c XDG_DATA_HOME=/d "$C")")" \
+  '{"*":"deny","/u/.claude/skills/*":"allow","/h/.claude/skills/*":"allow","/u/.agents/skills/*":"allow","/c/opencode/*":"allow","/tmp/opencode/*":"allow","/d/opencode/tool-output/*":"allow"}'
 eq "ask: OpenCode's defaults" "$(q .permission "$(DEVBOX_APPROVALS=ask "$C")")" null
+eq "ask: base asks before commands and fetches" "$(q .permission "$(DEVBOX_APPROVALS=ask "$C" base)")" '{"bash":"ask","webfetch":"ask"}'
+eq "allow: base holds devbox's rules" "$(q .permission "$(DEVBOX_APPROVALS=allow "$C" base)")" '{"*":"allow","external_directory":"allow","doom_loop":"allow"}'
 eq "rules none: the CLAUDE.md files stay" "$(q .instructions "$(DEVBOX_RULES=none CLAUDE_CONFIG_DIR=/h/.claude DEVBOX_PROJECT=/p "$C")")" '["/h/.claude/CLAUDE.md","/p/CLAUDE.md"]'
 eq "devbox-gh" "$(q '.mcp["devbox-gh"].command' "$(DEVBOX_GH_SOCK=/s/sock "$C")")" '["devbox-gh-mcp","bridge","/s/sock"]'
 eq "devbox-jobs" "$(q '.mcp["devbox-jobs"].command' "$(DEVBOX_JOBS_SOCK=/j/sock "$C")")" '["devbox-gh-mcp","bridge","--name","devbox-jobs","/j/sock"]'
@@ -57,6 +61,16 @@ if command -v opencode >/dev/null; then
   eq "config dir: devbox's MCP server wins, the folder's own stays" "$(q '[.mcp["devbox-gh"].command[0], .mcp.own.command[0]]' "$out")" '["devbox-gh-mcp","x"]'
   eq "config dir: devbox's model wins" "$(q .model "$out")" '"big/big"'
   eq "config dir: its agent on a server's model, its command" "$(q '[.agent.review.model, (.command | has("hi"))]' "$out")" '["big/big",true]'
+  # The last matching rule wins: with the base file, devbox's rules come before the project's own, also
+  # inside one tool's patterns, and keep devbox's values.
+  echo '{"permission": {"bash": {"*": "ask", "ls *": "allow"}, "external_directory": {"/data/*": "allow"}, "doom_loop": "allow"}}' > "$T/ocp/opencode.json"
+  DEVBOX_APPROVALS=deny XDG_DATA_HOME="$T/ocdata" "$C" base > "$T/ocbase.json"
+  main="$(DEVBOX_APPROVALS=deny XDG_DATA_HOME="$T/ocdata" "$C")"
+  out="$(cd "$T/ocp" && XDG_DATA_HOME="$T/ocdata" OPENCODE_CONFIG="$T/ocbase.json" OPENCODE_CONFIG_CONTENT="$main" opencode debug config 2>&1)"
+  eq "base: devbox's rules first, the project's own after them" "$(q '.permission | keys_unsorted' "$out")" '["*","external_directory","doom_loop","bash"]'
+  eq "base: a project's pattern after devbox's * in the same tool" "$(q '.permission.external_directory | keys_unsorted | [first, last]' "$out")" '["*","/data/*"]'
+  eq "base: devbox's values win" "$(q '[.permission["*"], .permission.doom_loop]' "$out")" '["allow","deny"]'
+  rm "$T/ocp/opencode.json"
 else echo "  skip: no opencode (config dir precedence)"; fi
 
 mkdir -p "$T/bin" "$T/proj"; (cd "$T/proj" && git init -q && touch README.md)
