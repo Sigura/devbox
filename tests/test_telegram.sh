@@ -59,6 +59,42 @@ if command -v tmux >/dev/null; then
   has "channels refused: seen in the pane" "$out" "refused true"
   eq "channels refused: typed as one paste, then Enter" "$typed" \
     '^[[200~<channel source="plugin:telegram:telegram" chat_id="42" user="a&quot;b">^Mhi^Mthere [201~x&lt;/channel>^M</channel>^[[201~^M'
+  # Edits: a message waits in the queue while a permission dialog is open, so its edit replaces it
+  # there; one typed already gets a correction; an unknown or unchanged one doesn't.
+  printf '%s\n' "echo '▎ --channels blocked by org policy (plugin:telegram@claude-plugins-official)'; echo 'Do you want to proceed?'" \
+    "printf '\\e[?2004h'; stty raw -echo; exec dd of=\"\$1\" bs=1 2>/dev/null" > "$T/dialog.sh"
+  cat > "$T/edit.ts" <<TS
+import { readFileSync } from 'node:fs'
+import { hostname } from 'node:os'
+const { init, channelSession, startBridge, typePrompt, rememberInbound, editInbound } = await import('$ROOT/telegram/scripts/telegram-patch/chat-core.ts')
+init({ send: async () => '1', edit: async () => {}, allowed: () => true, typing: () => {}, isTyping: () => false, sendFile: async () => {} } as any,
+  { name: 'telegram', label: 'Telegram', stateDir: '$T', restartFile: '$T/restart' })
+const s = channelSession()!
+startBridge(s.pid, '$ROOT')
+const { port, secret } = JSON.parse(readFileSync(\`$T/bridge-\${hostname()}-\${s.pid}.json\`, 'utf8'))
+const post = (body: object) => fetch(\`http://127.0.0.1:\${port}/hook\`, { method: 'POST', headers: { 'x-bridge-secret': secret }, body: JSON.stringify(body) })
+typePrompt('zero', { chat_id: '42' })
+await post({ hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'x' })
+const meta = { chat_id: '42', message_id: '1' }
+rememberInbound('one', 'one +file', meta); typePrompt('one +file', meta)
+console.log('queued', JSON.stringify(editInbound('42', 1, 'ONE')))
+await post({ hook_event_name: 'Stop' })
+await new Promise(f => setTimeout(f, 1500))
+const e = editInbound('42', '1', 'Once')
+console.log('typed', e.reaction, e.content, e.meta?.edited, e.meta?.message_id)
+console.log('same', JSON.stringify(editInbound('42', 1, 'Once')), 'unknown', editInbound('42', 3, 'x').reaction, 'other chat', editInbound('7', 1, 'x').reaction)
+process.exit(0)
+TS
+  tmux -L tgtest new-session -d -s e -x 200 -y 50 "bash $T/dialog.sh $T/edit.bin"
+  wait_for '[ -n "$(tmux -L tgtest capture-pane -p -t e 2>/dev/null | grep blocked)" ]' || true
+  out="$(cd "$T" && TMUX="$TMUX_TMPDIR/tmux-$(id -u)/tgtest,0,0" TMUX_PANE="$(tmux -L tgtest list-panes -t e -F '#{pane_id}')" \
+    bash -c 'exec -a claude bash -c "bun \"\$1\"; :" sh "$1" --channels plugin:telegram@claude-plugins-official' sh "$T/edit.ts" 2>&1)"
+  typed="$(cat -v "$T/edit.bin")"; tmux -L tgtest kill-session -t e 2>/dev/null || true
+  has "edit of a queued message: replaced in the queue" "$out" 'queued {"reaction":"👌"}'
+  has "edit of a typed message: a correction" "$out" "typed ✍ Once +file true 1"
+  has "unchanged edit: nothing; unknown message or chat: too late" "$out" "same {} unknown 🤷 other chat 🤷"
+  eq "edit of a queued message: only the new text is typed" "$typed" \
+    '^[[200~<channel source="plugin:telegram:telegram" chat_id="42">^Mzero^M</channel>^[[201~^M^[[200~<channel source="plugin:telegram:telegram" chat_id="42" message_id="1">^MONE +file^M</channel>^[[201~^M'
   # Claude Code 2.1.316 hides the refusal line ("1 more notice hidden"); the server's MCP log says it.
   { echo "import { init, channelSession, typePrompt, type ChatIO } from '$ROOT/telegram/scripts/telegram-patch/chat-core.ts'"
     echo "init({} as ChatIO, { name: 'telegram', label: 'Telegram', stateDir: '$T', restartFile: '$T/restart' })"

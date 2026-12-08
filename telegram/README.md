@@ -341,5 +341,15 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
   shows `/devbox NAME restart` as an example and says `/projects` gives ready commands). See
   [its section](#projects-from-telegram-projects-devbox-name).
 
+- **Edited messages** (`tg-daemon.ts`: `edited_message` in `allowed_updates`, routed like a message
+  but never answered with the session list or an orphan topic's note; `chat-core.ts`:
+  `rememberInbound`, `editInbound`; `ours.ts`: `handleInbound` remembers what it delivers, through
+  `deliver`, the `edited_message` handler, and one paragraph in the instructions). A message still
+  waiting in the typed queue (a permission dialog is open) is replaced there: 👌. One Claude already
+  has goes again with `edited="true"`, and the instructions say it replaces the earlier one: ✍.
+  An edit of a message that never went as a prompt (a permission reply, an answer to a question, a
+  command), one older than an hour or from before a restart gets 🤷 and goes nowhere; an unchanged
+  text gets nothing.
+
 `tests/test_telegram.sh` covers the daemon change. It also showed that the original starts a
 second poller next to a live daemon in another container.

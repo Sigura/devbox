@@ -811,7 +811,7 @@ const CHANNELS_REFUSED = /--channels blocked by org policy|Channels are not curr
 let channelsRefused = false
 // A permission dialog is open in the terminal: Enter there would answer it, so typing waits.
 let dialogOpen = false
-const typedQueue: string[] = []
+const typedQueue: { text: string }[] = []
 // Claude Code 2.1.316 folds that startup line into "N more notices hidden"; its log of this MCP
 // server still says it. One file per connection, named by its start time, which precedes this process.
 const startedAt = Date.now() - process.uptime() * 1000
@@ -883,7 +883,7 @@ function flushTyped(): void {
   const next = typedQueue.shift()
   if (next == null) return
   try {
-    typeIntoTerminal(next)
+    typeIntoTerminal(next.text)
   } catch (err) {
     log(`typing a message failed: ${err}`)
   }
@@ -980,9 +980,44 @@ export function typePrompt(content: string, meta: Record<string, string>): boole
     })
     return true
   }
-  typedQueue.push(typedPrompt(content, meta))
+  const entry = { text: typedPrompt(content, meta) }
+  const s = sentMessages.get(`${meta.chat_id}:${meta.message_id}`)
+  if (s) s.queued = entry
+  typedQueue.push(entry)
   flushTyped()
   return true
+}
+
+// Edits: Telegram sends an edited message again, in full. One still waiting in typedQueue is
+// replaced there; one the agent already has goes again as a correction (edited="true"). Messages
+// that never went to it as a prompt (permission replies, answers to a question, commands), older
+// ones and those from before a restart can't be changed any more.
+const EDIT_WINDOW_MS = 60 * 60 * 1000
+const SENT_KEPT = 200
+type SentMessage = { text: string; content: string; meta: Record<string, string>; at: number; queued?: { text: string } }
+const sentMessages = new Map<string, SentMessage>()
+
+// text is what the user wrote (or the caption); content is what the agent got, which starts with it.
+export function rememberInbound(text: string, content: string, meta: Record<string, string>): void {
+  if (!meta.message_id) return
+  sentMessages.set(`${meta.chat_id}:${meta.message_id}`, { text, content, meta, at: Date.now() })
+  if (sentMessages.size > SENT_KEPT) sentMessages.delete(sentMessages.keys().next().value!)
+}
+
+// The reaction tells the user what became of the edit: 👌 replaced in time, ✍ sent as a correction
+// (content and meta, to deliver like a new message), 🤷 too late. Nothing when the text is the same.
+export function editInbound(chat_id: string, message_id: MsgId, text: string): { reaction?: '👌' | '✍' | '🤷'; content?: string; meta?: Record<string, string> } {
+  const s = sentMessages.get(`${chat_id}:${message_id}`)
+  if (!s || Date.now() - s.at > EDIT_WINDOW_MS) return { reaction: '🤷' }
+  if (text === s.text) return {}
+  s.content = text + s.content.slice(s.text.length)
+  s.text = text
+  if (s.queued && typedQueue.includes(s.queued)) {
+    s.queued.text = typedPrompt(s.content, s.meta)
+    return { reaction: '👌' }
+  }
+  s.meta = { ...s.meta, edited: 'true', ts: new Date().toISOString() }
+  return { reaction: '✍', content: s.content, meta: s.meta }
 }
 
 export function stopBridge(): void {

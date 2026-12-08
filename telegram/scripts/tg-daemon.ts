@@ -108,7 +108,7 @@ type Msg = {
   chat: { id: number; type: string }
   [key: string]: unknown
 }
-type Update = { update_id: number; message?: Msg; callback_query?: { id: string; message?: Msg } }
+type Update = { update_id: number; message?: Msg; edited_message?: Msg; callback_query?: { id: string; message?: Msg } }
 
 type Session = {
   socket: Socket
@@ -357,7 +357,7 @@ async function projectsCommand(chat: string, from: string | undefined, cmd: stri
 }
 
 async function route(u: Update): Promise<void> {
-  const msg = u.message ?? u.callback_query?.message
+  const msg = u.message ?? u.edited_message ?? u.callback_query?.message
   if (!msg) return
   if (Object.keys(msg).some(k => k.startsWith('forum_topic_'))) return
   const chat = String(msg.chat.id)
@@ -377,13 +377,14 @@ async function route(u: Update): Promise<void> {
       return
     }
     if (thread == null) {
+      if (u.edited_message) return
       if (u.callback_query) await api('answerCallbackQuery', { callback_query_id: u.callback_query.id, text: 'That session has ended.' })
       else await sessionList(chat)
       return
     }
     const s = ready().find(s => s.threads![chat] === thread)
     if (s) write(s, { type: 'update', update: u })
-    else await orphanTopic(u, chat, thread)
+    else if (!u.edited_message) await orphanTopic(u, chat, thread)
     return
   }
   // Pairing requests and groups run through the access gate of the newest session.
@@ -463,7 +464,7 @@ await me
 let offset = 0
 for (let attempt = 0; !shuttingDown;) {
   try {
-    const updates = await api<Update[]>('getUpdates', { offset, timeout: 30, allowed_updates: ['message', 'callback_query'] })
+    const updates = await api<Update[]>('getUpdates', { offset, timeout: 30, allowed_updates: ['message', 'edited_message', 'callback_query'] })
     attempt = 0
     for (const u of updates) {
       offset = u.update_id + 1
