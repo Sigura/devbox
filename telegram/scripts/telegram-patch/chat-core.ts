@@ -1226,7 +1226,7 @@ export async function restart(chat_id: string, mode: 'fresh' | 'continue' | 'res
       else if (mode === 'continue') await reply('OpenCode keeps running, and its conversation with it: nothing to restart. /restart starts a fresh session.')
       else {
         await oc.newSession()
-        await reply('Started a fresh OpenCode session.')
+        await reply('Started a fresh OpenCode session. The previous one is kept: /resume here, or ctrl+x l in the terminal (devbox attach).')
       }
     })
     return

@@ -238,8 +238,8 @@ Messages from here now go to p/n.
 Compacting the OpenCode session…
 Compacted.
 OpenCode's /compact takes no instructions.
-Started a fresh OpenCode session.
-Started a fresh OpenCode session.
+Started a fresh OpenCode session. The previous one is kept: /resume here, or ctrl+x l in the terminal (devbox attach).
+Started a fresh OpenCode session. The previous one is kept: /resume here, or ctrl+x l in the terminal (devbox attach).
 Recent OpenCode sessions of this project:
 
 1. <b>Latest</b> · current
