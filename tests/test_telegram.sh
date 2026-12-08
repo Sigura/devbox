@@ -692,6 +692,12 @@ echo '{"dmPolicy":"pairing","allowFrom":["555"],"pending":{"abc123":{"senderId":
 before="$(cat "$T/roacc/access.json")"
 eq "read-only access.json: pairing off, allowlist kept" "$(bun "$T/acc.ts" "$T/roacc" 2>&1)" "allowlist 555 0"
 eq "read-only access.json: not written" "$(cat "$T/roacc/access.json"; ls "$T/roacc")" "$before"$'\n'"access.json"
+{ sed '$d' "$T/acc.ts"
+  echo "const args: Record<string, unknown> = { chat_id: 555 }"
+  sed -n "/typeof args.chat_id === 'number'/p" "$OURS"
+  echo "assertAllowedChat(args.chat_id as string); console.log('allowed', typeof args.chat_id)"
+} > "$T/numeric.ts"
+eq "numeric chat_id (OpenCode's models): passes the allowlist" "$(bun "$T/numeric.ts" "$T/roacc" 2>&1)" "allowed string"
 # Topics off: no refusal. Each session start posts a note to the plain chat, which goes to the
 # session started last; when it ends, the chat goes back to the previous one. Fake Bot API.
 F="$T/fake"; mkdir -p "$F"; export TELEGRAM_STATE_DIR="$T/plain"; mkdir -p "$TELEGRAM_STATE_DIR"

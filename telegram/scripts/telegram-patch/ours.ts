@@ -683,6 +683,8 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
 
 mcp.setRequestHandler(CallToolRequestSchema, async req => {
   const args = (req.params.arguments ?? {}) as Record<string, unknown>
+  // OpenCode's models may send chat_id as a number; the allowlist and the typing/reply maps hold strings.
+  if (typeof args.chat_id === 'number') args.chat_id = String(args.chat_id)
   try {
     switch (req.params.name) {
       case 'reply': {

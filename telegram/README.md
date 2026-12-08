@@ -303,6 +303,8 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
   `/context` and `/cost` find the session the same way before Claude's first hook event.
   `SessionStart` with `clear` or `compact` goes to the hook bridge too: a `/clear` in the terminal and
   the end of a compaction are posted to the chat that wrote last.
+- **Numeric `chat_id`** (`ours.ts`): a tool call's `chat_id` sent as a number (OpenCode's models do)
+  becomes a string, so `reply` (files too), `react` and `edit_message` pass the allowlist.
 - **📋 Copy button** (`ours.ts`): `reply` takes `copy`, a text of at most 256 characters (Telegram's
   `copy_text` limit) for a Copy button under the message. An html reply with exactly one short
   `<blockquote>` gets one for that quote's text without it. Longer texts rely on tapping the quote,
