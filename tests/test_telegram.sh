@@ -279,6 +279,132 @@ POST /mcp/x/connect
 GET /mcp
 EOT
 )"
+# OpenCode's question tool (question.asked, shapes of 1.19.5): the questions come with option buttons and
+# the answers go back to /question/ID/reply, a list of labels per question; one answered in the terminal
+# closes its message.
+cat > "$T/ocq.ts" <<TS
+const calls: string[] = []
+const events = [
+  { type: 'message.updated', properties: { sessionID: 'ses_a', info: { id: 'm1', role: 'user' } } },
+  { type: 'message.part.updated', properties: { sessionID: 'ses_a', part: { messageID: 'm1', type: 'text', text: '<channel source="plugin:telegram:telegram" chat_id="42">\\nhi\\n</channel>' } } },
+  { type: 'question.asked', properties: { id: 'que_1', sessionID: 'ses_a', questions: [
+    { question: 'Python <version>?', header: 'Python', options: [{ label: '3.11', description: 'older' }, { label: '3.12', description: 'newer' }] },
+    { question: 'Linters?', header: 'Lint', multiple: true, options: [{ label: 'ruff', description: '' }, { label: 'mypy', description: '' }] },
+  ] } },
+  { type: 'question.asked', properties: { id: 'que_2', sessionID: 'ses_a', questions: [{ question: 'Docs?', header: 'Docs', options: [{ label: 'yes', description: '' }] }] } },
+  { type: 'question.replied', properties: { sessionID: 'ses_a', requestID: 'que_2', answers: [['yes']] } },
+]
+const stub = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
+  const u = new URL(req.url)
+  if (u.pathname === '/event') return new Response(events.splice(0).map(e => \`data: \${JSON.stringify(e)}\n\n\`).join(''), { headers: { 'content-type': 'text/event-stream' } })
+  calls.push(\`\${req.method} \${u.pathname} \${await req.text()}\`)
+  return Response.json(true)
+} })
+process.env.DEVBOX_OPENCODE_URL = \`http://127.0.0.1:\${stub.port}\`
+const { init, channelSession, startBridge, askButton } = await import('$ROOT/telegram/scripts/telegram-patch/chat-core.ts')
+const ids: string[] = []
+const io = { send: async (c: string, t: string, out?: any) => {
+  const buttons = out?.buttons ? JSON.stringify(out.buttons) : ''
+  const id = /ask:([0-9a-f]{8}):/.exec(buttons)?.[1]
+  if (id) ids.push(id)
+  console.log('send', c, t, buttons.replace(/ask:[0-9a-f]{8}/g, 'ask:ID')); return t },
+  edit: async (c: string, id: string, t: string, out?: any) => console.log('edit', t, out?.buttons ? JSON.stringify(out.buttons).replace(/ask:[0-9a-f]{8}/g, 'ask:ID') : ''),
+  allowed: () => true, typing: () => {}, isTyping: () => true }
+init(io as any, { name: 'telegram', label: 'Telegram', stateDir: '$T', restartFile: '$T/restart' })
+const sent = () => new Promise(f => setTimeout(f, 300))
+startBridge(channelSession()!.pid, '$T/repo'); await sent()
+askButton(ids[0]!, 'o1'); askButton(ids[0]!, 'o0'); askButton(ids[0]!, 'o1'); askButton(ids[0]!, 'ok'); await sent()
+console.log(calls.join('\\n'))
+process.exit(0)
+TS
+out="$(cd "$T" && env -u TMUX_PANE bash -c 'exec -a opencode bash -c "bun \"\$1\"; :" sh "$1"' sh "$T/ocq.ts" 2>&1)"
+eq "opencode server: its questions as buttons, answered through its API or in its terminal" "$out" "$(cat <<'EOT'
+send 42 ❓ Question 1/2
+<b>Python &lt;version&gt;?</b>
+
+1. <b>3.11</b> — older
+2. <b>3.12</b> — newer [[{"label":"3.11","data":"ask:ID:o0"}],[{"label":"3.12","data":"ask:ID:o1"}],[{"label":"✏️ Other","data":"ask:ID:other"}],[{"label":"🖥 Answer in terminal","data":"ask:ID:term"}]]
+send 42 ❓ OpenCode asks
+<b>Docs?</b>
+
+1. <b>yes</b> [[{"label":"yes","data":"ask:ID:o0"}],[{"label":"✏️ Other","data":"ask:ID:other"}],[{"label":"🖥 Answer in terminal","data":"ask:ID:term"}]]
+edit <b>Docs?</b>
+→ yes
+
+🖥 Answered in the terminal 
+edit ❓ Question 2/2
+<b>Linters?</b>
+
+1. <b>ruff</b>
+2. <b>mypy</b>
+
+Pick any, then Submit. [[{"label":"☐ ruff","data":"ask:ID:o0"}],[{"label":"☐ mypy","data":"ask:ID:o1"}],[{"label":"✅ Submit","data":"ask:ID:ok"},{"label":"✏️ Other","data":"ask:ID:other"}],[{"label":"🖥 Answer in terminal","data":"ask:ID:term"}]]
+edit ❓ Question 2/2
+<b>Linters?</b>
+
+1. <b>ruff</b>
+2. <b>mypy</b>
+
+Pick any, then Submit. [[{"label":"☑ ruff","data":"ask:ID:o0"}],[{"label":"☐ mypy","data":"ask:ID:o1"}],[{"label":"✅ Submit","data":"ask:ID:ok"},{"label":"✏️ Other","data":"ask:ID:other"}],[{"label":"🖥 Answer in terminal","data":"ask:ID:term"}]]
+edit ❓ Question 2/2
+<b>Linters?</b>
+
+1. <b>ruff</b>
+2. <b>mypy</b>
+
+Pick any, then Submit. [[{"label":"☑ ruff","data":"ask:ID:o0"}],[{"label":"☑ mypy","data":"ask:ID:o1"}],[{"label":"✅ Submit","data":"ask:ID:ok"},{"label":"✏️ Other","data":"ask:ID:other"}],[{"label":"🖥 Answer in terminal","data":"ask:ID:term"}]]
+edit <b>Python &lt;version&gt;?</b>
+→ 3.12
+
+<b>Linters?</b>
+→ ruff, mypy
+
+✅ Answered 
+POST /question/que_1/reply {"answers":[["3.12"],["ruff","mypy"]]}
+EOT
+)"
+# Claude's AskUserQuestion through the hook bridge: a pick, then a multi-select with typed "Other" text,
+# come back to the hook as updatedInput.answers.
+cat > "$T/cq.ts" <<TS
+import { readFileSync } from 'node:fs'
+import { hostname } from 'node:os'
+const { init, channelSession, startBridge, askButton, answerAskText } = await import('$ROOT/telegram/scripts/telegram-patch/chat-core.ts')
+const ids: string[] = []
+const io = { send: async (c: string, t: string, out?: any) => {
+  const id = /ask:([0-9a-f]{8}):/.exec(out?.buttons ? JSON.stringify(out.buttons) : '')?.[1]
+  if (id) ids.push(id)
+  return t },
+  edit: async (c: string, id: string, t: string) => { if (t.includes('Answered')) console.log('edit', t) },
+  allowed: () => true, typing: () => {}, isTyping: () => true, sendFile: async () => {} }
+init(io as any, { name: 'telegram', label: 'Telegram', stateDir: '$T', restartFile: '$T/restart' })
+const sent = () => new Promise(f => setTimeout(f, 300))
+const s = channelSession()!
+startBridge(s.pid, '$T/repo')
+const { port, secret } = JSON.parse(readFileSync(\`$T/bridge-\${hostname()}-\${s.pid}.json\`, 'utf8'))
+const post = (path: string, body: object) => fetch(\`http://127.0.0.1:\${port}\${path}\`, { method: 'POST', headers: { 'x-bridge-secret': secret }, body: JSON.stringify(body) })
+await post('/hook', { hook_event_name: 'UserPromptSubmit', prompt: '<channel source="plugin:telegram:telegram" chat_id="42">\nhi\n</channel>' })
+const input = { questions: [
+  { question: 'Pick?', options: [{ label: 'A' }, { label: 'B' }], multiSelect: false },
+  { question: 'Many?', options: [{ label: 'x' }, { label: 'y' }], multiSelect: true },
+] }
+const res = post('/ask', { hook_event_name: 'PreToolUse', tool_name: 'AskUserQuestion', tool_input: input }).then(r => r.text())
+await sent()
+askButton(ids[0]!, 'o1'); askButton(ids[0]!, 'o1'); askButton(ids[0]!, 'other'); answerAskText('42', 'typed')
+console.log(await res)
+process.exit(0)
+TS
+out="$(cd "$T" && env -u TMUX_PANE bash -c 'exec -a claude bash -c "bun \"\$1\"; :" sh "$1" --channels plugin:telegram@claude-plugins-official' sh "$T/cq.ts" 2>&1)"
+eq "claude: AskUserQuestion answered in the chat goes back to its hook" "$out" "$(cat <<'EOT'
+edit <b>Pick?</b>
+→ B
+
+<b>Many?</b>
+→ y, typed
+
+✅ Answered
+{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","updatedInput":{"questions":[{"question":"Pick?","options":[{"label":"A"},{"label":"B"}],"multiSelect":false},{"question":"Many?","options":[{"label":"x"},{"label":"y"}],"multiSelect":true}],"answers":{"Pick?":"B","Many?":"y, typed"}}}}
+EOT
+)"
 # /po: code, links and paths reach the model as placeholders and come back as written, list markers
 # stay, an answer that lost a placeholder is refused, and the preview's buttons give the text to send.
 cat > "$T/po.ts" <<TS

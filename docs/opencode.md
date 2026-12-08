@@ -199,6 +199,9 @@ With Telegram set up (`devbox tg check`), an OpenCode container gets its topic l
   nothing): a permission request of OpenCode's (`permission.asked`) comes to the chat with what it
   is for and Allow / Deny, plus Always when OpenCode offers a pattern. The answer goes to
   `/permission/:id/reply`; one given in the terminal marks the message too.
+- Questions: OpenCode's question tool (`question.asked`) comes to the chat like Claude's
+  AskUserQuestion, with a button per option, Other for typed text and Submit for multiple choice. The
+  answers go to `/question/:id/reply`; one given in the terminal marks the message too.
 - Missing: the context % in the summary and the context warning (`/context` has it).
 - Without the server (an `opencode` started by hand in `devbox sh`, without `DEVBOX_OPENCODE_URL`),
   messages are typed into its tmux pane as for Claude when channels are refused

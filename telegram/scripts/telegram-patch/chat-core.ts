@@ -423,6 +423,10 @@ type Ask = {
   input: Record<string, unknown>
   questions: AskQuestion[]
   answers: string[]
+  picks: string[][]
+  // OpenCode's question request (question.asked), answered through its API instead of a hook.
+  request?: string
+  outcome?: string
   step: number
   selected: Set<number>
   // The chat's next text message is the "Other" answer or the plan feedback.
@@ -442,7 +446,7 @@ function parseQuestions(input: Record<string, unknown>): AskQuestion[] {
     question: str(q.question) ?? '',
     options: (Array.isArray(q.options) ? q.options as Record<string, unknown>[] : [])
       .map(o => ({ label: str(o.label) ?? '', description: str(o.description) })),
-    multiSelect: q.multiSelect === true,
+    multiSelect: q.multiSelect === true || q.multiple === true,
   }))
 }
 
@@ -452,7 +456,7 @@ function askText(a: Ask): string {
     return `📋 <b>Plan ready for approval</b>\n${quote(str(a.input.plan) ?? '')}${hint}`
   }
   const q = a.questions[a.step]!
-  const head = a.questions.length > 1 ? `❓ Question ${a.step + 1}/${a.questions.length}` : '❓ Claude asks'
+  const head = a.questions.length > 1 ? `❓ Question ${a.step + 1}/${a.questions.length}` : `❓ ${a.request ? 'OpenCode' : 'Claude'} asks`
   const options = q.options
     .map((o, i) => `${i + 1}. <b>${escapeHtml(o.label)}</b>${o.description ? ` — ${escapeHtml(o.description)}` : ''}`)
     .join('\n')
@@ -490,15 +494,22 @@ function finishAsk(a: Ask, outcome: string, output: object | undefined): void {
   clearTimeout(a.timer)
   a.resolve(output)
   if (output) io.typing(a.chat_id, true)
-  if (a.msgId == null) return
+  a.outcome = outcome
+  showAskOutcome(a)
+}
+
+// An OpenCode question can be answered in its terminal before its message is sent.
+function showAskOutcome(a: Ask): void {
+  if (a.msgId == null || a.outcome == null) return
   const summary = a.tool === 'ExitPlanMode'
     ? '📋 <b>Plan</b>'
     : a.questions.map((q, i) => `<b>${escapeHtml(q.question)}</b>\n→ ${escapeHtml(a.answers[i] ?? '—')}`).join('\n\n')
-  void io.edit(a.chat_id, a.msgId, `${summary}\n\n${outcome}`, { html: true }).catch(() => {})
+  void io.edit(a.chat_id, a.msgId, `${summary}\n\n${a.outcome}`, { html: true }).catch(() => {})
 }
 
-function answerStep(a: Ask, answer: string): void {
-  a.answers[a.step] = answer
+function answerStep(a: Ask, picks: string[]): void {
+  a.answers[a.step] = picks.join(', ')
+  a.picks[a.step] = picks
   a.step++
   a.selected.clear()
   a.awaitingText = false
@@ -520,13 +531,13 @@ function onAskButton(a: Ask, action: string): void {
   const q = a.questions[a.step]!
   if (action === 'ok') {
     if (q.multiSelect && a.selected.size) {
-      answerStep(a, [...a.selected].sort((x, y) => x - y).map(i => q.options[i]!.label).join(', '))
+      answerStep(a, [...a.selected].sort((x, y) => x - y).map(i => q.options[i]!.label))
     }
     return
   }
   const i = Number(action.slice(1))
   if (!q.options[i]) return
-  if (!q.multiSelect) return answerStep(a, q.options[i].label)
+  if (!q.multiSelect) return answerStep(a, [q.options[i].label])
   if (!a.selected.delete(i)) a.selected.add(i)
   a.awaitingText = false
   renderAsk(a)
@@ -542,7 +553,7 @@ function onAskText(a: Ask, text: string): void {
   }
   const q = a.questions[a.step]!
   const picked = [...a.selected].sort((x, y) => x - y).map(i => q.options[i]!.label)
-  answerStep(a, [...picked, text].join(', '))
+  answerStep(a, [...picked, text])
 }
 
 async function onAsk(d: HookEvent, signal: AbortSignal): Promise<object | undefined> {
@@ -566,7 +577,7 @@ async function onAsk(d: HookEvent, signal: AbortSignal): Promise<object | undefi
     const a: Ask = {
       id: randomBytes(4).toString('hex'),
       chat_id: chat, tool, input, questions,
-      answers: [], step: 0, selected: new Set(), awaitingText: false, resolve,
+      answers: [], picks: [], step: 0, selected: new Set(), awaitingText: false, resolve,
     }
     asks.set(a.id, a)
     a.timer = setTimeout(() => finishAsk(a, '⌛ No answer, handed to the terminal', undefined), ASK_TIMEOUT_MS)
@@ -645,6 +656,46 @@ function onPermissionButton(p: Permission, action: string): void {
     log(`permission reply failed: ${err}`)
     send(p.chat_id, `⚠️ OpenCode didn't take the answer: ${escapeHtml(String(err))}`, 'permission reply failure')
   })
+}
+
+// OpenCode's question tool: the same message as AskUserQuestion's. "Answer in terminal" and the
+// timeout leave the question to its TUI, where an answer closes the message here (QuestionReplied).
+function onQuestionAsked(d: HookEvent): void {
+  const request = str(d.id)
+  const chat = turn?.chat_id ?? remoteChat
+  const questions = parseQuestions(d)
+  if (!request || !chat || !questions.length) return
+  io.typing(chat, false)
+  const a: Ask = {
+    id: randomBytes(4).toString('hex'),
+    chat_id: chat, tool: 'AskUserQuestion', input: {}, questions, request,
+    answers: [], picks: [], step: 0, selected: new Set(), awaitingText: false,
+    resolve: output => {
+      if (!output) return
+      oc.questionReply(request, a.picks).catch(err => {
+        log(`question reply failed: ${err}`)
+        send(chat, `⚠️ OpenCode didn't take the answer: ${escapeHtml(String(err))}`, 'question reply failure')
+      })
+    },
+  }
+  asks.set(a.id, a)
+  a.timer = setTimeout(() => finishAsk(a, '⌛ No answer, left to the terminal', undefined), ASK_TIMEOUT_MS)
+  io.send(chat, askText(a), { html: true, buttons: askButtons(a) }).then(
+    id => {
+      a.msgId = id
+      showAskOutcome(a)
+    },
+    err => log(`question send failed: ${err}`),
+  )
+}
+
+// Also for a question rejected in the terminal, which has no answers.
+function onQuestionReplied(d: HookEvent): void {
+  const a = [...asks.values()].find(x => x.request === str(d.id))
+  if (!a) return
+  const answers = Array.isArray(d.answers) ? d.answers.map(strings) : undefined
+  if (answers) a.answers = answers.map(x => x.join(', '))
+  finishAsk(a, answers ? '🖥 Answered in the terminal' : '❌ Dismissed in the terminal', undefined)
 }
 
 function onToolEvent(d: HookEvent): void {
@@ -977,6 +1028,8 @@ export function startBridge(claudePid: number, cwd: string): void {
       try {
         if (d.hook_event_name === 'PermissionAsked') onPermissionAsked(d)
         else if (d.hook_event_name === 'PermissionReplied') onPermissionReplied(d)
+        else if (d.hook_event_name === 'QuestionAsked') onQuestionAsked(d)
+        else if (d.hook_event_name === 'QuestionReplied') onQuestionReplied(d)
         else onHook(d)
       } catch (err) {
         log(`event ${String(d.hook_event_name)} failed: ${err}`)

@@ -128,11 +128,12 @@ export async function mcp(): Promise<Record<string, string>> {
 // The server's event stream as Claude Code's hook events, which chat-core.ts makes the status
 // message from: a tool part running or ended, a prompt, and the session idle again as Stop.
 // Subagents work in child sessions: their tools count, their idle isn't the turn's end.
-// PermissionAsked and PermissionReplied are OpenCode's own (permission "ask" in its config).
+// PermissionAsked and PermissionReplied are OpenCode's own (permission "ask" in its config), as are
+// QuestionAsked and QuestionReplied (its question tool).
 export type HookEvent = Record<string, unknown>
 const TOOLS: Record<string, string> = {
   bash: 'Bash', edit: 'Edit', write: 'Write', read: 'Read', grep: 'Grep', glob: 'Glob',
-  todowrite: 'TodoWrite', webfetch: 'WebFetch', task: 'Task',
+  todowrite: 'TodoWrite', webfetch: 'WebFetch', task: 'Task', question: 'AskUserQuestion',
 }
 const ENDED: Record<string, string> = { completed: 'PostToolUse', error: 'PostToolUseFailure' }
 const children = new Set<string>()
@@ -171,6 +172,10 @@ function hookEvents(type: string, p: any): HookEvent[] {
     return [{ hook_event_name: 'PermissionAsked', id: p.id, permission: p.permission, patterns: p.patterns, always: p.always }]
   } else if (type === 'permission.replied') {
     return [{ hook_event_name: 'PermissionReplied', id: p.requestID, reply: p.reply }]
+  } else if (type === 'question.asked') {
+    return [{ hook_event_name: 'QuestionAsked', id: p.id, questions: p.questions }]
+  } else if (type === 'question.replied' || type === 'question.rejected') {
+    return [{ hook_event_name: 'QuestionReplied', id: p.requestID, answers: p.answers }]
   } else if (type === 'session.error' && !children.has(p.sessionID)) {
     return [{ hook_event_name: 'Notification', title: 'OpenCode', message: p.error?.data?.message ?? p.error?.name ?? 'error' }]
   } else if (type === 'session.idle' && !children.has(p.sessionID)) {
@@ -183,6 +188,11 @@ function hookEvents(type: string, p: any): HookEvent[] {
 
 export async function permissionReply(id: string, reply: 'once' | 'always' | 'reject'): Promise<void> {
   await api('POST', `/permission/${id}/reply`, { reply })
+}
+
+// One list of picked labels (or typed text) per question, in the questions' order.
+export async function questionReply(id: string, answers: string[][]): Promise<void> {
+  await api('POST', `/question/${id}/reply`, { answers })
 }
 
 const RECONNECT_MS = 3000
