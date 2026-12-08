@@ -11,6 +11,22 @@ import { extname, isAbsolute, join, relative } from "node:path"
 const MAX_ROUNDS = 2
 const REVIEWER = "devbox-review"
 const CHECK_TIMEOUT = "300"
+// JSON files whose tools allow comments and trailing commas (JSONC).
+const JSONC = /(^|\/)((ts|js)config[^/]*\.json|devcontainer\.json|\.vscode\/[^/]+\.json|\.eslintrc\.json|\.babelrc\.json)$/
+
+// The files an edit names: apply_patch, which OpenCode gives gpt- models instead of edit and write,
+// names them inside its patch.
+function edits(tool, args) {
+  if (tool === "edit" || tool === "write") return args?.filePath ? [args.filePath] : []
+  if (tool !== "apply_patch" || typeof args?.patchText !== "string") return null
+  // "*** Move to:" right after an update renames that file.
+  const files = []
+  for (const m of args.patchText.matchAll(/^\*\*\* (Add File|Update File|Move to): (.+)$/gm)) {
+    if (m[1] === "Move to") files[files.length - 1] = m[2].trim()
+    else files.push(m[2].trim())
+  }
+  return files
+}
 
 function tail(text, n) {
   return text.length > n ? "…" + text.slice(-n) : text
@@ -49,7 +65,7 @@ export const DevboxGate = async ({ client, $, directory }) => {
         .quiet()
       return r.exitCode === 0 ? null : r.stderr.toString().trim().split("\n").slice(-4).join("\n")
     }
-    if (ext === ".json") {
+    if (ext === ".json" && !JSONC.test(file)) {
       try {
         JSON.parse(readFileSync(file, "utf8"))
       } catch (e) {
@@ -59,8 +75,9 @@ export const DevboxGate = async ({ client, $, directory }) => {
     return null
   }
 
+  // Synthetic: the harness's text in the user's place, which Telegram's bridge doesn't take for someone typing.
   async function say(id, text, noReply = false) {
-    const r = await client.session.prompt({ path: { id }, body: { noReply, parts: [{ type: "text", text }] } })
+    const r = await client.session.prompt({ path: { id }, body: { noReply, parts: [{ type: "text", text, synthetic: true }] } })
     if (r.error) throw new Error(`prompt failed: ${JSON.stringify(r.error)}`)
   }
 
@@ -162,17 +179,20 @@ export const DevboxGate = async ({ client, $, directory }) => {
       if (text) s.asks.push(text)
     },
     "tool.execute.before": async (input, output) => {
-      if (input.tool === "edit" || input.tool === "write") pending.set(input.callID, output.args?.filePath)
+      const files = edits(input.tool, output.args)
+      if (files) pending.set(input.callID, files)
     },
     "tool.execute.after": async (input, output) => {
       if (!pending.has(input.callID)) return
-      const p = pending.get(input.callID)
+      const files = pending.get(input.callID)
       pending.delete(input.callID)
-      if (!p) return
+      if (!files.length) return
       state(input.sessionID).edited = true
-      const file = isAbsolute(p) ? p : join(directory, p)
-      const err = await syntax(file)
-      if (err) output.output = `${output.output ?? ""}\n\nSyntax check failed for ${relative(directory, file)}, fix it:\n${tail(err, 3000)}`
+      for (const p of files) {
+        const file = isAbsolute(p) ? p : join(directory, p)
+        const err = await syntax(file)
+        if (err) output.output = `${output.output ?? ""}\n\nSyntax check failed for ${relative(directory, file)}, fix it:\n${tail(err, 3000)}`
+      }
     },
     event: async ({ event }) => {
       if (event.type !== "session.idle") return

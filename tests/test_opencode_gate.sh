@@ -13,7 +13,7 @@ port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0));
 # the model has had no request for 4 s. Leaves $L (the requests, one JSON line each), $M (the session's messages)
 # and $P (the project).
 run_case() {
-  local name="$1" script="$2" reviewer="${3:-}" fp op cfg sid
+  local name="$1" script="$2" reviewer="${3:-}" model="${MODEL:-coder}" fp op cfg sid
   P="$T/$name/proj" L="$T/$name/requests.jsonl"; mkdir -p "$P" "$T/$name/x"
   ( cd "$P" && git init -q && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m init )
   [ -z "${CHECK_SH:-}" ] || { mkdir -p "$P/scripts"; printf '%s\n' "$CHECK_SH" > "$P/scripts/check.sh"; }
@@ -21,8 +21,8 @@ run_case() {
   fp="$(port)"; op="$(port)"
   python3 -I "$ROOT/tests/fake_openai.py" "$fp" "$T/$name/script.json" "$L" & FAKE=$!
   cfg="$(DEVBOX_APPROVALS=allow DEVBOX_RULES=none DEVBOX_PROJECT="$P" CLAUDE_CONFIG_DIR="$T/none" \
-    DEVBOX_OPENCODE_PLUGIN="$ROOT/opencode-gate.js" DEVBOX_LLM_MODEL=coder DEVBOX_LLM_REVIEWER="$reviewer" \
-    DEVBOX_LLM_SERVERS="coder|http://127.0.0.1:$fp/v1|-|-|- rev|http://127.0.0.1:$fp/v1|-|-|-" \
+    DEVBOX_OPENCODE_PLUGIN="$ROOT/opencode-gate.js" DEVBOX_LLM_MODEL="$model" DEVBOX_LLM_REVIEWER="$reviewer" \
+    DEVBOX_LLM_SERVERS="$model|http://127.0.0.1:$fp/v1|-|-|- rev|http://127.0.0.1:$fp/v1|-|-|-" \
     bash "$ROOT/opencode-config.sh")"
   ( cd "$P" && XDG_CONFIG_HOME="$T/$name/x/c" XDG_DATA_HOME="$T/$name/x/d" XDG_STATE_HOME="$T/$name/x/s" \
       XDG_CACHE_HOME="$T/$name/x/k" OPENCODE_CONFIG_CONTENT="$cfg" exec opencode serve --port "$op" ) \
@@ -67,6 +67,18 @@ eq "cap: two failures sent" "$(req 6 | jq '[.messages[] | select(.role == "user"
 # No edits in the turn: no check.
 run_case quiet '[{"text": "nothing to change"}]'
 eq "no edit: no check" "$(wc -l < "$L")" 1
+
+# gpt- models edit with apply_patch, which names its files in the patch: checked the same.
+patch="$(jq -nc --arg p $'*** Begin Patch\n*** Add File: app.sh\n+echo "hello\n*** End Patch' '{tool: "apply_patch", args: {patchText: $p}}')"
+CHECK_SH='exit 0'
+MODEL=gpt-5 run_case patch "[$patch, {\"text\": \"done\"}]"
+has "apply_patch: the syntax error is in the tool's result" "$(tool_out 2)" "Syntax check failed for app.sh"
+
+# JSON with comments where its tools allow them (tsconfig.json): not an error; elsewhere it is.
+jw() { jq -nc --arg f "$1" --arg c "$2" '{tool: "write", args: {filePath: $f, content: $c}}'; }
+run_case jsonc "[$(jw tsconfig.json $'{\n  // strict\n  "strict": true,\n}'), $(jw data.json '{"a": 1,}'), {\"text\": \"done\"}]"
+eq "jsonc: tsconfig.json with comments passes" "$(tool_out 2 | grep -c 'Syntax check failed' || true)" 0
+has "jsonc: a plain .json file still checked" "$(tool_out 3)" "Syntax check failed for data.json"
 
 # Reviewer: another model, the task and the diff only; its findings back to the coder until it says OK.
 CHECK_SH=""
