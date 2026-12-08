@@ -129,6 +129,22 @@ OpenCode's /compact takes no instructions.
 /mcp isn't supported with OpenCode yet. Run devbox restart on the host: OpenCode connects its MCP servers at start.
 /login isn't supported with OpenCode yet. It is a command of Claude Code. Messages you send here are typed into the OpenCode session of this topic; it answers with the reply tool."
 else echo "  skip typed prompts (no tmux)"; fi
+# The start notice says how full the context is: --continue takes the newest transcript, --resume ID its own.
+proj="$T/cfg/projects/$(realpath "$T" | sed 's/[^A-Za-z0-9]/-/g')"; mkdir -p "$proj"
+usage() { echo "{\"type\":\"assistant\",\"message\":{\"model\":\"m\",\"usage\":{\"input_tokens\":$1,\"cache_read_input_tokens\":0}}}"; }
+usage 50000 > "$proj/11111111-1111-1111-1111-111111111111.jsonl"
+usage 84000 > "$proj/22222222-2222-2222-2222-222222222222.jsonl"; touch -d '-1 hour' "$proj/11111111-1111-1111-1111-111111111111.jsonl"
+{ echo "import { init, channelSession, withContext, type ChatIO } from '$ROOT/telegram/scripts/telegram-patch/chat-core.ts'"
+  echo "init({} as ChatIO, { name: 'telegram', label: 'Telegram', stateDir: '$T', restartFile: '$T/restart' })"
+  echo "const s = channelSession()!; console.log(withContext('🟢 Session started', s.pid, s.cwd))"
+} > "$T/ctx.ts"
+# No `bash -c` in the stub's arguments: -c is claude's --continue.
+printf 'bun "%s"; :\n' "$T/ctx.ts" > "$T/ctx.sh"
+ctx() { (cd "$T" && CLAUDE_CONFIG_DIR="$T/cfg" bash -c 'exec -a claude bash "$@" --channels plugin:telegram@claude-plugins-official' sh "$T/ctx.sh" "$@" 2>&1); }
+eq "start notice: fresh" "$(ctx)" $'🟢 Session started\n🆕 Fresh conversation, empty context.'
+eq "start notice: --continue" "$(ctx --continue)" $'🟢 Session started\n📚 Context: 42% (84k/200k), the conversation goes on.'
+eq "start notice: --resume ID" "$(ctx --resume 11111111-1111-1111-1111-111111111111)" $'🟢 Session started\n📚 Context: 25% (50k/200k), the conversation goes on.'
+eq "start notice: --resume picker" "$(ctx --resume)" '🟢 Session started'
 # OpenCode with its server (DEVBOX_OPENCODE_URL, session.sh): messages and commands are calls of its API.
 # A stub of the server records them; nothing is typed, so no pane is needed.
 cat > "$T/ocs.ts" <<TS

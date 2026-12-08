@@ -26,7 +26,7 @@ import { connect, type Socket } from 'net'
 import { join, extname, sep } from 'path'
 import {
   init, channelSession, startBridge, stopBridge, inbound, replied, waitingFor, answerAskText, hasAsk, askButton, typePrompt,
-  restart, newSession, opencodeNo, opencodeHelp, terminalCommand, costReport, resumeList, sessionStatus, TERMINAL_COMMANDS, TERMINAL_ONLY, SESSION_ID_RE,
+  restart, newSession, opencodeNo, opencodeHelp, terminalCommand, costReport, resumeList, sessionStatus, withContext, TERMINAL_COMMANDS, TERMINAL_ONLY, SESSION_ID_RE,
   polishPreview, polishChoice, voiceOn, voicePreview, COPY_MAX, escapeHtml, quote, str, ago, type Button, type Out, type Reply,
 } from './chat-core.ts'
 
@@ -845,7 +845,7 @@ function connectDaemon(session: { pid: number; cwd: string }, notice: string, si
   sock.on('connect', () => {
     daemon = sock
     attempt = 0
-    sock.write(JSON.stringify({ type: 'hello', pid: session.pid, cwd: session.cwd, notice, silent }) + '\n')
+    sock.write(JSON.stringify({ type: 'hello', pid: session.pid, cwd: session.cwd, notice: withContext(notice, session.pid, session.cwd), silent }) + '\n')
   })
   sock.on('data', chunk => {
     buf += chunk

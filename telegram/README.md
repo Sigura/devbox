@@ -296,7 +296,12 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
   the container), devbox's `PermissionRequest` hook answers every prompt, so the plugin doesn't relay
   them; before, each one left an "Allow / Deny" message in the chat that nobody needed to press.
 - **Context warning** (`chat-core.ts`): once a session, at 85% of the window or at 300k tokens, since on a
-  1M window 85% comes very late.
+  1M window 85% comes very late. A `/clear` or a compaction in the terminal arms it again.
+- **Context in the start notice** (`chat-core.ts`: `withContext`; `ours.ts` passes the hello's notice
+  through it): *Session started*, *Session restarted* and *Reconnected* say how full the context is, or
+  that the conversation is fresh, since a `--continue` or `--resume` session looks new in the chat.
+  `SessionStart` with `clear` or `compact` goes to the hook bridge too: a `/clear` in the terminal and
+  the end of a compaction are posted to the chat that wrote last.
 - **📋 Copy button** (`ours.ts`): `reply` takes `copy`, a text of at most 256 characters (Telegram's
   `copy_text` limit) for a Copy button under the message. An html reply with exactly one short
   `<blockquote>` gets one for that quote's text without it. Longer texts rely on tapping the quote,

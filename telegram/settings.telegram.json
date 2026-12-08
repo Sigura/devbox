@@ -103,6 +103,16 @@
             "command": "bash ~/.claude/scripts/tg-patch.sh hook"
           }
         ]
+      },
+      {
+        "matcher": "clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B ~/.claude/hooks/telegram_bridge.py",
+            "async": true
+          }
+        ]
       }
     ]
   },

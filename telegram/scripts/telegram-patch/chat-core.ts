@@ -860,6 +860,13 @@ function onHook(d: HookEvent): void {
     case 'PreCompact':
       if (remoteChat) send(remoteChat, `🗜 Compacting context (${escapeHtml(str(d.trigger) ?? 'unknown')})…`, 'compaction notice')
       return
+    case 'SessionStart':
+      // /clear in the terminal leaves the chat talking to an empty session without a word.
+      contextWarned = false
+      if (!remoteChat) return
+      if (str(d.source) === 'clear') send(remoteChat, '🧹 The conversation was cleared in the terminal: fresh session, empty context.', 'clear notice')
+      else if (str(d.source) === 'compact') send(remoteChat, '🗜 Compaction done.', 'compaction notice')
+      return
   }
 }
 
@@ -1105,6 +1112,38 @@ export function sessionStatus(): string[] {
   const usage = contextUsage(session.transcript, session.id)
   if (usage) lines.push(`Model: ${usage.model}`, `Context: ${usage.pct}% (${Math.round(usage.tokens / 1000)}k/${Math.round(usage.limit / 1000)}k)`)
   return lines
+}
+
+// A session started with --continue or --resume (devbox restart, /restart continue, /mcp) looks new
+// in the chat but carries the old context, so the start and reconnect notices say how full it is.
+// Before the first hook event the CLI's arguments name the transcript; --resume without an id
+// (the picker) names none.
+export function withContext(notice: string, pid: number, cwd: string): string {
+  if (cli === 'opencode') return notice
+  let session = hookSession
+  try {
+    if (!session) {
+      const args = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0')
+      const dir = transcriptDir(cwd)
+      const r = args.findIndex(a => a === '-r' || a === '--resume' || a.startsWith('--resume='))
+      if (r >= 0) {
+        const id = args[r].startsWith('--resume=') ? args[r].slice('--resume='.length) : args[r + 1]
+        if (!id || !SESSION_ID_RE.test(id)) return notice
+        session = { id, transcript: join(dir, `${id}.jsonl`) }
+      } else if (args.some(a => a === '-c' || a === '--continue')) {
+        const latest = existsSync(dir) ? transcriptsByMtime(dir)[0] : undefined
+        if (latest) session = { id: latest.name.slice(0, -'.jsonl'.length), transcript: join(dir, latest.name) }
+      }
+      if (!session) return `${notice}\n🆕 Fresh conversation, empty context.`
+    }
+    const usage = contextUsage(session.transcript, session.id)
+    return `${notice}\n📚 ${usage
+      ? `Context: ${usage.pct}% (${Math.round(usage.tokens / 1000)}k/${Math.round(usage.limit / 1000)}k), the conversation goes on.`
+      : 'Context: empty.'}`
+  } catch (err) {
+    log(`context read failed: ${err}`)
+    return notice
+  }
 }
 
 // The restart file holds `<mode> <chat_id> [session_id]`; tg-claude.sh maps the
