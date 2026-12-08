@@ -893,16 +893,19 @@ def bridge(args):
             with lock:
                 c = state["sock"]
             f = c.makefile("rb")
-            for line in f:
-                try:
-                    mid = json.loads(line).get("id")
-                except ValueError:
-                    mid = None
-                with lock:
-                    pending.discard(mid)
-                with out_lock:
-                    sys.stdout.buffer.write(line)
-                    sys.stdout.buffer.flush()
+            try:
+                for line in f:
+                    try:
+                        mid = json.loads(line).get("id")
+                    except ValueError:
+                        mid = None
+                    with lock:
+                        pending.discard(mid)
+                    with out_lock:
+                        sys.stdout.buffer.write(line)
+                        sys.stdout.buffer.flush()
+            except ConnectionResetError:
+                pass   # the server died after a send to it failed: gone, as at EOF
             with lock:
                 lost, state["sock"] = list(pending), None
                 pending.clear()
