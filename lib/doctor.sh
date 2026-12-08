@@ -321,6 +321,7 @@ doctor() {
       have="$(docker image inspect -f '{{index .Config.Labels "devbox.inputs"}}' "$IMAGE")"; want="$(image_inputs)"
       if [ "$have" = "$want" ]; then d_ok "image $IMAGE matches $DEVBOX_DIR"
       elif [ -z "$have" ] || [ "$have" = "<no value>" ]; then image_by_date
+      elif cache_on; then d_note "image $IMAGE was built from other Dockerfile/scripts than $DEVBOX_DIR has now, and the package cache keeps it: devbox up --no-cache builds it again (devbox upgrade also restarts the running containers on it)"
       else d_note "image $IMAGE was built from other Dockerfile/scripts than $DEVBOX_DIR has now: devbox up builds it again (devbox upgrade also restarts the running containers on it)"; fi
     fi
     bi="$(box_image)"

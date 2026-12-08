@@ -66,7 +66,29 @@ done
 eq "Claude: conda's packages only there" "$(grep -o 'CONDA_PKGS_DIRS=' <<<"$l" | wc -l)" 1
 [ -d "$C/conda/pkgs" ] && [ -d "$C/pip/wheels" ] && [ -d "$C/docker" ] && ok "folders made" || fail "folders made"
 eq "OFFLINE=off: not offline" "$(grep -c DEVBOX_OFFLINE <<<"$l" || true)" 0
+for v in CONDA_USE_INDEX_CACHE=true npm_config_prefer_offline=true pnpm_config_prefer_offline=true; do
+  has "the cache first: $v" "$l" "-e $v "
+done
+eq "the cache first: no --no-cache" "$(grep -c DEVBOX_NO_CACHE <<<"$l" || true)" 0
 "$DEVBOX" down >/dev/null 2>&1 || true
+# --no-cache: indexes fetched again, the cache renewed; the image built afresh and saved.
+: > "$STUB_LOG"; out="$("$DEVBOX" up --no-cache </dev/null 2>&1)" || fail "up --no-cache: $out"
+l="$(run_line)"
+for v in DEVBOX_NO_CACHE=1 CONDA_LOCAL_REPODATA_TTL=0 UV_REFRESH=1 npm_config_prefer_online=true; do
+  has "--no-cache: $v" "$l" "-e $v "
+done
+eq "--no-cache: the cache not first" "$(grep -c prefer_offline <<<"$l" || true)" 0
+has "--no-cache: built without Docker's cache" "$(grep '^docker build' "$STUB_LOG")" " --no-cache $ROOT"
+eq "--no-cache: built once" "$(grep -c '^docker build' "$STUB_LOG")" 1
+[ -f "$C/docker/devbox-claude-$inputs.tar" ] && ok "--no-cache: the image saved" || fail "--no-cache: the image saved: $(ls "$C/docker")"
+"$DEVBOX" down >/dev/null 2>&1 || true
+# Online with a cache, an image older than the checkout: it runs, nothing is built.
+echo 0000000000000000 > "$STUB_IMG"; rm -f "$C/docker"/devbox-claude-*.tar
+: > "$STUB_LOG"; out="$("$DEVBOX" up </dev/null 2>&1)" || fail "up, older image: $out"
+eq "older image, cache: not built" "$(grep -c '^docker build' "$STUB_LOG" || true)" 0
+has "older image, cache: said, and how to build" "$out" "devbox-claude:latest was built from older files than $ROOT has, and stays; devbox up --no-cache builds the new one"
+"$DEVBOX" down >/dev/null 2>&1 || true
+echo "$inputs" > "$STUB_IMG"
 
 # A job: read-only, the tools' own places.
 : > "$STUB_LOG"; "$DEVBOX" job -- true >/dev/null 2>&1 || fail "job with a cache"
@@ -151,6 +173,10 @@ dtar="$(ls "$C/docker"/devbox-claude-p_*.tar 2>/dev/null | head -1)"
 [ -n "$dtar" ] && ok "project image: saved" || fail "project image: saved: $(ls "$C/docker")"
 : > "$STUB_LOG"; STUB_LOADS="$inputs" "$DEVBOX" up </dev/null >/dev/null 2>&1 || fail "up with APT_PACKAGES again"
 has "project image: loaded when missing" "$(cat "$STUB_LOG")" "docker load -i $dtar"
+: > "$STUB_LOG"; "$DEVBOX" up --no-cache </dev/null >/dev/null 2>&1 || fail "up --no-cache with APT_PACKAGES"
+has "project image, --no-cache: built afresh, not loaded" "$(grep -- '--label devbox.derived=1' "$STUB_LOG")" "docker build --no-cache --label devbox.derived=1"
+eq "project image, --no-cache: not loaded" "$(grep -c "docker load -i $dtar" "$STUB_LOG" || true)" 0
+rm -f "$C/docker/devbox-claude-$inputs.tar"   # its base, saved by that build: the seed below saves it
 rm -f "$dtar"; conf "PACKAGE_CACHE=$C" "OFFLINE=on"
 out="$("$DEVBOX" up </dev/null 2>&1)" && fail "project image offline: built anyway" || ok "project image offline: stops"
 has "project image offline: why" "$out" "need the network once"
@@ -231,6 +257,9 @@ has "env: logged" "$(cat "$C/installs.log")" "$K/proj: conda env proj created fr
 again; out="$(dc install)" || fail "conda.sh, installer in the cache: $out"
 has "installer: from the cache" "$out" "$name from $C/conda/installers"
 eq "installer: not downloaded again" "$(grep -c -- "$name -o" "$CLOG" || true)" 0
+eq "installer: the cache first, no release lookup" "$(grep -c 'releases/latest' "$CLOG" || true)" 0
+again; out="$(DEVBOX_NO_CACHE=1 dc install)" || fail "conda.sh --no-cache: $out"
+has "--no-cache: the latest release looked up" "$(cat "$CLOG")" "releases/latest"
 again; out="$(DEVBOX_OFFLINE=1 dc install)" || fail "conda.sh offline: $out"
 has "offline: the cached installer" "$out" "offline: $C/conda/installers/$name"
 eq "offline: no download" "$(grep -c '^curl' "$CLOG" || true)" 0

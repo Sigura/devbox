@@ -33,7 +33,7 @@
 #                                                   python3 jq, gh with GH_PR=on), GPU toolkit, the image, the
 #                                                   TG_VOICE/TG_POLISH weights for this GPU, their engine's env,
 #                                                   the Telegram patch; install gets them (apt asks first; -y: no)
-#   devbox [-s NAME] up [--continue|--resume ID] [--role ROLE] [SAMPLE OPTS] [SETUP OPTS]
+#   devbox [-s NAME] up [--continue|--resume ID] [--no-cache] [--role ROLE] [SAMPLE OPTS] [SETUP OPTS]
 #                                                   create/start the container, claude runs in tmux; an empty
 #                                                   folder first gets ROLE's agent template in .claude/, if
 #                                                   ROLE_TEMPLATES has one (none by default). ROLE=ml: the
@@ -137,7 +137,10 @@
 #                                                   container and the host's Claude); git@github.com sources over
 #                                                   https with the host's gh login; then restarts this project's
 #                                                   running container (--continue)
-#   devbox [-s NAME] restart [SETUP OPTS]           recreate (picks up config/mount changes) + --continue
+#   devbox [-s NAME] restart [--no-cache] [SETUP OPTS]   recreate (picks up config/mount changes) + --continue;
+#                                                   --no-cache (up too): with PACKAGE_CACHE the image and installs
+#                                                   come from the cache first, this builds the image afresh and
+#                                                   has the container fetch indexes again, renewing the cache
 #   devbox [-s NAME] mount SRC [rw]                 live-mount SRC at its own path (needs sudo)
 #   devbox [-s NAME] umount NAME
 #   devbox [-s NAME] stop                           stop, keep the container (`up` starts it again)

@@ -196,7 +196,7 @@ What it needs and how it looks in the chat: [Voice messages](docs/voice.md).
 ## Commands
 | Per project (run in the project, or `devbox -n <container> …` from anywhere) | |
 |---|---|
-| `devbox up [--continue\|--resume ID] [--role ROLE] [--samples DIR[:N] …] [setup flags]` | create or start the container; Claude runs in tmux. [Setup flags](docs/setup-flags.md) answer the first-run questions, or change a saved answer |
+| `devbox up [--continue\|--resume ID] [--no-cache] [--role ROLE] [--samples DIR[:N] …] [setup flags]` | create or start the container; Claude runs in tmux. [Setup flags](docs/setup-flags.md) answer the first-run questions, or change a saved answer. With `PACKAGE_CACHE` the image and installs come from the cache first; `--no-cache` (`restart` too) builds the image afresh and renews the cache ([package-cache.md](docs/package-cache.md#the-cache-first---no-cache)) |
 | `devbox` | in a project: `devbox up`; in devbox's own clone: the first steps, nothing started |
 | `devbox init [setup flags]` | the first-run questions again; the current settings are the defaults (`--advanced` asks every one). When an answer changed, the project's container is restarted with it (Claude continues) |
 | `devbox approvals` | what still makes Claude ask in the container, how `APPROVALS` answers it, the last answers |

@@ -93,10 +93,12 @@ miniforge() {
   local a rel tag url sum f name kept="$cache/conda/installers"
   a="$(uname -m)"
   echo "devbox-conda: installing Miniforge into $root (the project's conda volume)"
-  if [ -n "$offline" ]; then
-    f="$(find "$kept" -maxdepth 1 -name "Miniforge3-*-Linux-$a.sh" -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)"
+  # The cache's installer first, online too; --no-cache (DEVBOX_NO_CACHE) fetches the latest.
+  f=""; [ -z "$cache" ] || [ -n "${DEVBOX_NO_CACHE:-}" ] \
+    || f="$(find "$kept" -maxdepth 1 -name "Miniforge3-*-Linux-$a.sh" -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)"
+  if [ -n "$offline" ] || [ -n "$f" ]; then
     [ -n "$f" ] || { echo "devbox-conda: offline, and no Miniforge installer in $kept: the first install needs the network once" >&2; return 1; }
-    echo "devbox-conda: offline: $f"
+    if [ -n "$offline" ]; then echo "devbox-conda: offline: $f"; else echo "devbox-conda: ${f##*/} from $kept"; fi
     (cd "$kept" && sha256sum -c "${f##*/}.sha256")
     bash "$f" -b -u -p "$root"
     return

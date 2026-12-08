@@ -54,7 +54,8 @@ deps_ls() {
     else
       have="$(docker image inspect -f '{{index .Config.Labels "devbox.inputs"}}' "$IMAGE")"; want="$(image_inputs)"
       if [ "$IMAGE" = "$IMAGE_REPO:latest" ] && [ -n "$have" ] && [ "$have" != "<no value>" ] && [ "$have" != "$want" ]; then
-        d_fail "image $IMAGE: built from older files than $DEVBOX_DIR has: devbox deps install builds it again"
+        if cache_on; then d_note "image $IMAGE: built from older files than $DEVBOX_DIR has, and the package cache keeps it: devbox up --no-cache builds it again"
+        else d_fail "image $IMAGE: built from older files than $DEVBOX_DIR has: devbox deps install builds it again"; fi
       else d_ok "image $IMAGE"; fi
     fi
   fi

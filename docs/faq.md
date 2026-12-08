@@ -384,6 +384,12 @@ restart` once the network is back. *`offline, and no image in DIR/docker`* and *
 Miniforge installer`*: that build or install was never done with the cache on; it needs the network
 once ([package-cache.md](package-cache.md)).
 
+*`devbox: warning: devbox-claude:latest was built from older files than DIR has, and stays`* (doctor:
+`… and the package cache keeps it`). With `PACKAGE_CACHE` the image comes from the cache first, so a
+devbox update isn't built on `up`/`restart`: `devbox up --no-cache` (or `devbox upgrade`) builds it
+and saves it to the cache. The same flag renews what installs take from the cache, such as a conda
+channel index too old to have a new package ([package-cache.md](package-cache.md#the-cache-first---no-cache)).
+
 *`devbox: warning: no DIR (RO_MOUNTS/RW_MOUNTS in .devbox.conf): not mounted`.* A folder of the
 project's mounts isn't on this machine now (a disk that's away, a folder that moved). `devbox up`
 and `attach` start Claude's container without it; `devbox doctor` shows `mount DIR missing`. Bring the

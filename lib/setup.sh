@@ -18,13 +18,14 @@ gpus_value() {
 dir_value() { [ -d "${2/#\~/$HOME}" ] || die "$1: no folder ${2}"; readlink -f "${2/#\~/$HOME}"; }
 
 # Parses up/restart/init/samples options into globals. ANS[key] and the A_* lists hold setup answers.
-RESUME="" REST=() ROLE_GIVEN="" ADVANCED=0 A_DATA=() A_RW=() A_PORTS=()
+RESUME="" NO_CACHE=0 REST=() ROLE_GIVEN="" ADVANCED=0 A_DATA=() A_RW=() A_PORTS=()
 declare -A ANS=()
 parse_opts() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --[a-z]*=*)        set -- "${1%%=*}" "${1#*=}" "${@:2}"; continue ;;
       --continue)        RESUME=--continue ;;
+      --no-cache)        NO_CACHE=1 ;;
       --resume)          val "$1" "${2:-}" "a session ID"; RESUME="--resume $2"; shift ;;
       --samples)         val "$1" "${2:-}" "DIR[:N]"; SAMPLES+=("$2"); shift ;;
       --samples-n)       val "$1" "${2:-}" "a number"; SAMPLES_N="$2"; shift ;;

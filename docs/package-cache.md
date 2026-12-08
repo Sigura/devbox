@@ -62,8 +62,24 @@ each time an image is needed or a container is made (`devbox up`, `restart`, `jo
   `npm_config_offline=true`, `COREPACK_ENABLE_NETWORK=0`; `devbox-conda` takes the Miniforge
   installer from the cache, checked against its saved sha256.
 
-Loading from the cache isn't only for offline: with a network too, a missing image is loaded
-when the cache has the one of this checkout, which takes seconds instead of the build's minutes.
+## The cache first, `--no-cache`
+With a network too, the cache comes first:
+
+- **The image.** `devbox up`, `restart`, `job` and `serve` build nothing while an image is at hand:
+  the cache's image of this checkout, else the one already loaded, else the newest in `docker/`. One
+  built from older devbox files keeps running, with a warning; a devbox update reaches the containers
+  with `devbox upgrade`, `devbox build`, or `devbox up --no-cache`. Only with no image anywhere is one built.
+- **Installs.** conda takes its channel index as kept (`CONDA_USE_INDEX_CACHE`), npm and pnpm skip
+  checking what they have cached (`prefer-offline`), and `devbox-conda` takes the Miniforge installer
+  from the cache without looking up the latest release. What the cache lacks comes from the network
+  and is kept. A package newer than the kept conda index isn't seen until `--no-cache`.
+
+`devbox up --no-cache` / `devbox restart --no-cache` skip the cache once and renew it: the image is
+built with Docker's `--no-cache` (the project's `APT_PACKAGES` image too) and saved over its tar, and
+the container fetches indexes and metadata again (`CONDA_LOCAL_REPODATA_TTL=0`, `UV_REFRESH=1`,
+npm's `prefer-online`, `devbox-conda` the latest Miniforge), keeping what it downloads. The container
+keeps that mode until the next `up`/`restart` without the flag. Offline, `--no-cache` stops: it needs
+the network. Without `PACKAGE_CACHE` nothing changes but the fresh build.
 
 `OFFLINE=off` never does any of this (a proxy that the probe can't see through, say). A container
 keeps the mode it was made with: when the network is back, `devbox restart`.

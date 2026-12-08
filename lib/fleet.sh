@@ -50,10 +50,18 @@ build() {
 }
 
 # The image, built first when it is missing or (ours only, not a custom IMAGE) older than this checkout.
-# With a package cache, loaded from it instead when it has the image of this checkout; offline, nothing
-# is built: the newest image the cache has, or the one already here, runs.
+# With a package cache it comes first, online too: the image of this checkout from it, else the one
+# already here, else the newest the cache has; only with none of them is one built (offline: none is).
+# --no-cache (NO_CACHE=1) builds afresh, Docker's layer cache skipped, and saves it to the cache.
 need_image() {
   local have why old=""
+  if [ "$NO_CACHE" = 1 ] && [ -z "${NO_CACHE_BUILT:-}" ]; then
+    ! offline || die "--no-cache needs the network: $(offline_fix)"
+    NO_CACHE_BUILT=1
+    echo "devbox: --no-cache: building $IMAGE afresh (a few minutes)" >&2
+    build --no-cache >&2
+    return 0
+  fi
   if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
     why="no image $IMAGE yet; building it first (a few minutes)"
   elif [ "$IMAGE" = "$IMAGE_REPO:latest" ] \
@@ -63,16 +71,18 @@ need_image() {
   else return 0; fi
   if [ "$IMAGE" = "$IMAGE_REPO:latest" ] && cache_on; then
     ! image_load "$(base_tar_name)" || return 0
-    if offline; then
-      local f; f="$(find "$PACKAGE_CACHE/docker" -maxdepth 1 -name "$IMAGE_REPO-????????????????.tar" -printf '%T@ %f\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2)"
-      if [ -z "$old" ] && [ -n "$f" ]; then
-        image_load "${f%.tar}"
-        echo "devbox: warning: offline: that image was built from other files than $DEVBOX_DIR has; devbox build once the network is back" >&2
-      elif [ -n "$old" ]; then
-        echo "devbox: warning: offline: $IMAGE was built from older files than $DEVBOX_DIR has, and stays; devbox build once the network is back" >&2
-      else die "offline, and no image in $PACKAGE_CACHE/docker: devbox build needs the network once; $(offline_fix)"; fi
+    local f off="" fix="devbox up --no-cache builds the new one"
+    ! offline || { off="offline: "; fix="devbox build once the network is back"; }
+    f="$(find "$PACKAGE_CACHE/docker" -maxdepth 1 -name "$IMAGE_REPO-????????????????.tar" -printf '%T@ %f\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2)"
+    if [ -n "$old" ]; then
+      echo "devbox: warning: $off$IMAGE was built from older files than $DEVBOX_DIR has, and stays; $fix" >&2
+      return 0
+    elif [ -n "$f" ]; then
+      image_load "${f%.tar}"
+      echo "devbox: warning: ${off}that image was built from other files than $DEVBOX_DIR has; $fix" >&2
       return 0
     fi
+    ! offline || die "offline, and no image in $PACKAGE_CACHE/docker: devbox build needs the network once; $(offline_fix)"
   fi
   echo "devbox: $why" >&2
   build >&2
@@ -104,12 +114,16 @@ box_image() {
 # After need_image: BOX_IMAGE, built first when its tag is missing.
 need_box_image() {
   BOX_IMAGE="$(box_image)"
-  [ "$BOX_IMAGE" != "$IMAGE" ] && ! docker image inspect "$BOX_IMAGE" >/dev/null 2>&1 || return 0
-  ! image_load "$BOX_IMAGE" || return 0
+  [ "$BOX_IMAGE" != "$IMAGE" ] || return 0
+  if [ "$NO_CACHE" != 1 ]; then
+    ! docker image inspect "$BOX_IMAGE" >/dev/null 2>&1 || return 0
+    ! image_load "$BOX_IMAGE" || return 0
+  fi
   ! offline || die "offline, and no $BOX_IMAGE in $PACKAGE_CACHE/docker: its APT_PACKAGES or $EXTRA_DOCKERFILE need the network once; $(offline_fix)"
   local id; id="$(docker image inspect -f '{{.Id}}' "$IMAGE")"
   echo "devbox: building $BOX_IMAGE: $IMAGE + ${APT_PACKAGES[*]:-}$([ ! -s "$PROJECT/$EXTRA_DOCKERFILE" ] || echo " + $EXTRA_DOCKERFILE")" >&2
-  derived_dockerfile | docker build --label devbox.derived=1 --label devbox.base="$id" --label devbox.project="$PROJECT" -t "$BOX_IMAGE" - >&2 \
+  local nc=(); [ "$NO_CACHE" != 1 ] || nc=(--no-cache)
+  derived_dockerfile | docker build "${nc[@]}" --label devbox.derived=1 --label devbox.base="$id" --label devbox.project="$PROJECT" -t "$BOX_IMAGE" - >&2 \
     || die "$BOX_IMAGE didn't build (output above): fix APT_PACKAGES or $EXTRA_DOCKERFILE, then devbox up again"
   image_save "$BOX_IMAGE" "$BOX_IMAGE" "$(printf '%s' "$(derived_repo)" | tr '/:' '__')_????????????.tar"
 }

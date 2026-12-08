@@ -68,8 +68,17 @@ cache_args() {  # cache_args claude|tg|job
   else
     a+=(-v "$c:$c:ro")
   fi
-  ! offline || a+=(-e DEVBOX_OFFLINE=1 -e CONDA_OFFLINE=1 -e UV_OFFLINE=1 -e PIP_NO_INDEX=1 -e PIP_FIND_LINKS="$c/pip/wheels"
-    -e pnpm_config_offline=true -e npm_config_offline=true -e COREPACK_ENABLE_NETWORK=0)
+  if offline; then
+    a+=(-e DEVBOX_OFFLINE=1 -e CONDA_OFFLINE=1 -e UV_OFFLINE=1 -e PIP_NO_INDEX=1 -e PIP_FIND_LINKS="$c/pip/wheels"
+      -e pnpm_config_offline=true -e npm_config_offline=true -e COREPACK_ENABLE_NETWORK=0)
+  elif [ "$NO_CACHE" = 1 ]; then
+    # --no-cache: indexes and metadata fetched again, and what comes renews the cache.
+    a+=(-e DEVBOX_NO_CACHE=1 -e CONDA_LOCAL_REPODATA_TTL=0 -e UV_REFRESH=1 -e npm_config_prefer_online=true)
+  else
+    # The cache first, online too: conda's channel index as kept, npm's and pnpm's metadata unchecked
+    # when cached; the network for what the cache lacks.
+    a+=(-e CONDA_USE_INDEX_CACHE=true -e npm_config_prefer_offline=true -e pnpm_config_prefer_offline=true)
+  fi
 }
 
 image_tar() { echo "$PACKAGE_CACHE/docker/$(printf '%s' "$1" | tr '/:' '__').tar"; }   # image_tar NAME

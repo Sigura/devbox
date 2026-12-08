@@ -8,6 +8,7 @@ export REAL_HOME="$HOME"; export HOME="$T/home"; mkdir -p "$HOME"
 export GIT_ALLOW_PROTOCOL=file   # no network: a role template clone (git@github.com:…) fails at once
 unset GITHUB_TOKEN GH_TOKEN               # tests never send a real token anywhere
 unset CLAUDE_CONFIG_DIR TELEGRAM_STATE_DIR UV_PYTHON_INSTALL_DIR DEVBOX_PROJECT DEVBOX_IDE_AGENT   # in a devbox container these point at the real Claude home and caches, or refuse devbox
+unset DEVBOX_PACKAGE_CACHE DEVBOX_OFFLINE DEVBOX_NO_CACHE   # the container's package cache: conda.sh would install from the real one
 FAILS=0
 
 ok()   { echo "  ok   $*"; }
