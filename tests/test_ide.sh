@@ -167,7 +167,8 @@ printf '// mine\n{}\n' > "$vsj"
 has "JSONC mcp.json: left alone, said" "$(DEVBOX_IDE_AGENT=on agent 2>&1; echo "rc=$?")" "isn't plain JSON (comments?), left alone"
 eq "JSONC mcp.json: unchanged" "$(cat "$vsj")" $'// mine\n{}'
 rm -rf "$a"; mkdir -p "$a"
-DEVBOX_IDE_AGENT=off agent; agent
+# Unset for real: a devbox container with IDE_AGENT=on exports it.
+DEVBOX_IDE_AGENT=off agent; (unset DEVBOX_IDE_AGENT; agent)
 eq "IDE_AGENT=off (or unset) writes nothing" "$(find "$a" -mindepth 1 | wc -l)" 0
 
 # --- devbox-ide-sync against fake VS Code and Cursor servers
