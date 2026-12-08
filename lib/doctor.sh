@@ -316,12 +316,13 @@ doctor() {
   done
 
   llm_doctor
-  if [ "$AGENT" = opencode ]; then d_note "Telegram: not with AGENT=opencode yet (docs/opencode.md)"
-  elif [ -f "$TG_STATE/.env" ] || [ -n "$TG_BOT" ]; then
+  if [ -f "$TG_STATE/.env" ] || [ -n "$TG_BOT" ]; then
     tg_check | sed 's/^/  /' || D_RC=1
     # Telegram rides on claude --channels, which Claude Code can refuse for the account.
-    d_info "Telegram: if Claude says \"Channels are not currently available\", try on the host: claude --channels plugin:telegram@claude-plugins-official."
-    d_info "  Refused there too: a claude.ai Team/Enterprise Owner enables Organization settings → Claude Code → Channels."
+    if [ "$AGENT" != opencode ]; then
+      d_info "Telegram: if Claude says \"Channels are not currently available\", try on the host: claude --channels plugin:telegram@claude-plugins-official."
+      d_info "  Refused there too: a claude.ai Team/Enterprise Owner enables Organization settings → Claude Code → Channels."
+    fi
   elif [ "$TG_DAEMON" = off ]; then d_note "Telegram: off (TG_DAEMON=off)"
   else
     d_note "Telegram: not set up (optional). In @BotFather: /newbot, copy the token, turn on topics (Bot Settings → Threaded Mode);"

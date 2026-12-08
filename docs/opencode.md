@@ -26,7 +26,14 @@ Then `devbox attach`: OpenCode in tmux as usual. `devbox sh` and VS Code work th
 What devbox sets up: `opencode-config.sh` generates the config at start, passed as
 `OPENCODE_CONFIG_CONTENT`, which wins over a project's `opencode.json`:
 - `APPROVALS` allow → everything allowed, including `external_directory` and `doom_loop`, which ask by
-  default and would hang with nobody there; deny → those two refused; ask → OpenCode's defaults.
+  default and would hang with nobody there; deny → those two refused (outside the project, but for
+  skills in `~/.claude/skills`, `/tmp/opencode` and OpenCode's tool output); ask (`APPROVALS=ask`, or
+  `auto` without bypass, e.g. `FIREWALL=0`) → OpenCode's defaults, and commands (`bash`) and
+  `webfetch` ask, as Claude's acceptEdits does.
+- A project's own permission rules (its `opencode.json`, `LLM_CONFIG_DIR`) still apply: OpenCode's last
+  matching rule wins, so devbox's `"*"` goes first, in a base config (`OPENCODE_CONFIG`, which loads
+  before the project's) as well as in the main one. A project's `"bash": {"rm *": "deny"}` refuses
+  `rm` under allow too.
 - `devbox-rules.md` as `instructions`, devbox-gh as an MCP server.
 - Update notices off: the image sets `OPENCODE_DISABLE_AUTOUPDATE=1`. `autoupdate: false` in the generated
   config is not enough: the update check reads only the global config (`~/.config/opencode`).
@@ -85,7 +92,7 @@ LLM_TOOLS_DIR=~/llm/tools       # optional: commands on PATH in these containers
   ```
   devbox's own config is merged over the folder's `opencode.json` key by key: its `permission`
   entries, `mcp.devbox-gh`, `model` and the servers win; keys devbox doesn't set (another MCP server, a
-  permission for one tool) stay, and the folder's `instructions` list is merged with devbox's, not
+  permission for one tool, which then also takes effect over devbox's `"*"`) stay, and the folder's `instructions` list is merged with devbox's, not
   replaced (the folder's `AGENTS.md` and both checked with OpenCode 1.19.5 against a fake model). A
   project whose `ENV_FILE` sets `OPENCODE_CONFIG_DIR` itself is refused: OpenCode reads one such folder.
 - `LLM_TOOLS_DIR` is mounted read-only at its own path and is last on `PATH`, for the agent and every
@@ -134,8 +141,10 @@ Not checked yet: that OpenCode drops the key file's last newline.
 ### Checks by the harness (`OPENCODE_GATE`, `LLM_REVIEWER`)
 
 devbox's OpenCode plugin (`opencode-gate.js`, on by default) does what Claude's hooks do for Claude:
-- after each `edit` or `write`: a syntax check of the file (`bash -n` and `shellcheck -S error`, Python's
-  compiler, JSON). A failure is appended to the tool's result, so the model sees it in its next step;
+- after each `edit` or `write`, or `apply_patch` (OpenCode's edit tool for `gpt-` models): a syntax check of
+  each file (`bash -n` and `shellcheck -S error`, Python's compiler, JSON except the files whose tools allow
+  comments: `tsconfig*.json`, `jsconfig*.json`, `devcontainer.json`, `.vscode/*.json`, `.eslintrc.json`,
+  `.babelrc.json`). A failure is appended to the tool's result, so the model sees it in its next step;
 - when a turn ends with files edited: the project's `scripts/check.sh`, if it has one (5 min at most). A
   failure goes back to the model as a message, at most twice per message of yours;
 - then, with `LLM_REVIEWER=ID` (a server of the provider, or of the project's `.devbox.conf`): that model gets
@@ -179,8 +188,15 @@ With Telegram set up (`devbox tg check`), an OpenCode container gets its topic l
   shows the same conversation. A line in the rules tells the model to answer such a prompt with
   the reply tool.
 - Which session: the API doesn't say which one the TUI shows. The plugin keeps its own: the one
-  given by `devbox up --resume`/`--continue`, else a new one at the first message; a session
-  someone has worked in at the terminal since then takes over.
+  given by `devbox up --resume`/`--continue`, else a new one at the first message (messages are
+  delivered one at a time, so two quick ones share it). A prompt typed in a session at the terminal,
+  or a session created there, takes over. The status message follows that session only: another one
+  still working after `/new` or `/resume` doesn't end or count in the turn. Permission requests and
+  questions come from any session.
+- The event stream: a heartbeat comes every 10 s, so after 30 s of silence it is opened again. On
+  each (re)connect the requests still pending (`/permission`, `/question`) are fetched, and a turn
+  whose session went idle meanwhile ends. OpenCode's own text in the user's place (the "continue"
+  after compacting) isn't taken for someone typing at the terminal.
 - The commands are calls of the API:
 
   | Command | With OpenCode |
@@ -203,7 +219,9 @@ With Telegram set up (`devbox tg check`), an OpenCode container gets its topic l
   AskUserQuestion, with a button per option, Other for typed text and Submit for multiple choice. The
   answers go to `/question/:id/reply`; one given in the terminal marks the message too.
 - Missing: the context % in the summary and the context warning (`/context` has it).
-- Without the server (an `opencode` started by hand in `devbox sh`, without `DEVBOX_OPENCODE_URL`),
+- When the TUI exits, Enter in its window starts it again on the port (`--continue`). Only that one
+  gets `DEVBOX_OPENCODE_URL`.
+- Without the server (an `opencode` started by hand, in another tmux window or `devbox sh`, without `DEVBOX_OPENCODE_URL`),
   messages are typed into its tmux pane as for Claude when channels are refused
   ([typed prompts](../telegram/README.md#channels-blocked-typed-prompts)); `/new` and `/compact`
   are typed too, and the other commands answer that they aren't supported.

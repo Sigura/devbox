@@ -288,6 +288,8 @@ tg_check() {
   if bash "$HOME/.claude/scripts/tg-patch.sh" check 2>/dev/null; then d_ok "plugin patched"
   else d_fail "plugin not patched: devbox upgrade (or devbox tg setup)"; rc=1; fi
   local f v off=""
+  # With OpenCode the plugin's server is one of its MCP servers (opencode-config.sh): Claude's switches and channels don't apply.
+  if [ "$AGENT" != opencode ]; then
   for f in "$HOME/.claude/settings.json" "$PROJECT/.claude/settings.json" "$PROJECT/.claude/settings.local.json"; do
     v="$(json_query '.enabledPlugins["telegram@claude-plugins-official"] | tostring' 2>/dev/null < "$f" || true)"
     [ "$v" != false ] || off="$f"
@@ -309,6 +311,7 @@ tg_check() {
       d_note "channels blocked by your organization's policy for the account in $NAME (Claude: \"--channels blocked by org policy\"): Telegram messages are typed into Claude's terminal as prompts instead, and permission prompts are answered there (devbox attach). For channels proper, an Owner of the account's claude.ai organization enables Organization settings → Claude Code → Channels (channelsEnabled); /status in devbox attach shows Channels: Configured but not active (blocked by org policy), and the account"
     fi
   esac
+  fi
   if tg_running; then d_ok "daemon container $TG_NAME running"
     # 409s in the daemon's first minute or two are the previous daemon's getUpdates still open at
     # Telegram; past 2 minutes, recent ones mean a second reader of the same bot.
