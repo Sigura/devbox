@@ -148,6 +148,9 @@ has "update_pr: body replaced (REST)" "$(cat "$GH_LOG")" "gh api -X PATCH repos/
 has "update_pr: body on stdin" "$(cat "$GH_LOG")" "  stdin: - [x] done"
 : > "$GH_LOG"; call update_pr '{"number":7,"title":"New"}' >/dev/null
 has "update_pr: title" "$(cat "$GH_LOG")" "gh api -X PATCH repos/o/r/pulls/7 --silent -f title=New"
+: > "$GH_LOG"; call update_pr '{"number":"7","title":"New"}' >/dev/null
+has "update_pr: number as a string of digits (other models send it so)" "$(cat "$GH_LOG")" "gh api -X PATCH repos/o/r/pulls/7 --silent -f title=New"
+has "update_pr: a non-ASCII digit refused" "$(call update_pr '{"number":"²","title":"x"}')" "ERROR: number must be a positive integer"
 
 has "add_labels: needs a list" "$(call add_labels '{"number":7,"labels":"bug"}')" "ERROR: labels must be a non-empty list"
 : > "$GH_LOG"; out="$(call add_labels '{"number":7,"labels":["agent-authored","new"]}')"

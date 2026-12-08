@@ -316,6 +316,7 @@ function projectsCall(tool: string, args: object): Promise<string> {
       else resolve(text)
     })
     s.on('error', err => reject(new Error(`devbox-projects isn't running on the host (${err.message}): devbox tg up starts it`)))
+    s.on('close', () => reject(new Error('devbox-projects closed the connection without a reply: devbox tg up restarts it')))
   })
 }
 

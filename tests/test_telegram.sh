@@ -698,6 +698,16 @@ eq "read-only access.json: not written" "$(cat "$T/roacc/access.json"; ls "$T/ro
   echo "assertAllowedChat(args.chat_id as string); console.log('allowed', typeof args.chat_id)"
 } > "$T/numeric.ts"
 eq "numeric chat_id (OpenCode's models): passes the allowlist" "$(bun "$T/numeric.ts" "$T/roacc" 2>&1)" "allowed string"
+# /projects: devbox-projects closing the connection without a reply is an error, not a wait forever.
+{ echo "import { createServer, connect } from 'net'"
+  echo "const PROJECTS_SOCK = process.argv[2]"
+  echo "const srv = createServer(s => s.end()); await new Promise(r => srv.listen(PROJECTS_SOCK, r))"
+  sed -n '/^function projectsCall/,/^const escapeHtml/p' "$ROOT/telegram/scripts/tg-daemon.ts" | sed '$d'
+  echo "const t = setTimeout(() => { console.log('hangs'); process.exit(0) }, 3000)"
+  echo "await projectsCall('list', {}).catch(e => console.log(e.message)); clearTimeout(t); srv.close()"
+} > "$T/projects.ts"
+eq "devbox-projects closes without a reply: an error" "$(bun "$T/projects.ts" "$T/projects.sock" 2>&1)" \
+  "devbox-projects closed the connection without a reply: devbox tg up restarts it"
 # Topics off: no refusal. Each session start posts a note to the plain chat, which goes to the
 # session started last; when it ends, the chat goes back to the previous one. Fake Bot API.
 F="$T/fake"; mkdir -p "$F"; export TELEGRAM_STATE_DIR="$T/plain"; mkdir -p "$TELEGRAM_STATE_DIR"

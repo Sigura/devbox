@@ -73,6 +73,8 @@ def github_repo(url, where):
 
 
 def positive(n, what="number"):
+    if isinstance(n, str) and re.fullmatch(r"[0-9]+", n):
+        n = int(n)
     if not isinstance(n, int) or isinstance(n, bool) or n <= 0:
         raise ToolError(f"{what} must be a positive integer")
     return n
