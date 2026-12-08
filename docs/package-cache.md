@@ -17,6 +17,11 @@ Every project's Claude container writes this folder and every project installs f
 hijacked agent in one project can leave packages that others install, offline without any check
 (design.md, 4.8). It is off by default.
 
+The Telegram container writes it too when it runs the engine of `/po` or voice (`TG_POLISH_MODELS`,
+`TG_VOICE=on`): that engine's conda env installs from it and keeps its downloads there, as does
+`devbox deps install`'s. Its `PACKAGE_CACHE` is that of the project whose `devbox up` or `devbox tg
+up` made the container; `devbox tg restart` applies a changed one.
+
 ## What is kept, and where
 | Folder | What | How it gets there |
 |---|---|---|

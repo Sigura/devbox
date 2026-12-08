@@ -21,6 +21,7 @@ Run these in the project folder on the workstation; each says more than the symp
 | Command | What it tells you |
 |---|---|
 | `devbox doctor` | Every check, one line each; each `FAIL` names its fix. Also the Claude account on each side, Docker's API version, which GPU the container has and what it sees |
+| `devbox doctor --fix` (`-y`: no questions) | The same, then the fix of each known issue it can fix itself, asked y/N one by one (a restart, a `rm`, a `mkdir`, a `sed` on a settings file); the rest stay as doctor said them. `devbox up` and `attach` end with `N known issues: devbox doctor --fix` when the project's files show some it can fix (conda env, settings, mounts, package cache, `ENV_FILE`, Telegram's engine env): that count reads files only, no Docker, no network |
 | `devbox tg check` | Telegram only: token, topics, pairing, patch, whether it's switched off for the project, channels blocked for the account, lasting 409s |
 | `devbox tg logs` | The daemon: `session pid … in <project> → {…}` when a project's Claude connects, `disconnected` when it goes |
 | `devbox sh -c 'tmux capture-pane -p -t claude -S -3000' \| grep -inE 'channel\|policy\|401'` | Claude's own startup and error lines, without attaching |
@@ -195,7 +196,14 @@ in Claude lists them (and pending pairings, groups). Strangers' messages are dro
   `devbox tg restart`.
 - *`Model … is not in …`* as `/po`'s answer: the weights of the chosen tier aren't in the folder
   under the name `default_config.toml` expects; a `polish.toml` in the bot's state folder names yours.
-- *`made from an older environment.yml`*: `rm -rf ~/.devbox/tg-polish`, then `devbox tg restart`.
+- *`made from an older environment.yml`*: `rm -rf ~/.devbox/tg-polish`, then `devbox tg restart`
+  (`devbox doctor --fix` offers it).
+- *`the engine's env in ~/.devbox/tg-polish didn't install (environment.yml failed …)`*: a step of its
+  install failed (a download cut off, the disk full), and the install, which runs on every start, stops
+  trying once its stamp (`.devbox/conda-env.sha256`) is written: the failed file's hash is zeros there.
+  `devbox tg logs` shows the step's error; `rm ~/.devbox/tg-polish/.devbox/conda-env.sha256`, then
+  `devbox tg restart` makes the env again (`devbox doctor --fix` does both). With `PACKAGE_CACHE`, the
+  Telegram container keeps conda's downloads there too, so a second try doesn't fetch them again.
 
 *A voice message reaches Claude as an attachment, or `🎙 voice, not transcribed`.* Voice as text is
 `TG_VOICE=on` ([telegram/README.md](../telegram/README.md)); `devbox doctor` has a `voice:` line:

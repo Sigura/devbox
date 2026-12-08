@@ -748,7 +748,7 @@ up() {
     local bi; bi="$(box_image)"
     [ "$bi" = "$IMAGE" ] || [ -z "$bi" ] || docker image inspect "$bi" >/dev/null 2>&1 \
       || echo "devbox: APT_PACKAGES or $EXTRA_DOCKERFILE changed since $NAME was made: devbox ${SESSION:+-s $SESSION }restart builds its image again (Claude continues)" >&2
-    update_notice; hold_note
+    update_notice; hold_note; issues_note
     echo "devbox: $NAME is up — devbox ${SESSION:+-s $SESSION }attach"; return
   fi
   need_image; need_box_image
@@ -796,6 +796,6 @@ up() {
 
   run_box "$NAME" "${a[@]}" "$BOX_IMAGE"
   features_note
-  update_notice; hold_note
+  update_notice; hold_note; issues_note
   echo "devbox: started $NAME — devbox ${SESSION:+-s $SESSION }attach"
 }

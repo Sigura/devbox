@@ -13,6 +13,14 @@ d_ok()   { echo "  ${D_OK}ok${D_OFF}   $*"; }
 d_fail() { echo "  ${D_BAD}FAIL $*${D_OFF}"; D_RC=1; }
 d_note() { echo "  ${D_WARN}--${D_OFF}   $*"; }
 d_info() { echo "  ${D_DIM}info${D_OFF} $*"; }
+# d_issue fail|note MSG [FIX]: a known issue, and the shell command devbox doctor --fix runs for it (none:
+# only reported). Recorded in the file D_ISSUES names, when set: tg_check runs in a subshell.
+D_ISSUES=""
+d_issue() {
+  if [ "$1" = fail ]; then d_fail "$2"; else d_note "$2"; fi
+  [ -z "$D_ISSUES" ] || printf '%s\t%s\t%s\n' "$1" "$2" "${3:-}" >> "$D_ISSUES"
+}
+d_self() { printf '%q ' "$SELF" ${SESSION:+-s "$SESSION"} "$@"; }   # d_self ARGS: devbox ARGS, as a fix runs it
 
 # Remote VS Code reaches the containers through the host's sshd (Remote-SSH, then attach): its port,
 # from sshd_config (DEVBOX_SSHD_CONFIG: tests), and whether anything listens there.
@@ -105,7 +113,8 @@ d_gpus() {
     if grep -qE '^[[:space:]]*no-cgroups[[:space:]]*=[[:space:]]*true' "$nvcfg" 2>/dev/null \
        && [[ $(docker info -f '{{.SecurityOptions}}' 2>/dev/null) != *rootless* ]]; then
       nocg=1
-      d_fail "GPUs: no-cgroups = true in $nvcfg (a rootless-Docker setting): no container can open its GPU (\"Failed to initialize NVML: Unknown Error\"): sudo sed -i -E 's/^([[:space:]]*no-cgroups[[:space:]]*=[[:space:]]*)true/\1false/' $nvcfg, then devbox restart"
+      d_issue fail "GPUs: no-cgroups = true in $nvcfg (a rootless-Docker setting): no container can open its GPU (\"Failed to initialize NVML: Unknown Error\"): sudo sed -i -E 's/^([[:space:]]*no-cgroups[[:space:]]*=[[:space:]]*)true/\1false/' $nvcfg, then devbox restart" \
+        "sudo sed -i -E 's/^([[:space:]]*no-cgroups[[:space:]]*=[[:space:]]*)true/\\1false/' $(printf %q "$nvcfg")$([ -z "$NAME" ] || ! running || echo " && $(d_self restart)")"
     fi
     [ "$(docker info -f '{{.CgroupDriver}}' 2>/dev/null)" != systemd ] \
       || d_note "GPUs: Docker uses the systemd cgroup driver, so a systemctl daemon-reload (apt upgrades run one) takes running containers' GPUs away: \"exec-opts\": [\"native.cgroupdriver=cgroupfs\"] at the top level of /etc/docker/daemon.json (not inside runtimes), then sudo systemctl restart docker (docs/faq.md)"
@@ -131,7 +140,7 @@ d_gpus() {
     if [[ $inside == *"Failed to initialize NVML"* ]] && [ $nocg = 1 ]; then
       d_fail "GPUs: $NAME can't open its GPU (nvidia-smi: Failed to initialize NVML: Unknown Error): no-cgroups, above"
     elif [[ $inside == *"Failed to initialize NVML"* ]]; then
-      d_fail "GPUs: $NAME lost its GPU (nvidia-smi: Failed to initialize NVML: Unknown Error; a systemctl daemon-reload with Docker's systemd cgroup driver does it): devbox restart gives it back (Claude continues); still failing after it: docker run --rm --gpus device=0 ubuntu:24.04 nvidia-smi -L shows whether any container gets a GPU (docs/faq.md)"
+      d_issue fail "GPUs: $NAME lost its GPU (nvidia-smi: Failed to initialize NVML: Unknown Error; a systemctl daemon-reload with Docker's systemd cgroup driver does it): devbox restart gives it back (Claude continues); still failing after it: docker run --rm --gpus device=0 ubuntu:24.04 nvidia-smi -L shows whether any container gets a GPU (docs/faq.md)" "$(d_self restart)"
     else d_note "GPUs: nvidia-smi doesn't run in $NAME (no GPU given, or the driver isn't reachable)"; fi
     return 0; }
   line=""
@@ -158,7 +167,7 @@ d_project_usage() {
       d_fail "port $hp is taken on the host: devbox up can't forward it (PORTS in .devbox.conf, or stop what listens there)"
     fi
   done
-  ! ghost || d_fail "$NAME: docker calls it running, but its processes are gone (docker exec: OCI runtime exec failed … /proc/PID/ns/…), so nothing can enter it: devbox up waits for docker to record that it stopped, or makes it again (Claude continues) (docs/faq.md)"
+  ! ghost || d_issue fail "$NAME: docker calls it running, but its processes are gone (docker exec: OCI runtime exec failed … /proc/PID/ns/…), so nothing can enter it: devbox up waits for docker to record that it stopped, or makes it again (Claude continues) (docs/faq.md)" "$(d_self up)"
   if running; then d_info "VS Code: here, or elsewhere through a docker context for this host (see SSH above) or Remote-SSH: Dev Containers: Attach to Running Container → $NAME"
   else
     # 130/137/143: stopped by a signal (devbox stop/down, a reboot), not a crash
@@ -221,6 +230,75 @@ d_numa() {
   [ -z "$need" ] || d_info "$need in .devbox.conf; then devbox restart; a service: devbox serve stop NAME, and start it again (devbox serve NAME -- CMD) (docs/jobs.md)"
 }
 
+# The project's conda, settings, mounts, package cache and ENV_FILE. MODE: 1 with Docker, 0 without,
+# fast: files only (no Docker, no network), for the count after devbox up/attach.
+d_project_files() {
+  local mode="$1" changed old f m set
+  if ! conda_on; then d_ok "conda: none (ROLE=$ROLE: the image's python3 and uv)"
+  elif [ "$mode" = 0 ]; then d_note "conda: can't tell without Docker"
+  elif { [ "$mode" = fast ] && [ ! -f "$(conda_stamp)" ]; } || { [ "$mode" = 1 ] && ! conda_built; }; then
+    d_note "conda: not installed yet: Claude's container installs it and the project env when it starts (devbox up; log .devbox/logs/conda-*.log)"
+  elif changed="$(conda_changed | paste -sd' ' -)"; [ -n "$changed" ]; then
+    d_issue note "conda env: $changed changed since the env was made, or didn't install; to update it: devbox sh -c 'devbox-conda update' (or ask Claude to run devbox-conda update)" \
+      "$([ "$mode" != 1 ] || ! running || d_self sh -c 'devbox-conda update')"
+  else d_ok "conda: the project's own in the docker volume $(conda_vol), env ${CONDA_ROOT/#"$HOME"/\~}/envs/$(basename "$PROJECT"), deps unchanged"; fi
+  set="$(for f in "$GLOBAL_CONF" "$PROJECT/.devbox.conf"; do [ ! -f "$f" ] || printf '%q ' "$f"; done)"
+  old="$(for f in "$GLOBAL_CONF" "$PROJECT/.devbox.conf"; do [ ! -f "$f" ] || sed -nE 's/^(CONDA_ROOT|CONDA_ENV|CONDA_MODE|ENV_SETUP|ENV_SETUP_FILES)=.*/\1/p' "$f"; done | sort -u | paste -sd' ' -)"
+  [ -z "$old" ] || d_issue note "settings no longer used: $old (ROLE=ml gets conda now); remove them from .devbox.conf / default.conf" \
+    "sed -i -E '/^(CONDA_ROOT|CONDA_ENV|CONDA_MODE|ENV_SETUP|ENV_SETUP_FILES)=/d' $set"
+  [ "$mode" != 1 ] || old="$(docker volume ls -q --filter "name=^devbox-conda-$(id -un)\$"; docker volume ls -q --filter label=devbox.volume=1 --filter "label=devbox.project=$PROJECT" --filter name=^devbox-env-)"
+  [ "$mode" != 1 ] || [ -z "$old" ] || d_issue note "volumes an earlier devbox's conda used, no longer needed: docker volume rm $(paste -sd' ' - <<<"$old")" \
+    "docker volume rm $(paste -sd' ' - <<<"$old")"
+  if on_wsl && [[ $PROJECT == /mnt/[a-z]/* ]]; then
+    d_note "WSL2: $PROJECT is on a Windows drive: slow, and file modes (chmod 600) don't hold; clone into ~ instead"
+  fi
+  for m in "${RO_MOUNTS[@]}" "${RW_MOUNTS[@]}"; do
+    [ -e "$m" ] || d_issue note "mount $m missing (RO_MOUNTS/RW_MOUNTS in .devbox.conf): devbox up starts without it, a job stops on it"
+  done
+  if [ -n "$PACKAGE_CACHE" ]; then
+    if ! cache_on; then d_issue note "package cache $PACKAGE_CACHE missing (PACKAGE_CACHE): containers start without it, downloads aren't kept; mkdir it, then devbox restart" \
+      "mkdir -p $(printf %q "$PACKAGE_CACHE")$([ "$mode" != 1 ] || ! exists || echo " && $(d_self restart)")"
+    elif [ "$mode" = fast ]; then :
+    elif offline 2>/dev/null; then d_note "package cache: $PACKAGE_CACHE; offline now (OFFLINE=$OFFLINE): nothing is built, installs come from the cache only; $(offline_fix)"
+    else d_ok "package cache: $PACKAGE_CACHE ($(cache_writable && echo writable || echo read-only)), online (devbox cache: its contents)"; fi
+  fi
+  [ -z "$ENV_FILE" ] || [ -f "$ENV_FILE" ] || d_issue fail "ENV_FILE $ENV_FILE missing: devbox up stops on it"
+}
+
+# After devbox up/attach: the known issues with a fix that files show, counted; devbox doctor --fix runs them.
+issues_note() {
+  local n; D_ISSUES="$(mktemp)"
+  d_project_files fast >/dev/null 2>&1 || true
+  ! tg_wanted || tg_env_issues >/dev/null 2>&1 || true
+  n="$(awk -F'\t' '$3 != ""' "$D_ISSUES" | wc -l)"; rm -f "$D_ISSUES"; D_ISSUES=""
+  [ "$n" = 0 ] || echo "devbox: $n known issue$([ "$n" = 1 ] || echo s): devbox doctor --fix" >&2
+}
+
+# devbox doctor --fix [-y]: doctor, then each issue's fix, asked y/N (-y: all); the rest stay as doctor said them.
+doctor_fix() {
+  local rc=0 msg fix n=0 left=0; local -A ran=()
+  D_ISSUES="$(mktemp)"
+  doctor || rc=$?
+  . "$DEVBOX_DIR/wizard.sh"
+  echo
+  while IFS=$'\t' read -r _ msg fix <&3; do
+    [ -n "$fix" ] || continue
+    [ -z "${ran[$fix]+x}" ] || continue
+    n=$((n + 1))
+    echo "${D_BOLD}$msg${D_OFF}"; echo "  fix: $fix"
+    if [ "$YES" = 1 ] || w_yn "run it?" N; then
+      ran[$fix]=1
+      if (eval "$fix"); then d_ok "done"; else d_fail "the fix failed (output above)"; left=1; fi
+    fi
+  done 3< "$D_ISSUES"
+  rm -f "$D_ISSUES"; D_ISSUES=""
+  if [ $n = 0 ]; then echo "Nothing here that devbox doctor --fix can fix itself; the lines above say what to do."
+  else echo "The other lines above (FAIL, --) need you: each says what to do. devbox doctor again shows what is left."; fi
+  # doctor's exit code stands (devbox doctor again tells what the fixes changed); a failed fix makes it 1.
+  [ $left = 0 ] || rc=1
+  return "$rc"
+}
+
 doctor() {
   local docker=1 have want owner m d n bi
   echo "${D_BOLD}devbox doctor${NAME:+ for $NAME} ($PROJECT):${D_OFF}"
@@ -258,13 +336,13 @@ doctor() {
         d_fail "container name $NAME is taken by ${owner:-a container that is not a devbox}: CONTAINER_NAME in .devbox.conf, or -s NAME"
       else
         [ "$(docker inspect -f '{{.Image}}' "$NAME")" = "$(docker image inspect -f '{{.Id}}' "$bi" 2>/dev/null)" ] \
-          || d_note "$NAME runs an older image: devbox restart moves it to ${bi:-$IMAGE}"
+          || d_issue note "$NAME runs an older image: devbox restart moves it to ${bi:-$IMAGE}" "$(d_self restart)"
         if behind="$(commits_behind "$NAME")" && [ "$behind" != 0 ]; then d_note "$NAME was made $behind commits ago: devbox upgrade brings everything up to date"; fi
         have="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$NAME" | sed -n 's/^DEVBOX_FIREWALL=//p')"
-        [ "${have:-0}" = "$FIREWALL" ] || d_note "$NAME runs with FIREWALL=${have:-0}: devbox restart applies FIREWALL=$FIREWALL"
+        [ "${have:-0}" = "$FIREWALL" ] || d_issue note "$NAME runs with FIREWALL=${have:-0}: devbox restart applies FIREWALL=$FIREWALL" "$(d_self restart)"
         have="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$NAME" | sed -n 's/^DEVBOX_CAPS=//p')|$(docker inspect -f '{{range .HostConfig.Ulimits}}{{.Name}}{{end}}' "$NAME")"
         want="$(IFS=,; echo "${CAP_ADD[*]+${CAP_ADD[*],,}}")|$([ "$MEMLOCK" != unlimited ] || echo memlock)"
-        [ "$have" = "$want" ] || d_note "$NAME runs with other CAP_ADD/MEMLOCK than .devbox.conf has: devbox restart applies them"
+        [ "$have" = "$want" ] || d_issue note "$NAME runs with other CAP_ADD/MEMLOCK than .devbox.conf has: devbox restart applies them" "$(d_self restart)"
       fi
     fi
   fi
@@ -297,7 +375,8 @@ doctor() {
     # The setup-token token can't load an organization's policy (401), so Claude keeps channels
     # off; and as an env var it wins over a /login made in the container, on every start.
     if [ -f "$TG_STATE/.env" ] && [ "$TG_DAEMON" != off ]; then
-      d_fail "Claude login: the devbox login token keeps Telegram off (Channels are not currently available) and overrides /login: rm $CLAUDE_LOGIN_ENV, devbox restart, then /login in devbox attach"
+      d_issue fail "Claude login: the devbox login token keeps Telegram off (Channels are not currently available) and overrides /login: rm $CLAUDE_LOGIN_ENV, devbox restart, then /login in devbox attach" \
+        "rm -f $(printf %q "$CLAUDE_LOGIN_ENV")$([ -z "$NAME" ] || ! exists || echo " && $(d_self restart)")"
     elif [ -s "$(claude_home)/.credentials.json" ]; then
       d_note "Claude login: token from devbox login, which overrides the /login made in the container ($(claude_home)): rm $CLAUDE_LOGIN_ENV and devbox restart to use that login"
     else d_ok "Claude login: token from devbox login ($CLAUDE_LOGIN_ENV)"; fi
@@ -375,31 +454,7 @@ doctor() {
 
   [ -n "$NAME" ] || { d_gpus "$docker"; [ $D_RC = 0 ] && echo "${D_OK}Machine checks pass${D_OFF}; run devbox doctor in a project for the rest."; return $D_RC; }
   { [ -f "$TG_STATE/.env" ] && [ "$TG_DAEMON" != off ]; } && d_tg_project
-  # ROLE=ml's conda: Claude's container installs it on its first start; devbox never rebuilds it.
-  local changed old f
-  if ! conda_on; then d_ok "conda: none (ROLE=$ROLE: the image's python3 and uv)"
-  elif [ "$docker" = 0 ]; then d_note "conda: can't tell without Docker"
-  elif ! conda_built; then
-    d_note "conda: not installed yet: Claude's container installs it and the project env when it starts (devbox up; log .devbox/logs/conda-*.log)"
-  elif changed="$(conda_changed | paste -sd' ' -)"; [ -n "$changed" ]; then
-    d_note "conda env: $changed changed since the env was made; to update it: devbox sh -c 'devbox-conda update' (or ask Claude to run devbox-conda update)"
-  else d_ok "conda: the project's own in the docker volume $(conda_vol), env ${CONDA_ROOT/#"$HOME"/\~}/envs/$(basename "$PROJECT"), deps unchanged"; fi
-  old="$(for f in "$GLOBAL_CONF" "$PROJECT/.devbox.conf"; do [ ! -f "$f" ] || sed -nE 's/^(CONDA_ROOT|CONDA_ENV|CONDA_MODE|ENV_SETUP|ENV_SETUP_FILES)=.*/\1/p' "$f"; done | sort -u | paste -sd' ' -)"
-  [ -z "$old" ] || d_note "settings no longer used: $old (ROLE=ml gets conda now); remove them from .devbox.conf / default.conf"
-  [ "$docker" = 0 ] || old="$(docker volume ls -q --filter "name=^devbox-conda-$(id -un)\$"; docker volume ls -q --filter label=devbox.volume=1 --filter "label=devbox.project=$PROJECT" --filter name=^devbox-env-)"
-  [ -z "$old" ] || d_note "volumes an earlier devbox's conda used, no longer needed: docker volume rm $(paste -sd' ' - <<<"$old")"
-  if on_wsl && [[ $PROJECT == /mnt/[a-z]/* ]]; then
-    d_note "WSL2: $PROJECT is on a Windows drive: slow, and file modes (chmod 600) don't hold; clone into ~ instead"
-  fi
-  for m in "${RO_MOUNTS[@]}" "${RW_MOUNTS[@]}"; do
-    [ -e "$m" ] || d_note "mount $m missing (RO_MOUNTS/RW_MOUNTS in .devbox.conf): devbox up starts without it, a job stops on it"
-  done
-  if [ -n "$PACKAGE_CACHE" ]; then
-    if ! cache_on; then d_note "package cache $PACKAGE_CACHE missing (PACKAGE_CACHE): containers start without it, downloads aren't kept; mkdir it, then devbox restart"
-    elif offline 2>/dev/null; then d_note "package cache: $PACKAGE_CACHE; offline now (OFFLINE=$OFFLINE): nothing is built, installs come from the cache only; $(offline_fix)"
-    else d_ok "package cache: $PACKAGE_CACHE ($(cache_writable && echo writable || echo read-only)), online (devbox cache: its contents)"; fi
-  fi
-  [ -z "$ENV_FILE" ] || [ -f "$ENV_FILE" ] || d_fail "ENV_FILE $ENV_FILE missing: devbox up stops on it"
+  d_project_files "$docker"
   if [ "$GPUS" != none ]; then
     if gpu_broken; then
       d_note "GPUs: $(gpu_mismatch "so containers start without GPUs")"

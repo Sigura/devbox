@@ -49,9 +49,9 @@ offline_fix() {
   echo "network there after all$proxy? Put OFFLINE=off, or OFFLINE_PROBE=HOST:PORT that answers, in ${GLOBAL_CONF/#$HOME/\~}, then run the command again (devbox restart for a running container). Check: timeout 3 bash -c ': </dev/tcp/${OFFLINE_PROBE%:*}/${OFFLINE_PROBE##*:}' && echo answers"
 }
 
-# box_args' part: the folder (writable in Claude's container, which installs; read-only in jobs and
-# services, which run what it installed) and where each tool keeps its downloads in it.
-cache_args() {  # cache_args KIND
+# box_args' part: the folder (writable in Claude's container and the Telegram one's engine, which install;
+# read-only in jobs and services, which run what it installed) and where each tool keeps its downloads in it.
+cache_args() {  # cache_args claude|tg|job
   [ -n "$PACKAGE_CACHE" ] || return 0
   local c="$PACKAGE_CACHE" d
   if ! cache_on; then
@@ -59,7 +59,7 @@ cache_args() {  # cache_args KIND
     return 0
   fi
   a+=(-e DEVBOX_PACKAGE_CACHE="$c")
-  if [ "$1" = claude ] && cache_writable; then
+  if [[ $1 == @(claude|tg) ]] && cache_writable; then
     for d in "${CACHE_DIRS[@]}"; do mkdir -p "$c/$d"; done
     a+=(-v "$c:$c" -v "$c/docker:$c/docker:ro"
       -e CONDA_PKGS_DIRS="$c/conda/pkgs" -e PIP_CACHE_DIR="$c/pip/cache" -e UV_CACHE_DIR="$c/uv"

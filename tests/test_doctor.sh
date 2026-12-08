@@ -148,6 +148,20 @@ has "tg plugin on" "$out" "    ok   plugin turned on"
 eq "tg polish: quiet when unset" "$(grep -c '/po:' <<<"$out" || true)" 0
 mkdir -p "$T/gguf"; printf 'TG_POLISH=on\nTG_POLISH_MODELS=%s\n' "$T/gguf" >> .devbox.conf
 has "tg polish: env not made yet" "$("$DEVBOX" tg check 2>&1 || true)" "/po: the engine's env isn't in $HOME/.devbox/tg-polish yet"
+# An install that failed for a file: its hash is zeros in the stamp, and the install never tries it again.
+ph="$HOME/.devbox/tg-polish"; mkdir -p "$ph/.devbox"; cp "$ROOT/telegram/scripts/polish/environment.yml" "$ph/"
+printf '%064d  environment.yml\n' 0 > "$ph/.devbox/conda-env.sha256"
+out="$("$DEVBOX" tg check 2>&1 || true)"
+has "tg polish: broken install" "$out" "FAIL /po: the engine's env in $ph didn't install (environment.yml failed;"
+eq "tg polish: broken install, not the generic note" "$(grep -c "the engine isn't running" <<<"$out" || true)" 0
+out="$(echo n | "$DEVBOX" doctor --fix 2>&1 || true)"
+has "doctor --fix: the /po fix shown" "$out" "fix: rm -f $ph/.devbox/conda-env.sha256 && $ROOT/devbox tg restart"
+[ -f "$ph/.devbox/conda-env.sha256" ] && ok "doctor --fix, answered n: stamp kept" || fail "doctor --fix, answered n: stamp kept"
+# y to the /po fix only: n to the ones before it.
+k="$(grep '^  fix: ' <<<"$out" | grep -n 'conda-env.sha256' | cut -d: -f1)"
+{ for _ in $(seq $((k - 1))); do echo n; done; echo y; } | "$DEVBOX" doctor --fix >/dev/null 2>&1 || true
+[ ! -f "$ph/.devbox/conda-env.sha256" ] && ok "doctor --fix, answered y: stamp gone" || fail "doctor --fix, answered y: stamp gone"
+rm -rf "$ph"
 sed -i "s|^TG_POLISH_MODELS=.*|TG_POLISH_MODELS=$T/nope|" .devbox.conf
 has "tg polish: a missing folder" "$("$DEVBOX" tg check 2>&1 || true)" "FAIL /po: TG_POLISH_MODELS: no folder $T/nope"
 sed -i '/^TG_POLISH/d' .devbox.conf

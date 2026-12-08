@@ -225,6 +225,12 @@ eq "polish: no memory limit" "$(grep -c -- '--memory' <<<"$tg" || true)" 0
 has "polish: labelled" "$tg" "--label devbox.tg.polish=$T/gguf "
 has "polish: the engine before the token, the daemon after" "$tg" 'tg-polish.sh" & set -a'
 eq "polish: the env's folder is yours only" "$(stat -c %a "$ph")" 700
+eq "polish: no PACKAGE_CACHE, no cache" "$(grep -c -- 'DEVBOX_PACKAGE_CACHE' <<<"$tg" || true)" 0
+mkdir -p "$T/pc"; echo "PACKAGE_CACHE=$T/pc" >> .devbox.conf
+: > "$STUB_LOG"; "$DEVBOX" tg restart >/dev/null 2>&1; tg="$(grep -- '--name devbox-tg ' "$STUB_LOG" || true)"
+has "polish: the package cache, writable for the engine's install" "$tg" "-e DEVBOX_PACKAGE_CACHE=$T/pc -v $T/pc:$T/pc "
+has "polish: conda's packages in the cache" "$tg" "-e CONDA_PKGS_DIRS=$T/pc/conda/pkgs "
+sed -i '/^PACKAGE_CACHE=/d' .devbox.conf
 has "polish on by flag: saved in the project" "$out" "saved TG_POLISH=on in $PWD/.devbox.conf"
 # --polish off is saved and leaves the engine out, whatever TG_POLISH_MODELS says; on brings it back.
 : > "$STUB_LOG"; out="$("$DEVBOX" tg restart --polish off 2>&1)"; tg="$(grep -- '--name devbox-tg ' "$STUB_LOG" || true)"

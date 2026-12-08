@@ -118,6 +118,8 @@ tg_up() {
     [ "$(label "$TG_NAME" devbox.tg.polish)" = "$models" ] \
       || echo "devbox: $TG_NAME was made with other /po settings (TG_POLISH_MODELS): devbox tg restart applies them" >&2
     tg_voice_made || echo "devbox: $TG_NAME was made with another TG_VOICE: devbox tg restart applies TG_VOICE=$TG_VOICE" >&2
+    [ -z "$models$voice" ] || [ "$(label "$TG_NAME" devbox.tg.cache)" = "$PACKAGE_CACHE" ] \
+      || echo "devbox: $TG_NAME was made with another PACKAGE_CACHE: devbox tg restart applies it" >&2
     tg_running || docker start "$TG_NAME" >/dev/null; return 0
   fi
   need_image
@@ -127,6 +129,7 @@ tg_up() {
     -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)"
     -e TELEGRAM_STATE_DIR="$TG_STATE"
     -v "$TG_STATE:$TG_STATE" -v "$HOME/.claude/scripts:$HOME/.claude/scripts:ro"
+    --label devbox.tg.cache="$PACKAGE_CACHE"
     --label devbox.tg.admin="$TG_ADMIN" --label devbox.tg.projects=1 -e TG_ADMIN="$TG_ADMIN"
     -e DEVBOX_PROJECTS_SOCK="$(projects_dir "$TG_NAME")/sock" -v "$(projects_dir "$TG_NAME"):$(projects_dir "$TG_NAME")")
   # With the engine the container holds a model: no 512 MB limit (a CPU tier loads it into RAM), the GPUs.
@@ -145,6 +148,7 @@ tg_up() {
     a+=(-v "$TG_POLISH_HOME:$TG_POLISH_HOME")
     [ -z "$voice" ] || a+=(-e TG_VOICE_MODELS="$voice")
     [ -z "$voice" ] || [ "$voice" = "$models" ] || a+=(-v "$voice:$voice:ro")
+    cache_args tg
     [ "$gpus" = none ] || a+=(--gpus "$gpus" -e NVIDIA_DRIVER_CAPABILITIES=compute,utility)
   else rm -f "$TG_STATE/polish.sock"; a+=(--memory 512m --pids-limit 256); fi
   # The Telegram containers keep the IP allowlist in proxy mode too (they only need api.telegram.org).
@@ -163,6 +167,7 @@ tg_engine_env() {
     -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)"
     -e DEVBOX_CONDA_ROOT="$TG_POLISH_HOME/conda" -e DEVBOX_CONDA_ENV="$TG_POLISH_HOME/env" -e DEVBOX_PROJECT="$TG_POLISH_HOME"
     -v "$TG_POLISH_HOME:$TG_POLISH_HOME")
+  cache_args tg
   [ "$FIREWALL" != 0 ] && a+=(--cap-add NET_ADMIN --cap-add NET_RAW -e DEVBOX_FIREWALL=1)
   docker "${a[@]}" "$IMAGE" devbox-conda install
 }
@@ -256,7 +261,7 @@ plugin_path() {
 # the settings, the env and the socket.
 tg_polish_check() {
   [ -n "$TG_POLISH_MODELS" ] || [ "$TG_VOICE" = on ] || return 0
-  local models env="$DEVBOX_DIR/telegram/scripts/polish/environment.yml" what=/po
+  local models what=/po
   models="$(tg_polish_dir || true)"
   [ -z "$TG_POLISH_MODELS" ] || [ -n "$models" ] || { d_fail "/po: TG_POLISH_MODELS: no folder $TG_POLISH_MODELS, so the Telegram container starts without the engine"; [ "$TG_VOICE" = on ] || return 0; }
   [ "$TG_VOICE" != on ] || { what=voice; models="$TG_MODELS_HOME"; }
@@ -267,9 +272,23 @@ tg_polish_check() {
   elif [ -S "$TG_STATE/polish.sock" ]; then d_ok "$what: the engine runs in $TG_NAME (models: $models; loaded on the first ${what/voice/voice message}, freed after an idle hour)"
   elif [ ! -f "$TG_POLISH_HOME/.devbox/conda-env.sha256" ]; then
     d_note "$what: the engine's env isn't in $TG_POLISH_HOME yet: the Telegram container installs it when it starts (3.4 GB on disk; devbox tg logs shows it, or why it failed)"
-  else d_note "$what: the engine isn't running in $TG_NAME: devbox tg logs says why (lines of tg-polish); devbox tg restart starts it again"; fi
-  [ ! -f "$TG_POLISH_HOME/environment.yml" ] || cmp -s "$env" "$TG_POLISH_HOME/environment.yml" \
-    || d_note "$what: the engine's env in $TG_POLISH_HOME was made from an older environment.yml: rm -rf $TG_POLISH_HOME, then devbox tg restart makes it again"
+  elif [ -z "$(tg_env_failed)" ]; then d_note "$what: the engine isn't running in $TG_NAME: devbox tg logs says why (lines of tg-polish); devbox tg restart starts it again"; fi
+  tg_env_issues
+}
+# The files of the engine's env that didn't install: devbox-conda writes their hash as zeros, and its
+# install never tries them again while the stamp is there.
+tg_env_failed() { sed -n 's/^0\{64\}  //p' "$TG_POLISH_HOME/.devbox/conda-env.sha256" 2>/dev/null | paste -sd' ' -; }
+# The engine's env, from files only (devbox up/attach count these): a broken install, an older environment.yml.
+tg_env_issues() {
+  [ -n "$TG_POLISH_MODELS" ] || [ "$TG_VOICE" = on ] || return 0
+  local what=/po failed h; h="$(printf %q "$TG_POLISH_HOME")"
+  [ "$TG_VOICE" != on ] || what=voice
+  failed="$(tg_env_failed)"
+  [ -z "$failed" ] || d_issue fail "$what: the engine's env in $TG_POLISH_HOME didn't install ($failed failed; devbox tg logs shows why), and its install doesn't try again: rm $TG_POLISH_HOME/.devbox/conda-env.sha256, then devbox tg restart makes it again" \
+    "rm -f $h/.devbox/conda-env.sha256 && $(printf %q "$SELF") tg restart"
+  [ ! -f "$TG_POLISH_HOME/environment.yml" ] || cmp -s "$DEVBOX_DIR/telegram/scripts/polish/environment.yml" "$TG_POLISH_HOME/environment.yml" \
+    || d_issue note "$what: the engine's env in $TG_POLISH_HOME was made from an older environment.yml: rm -rf $TG_POLISH_HOME, then devbox tg restart makes it again" \
+      "rm -rf $h && $(printf %q "$SELF") tg restart"
 }
 
 tg_check() {

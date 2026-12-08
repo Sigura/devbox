@@ -26,6 +26,9 @@
 #                                                   each GPU's load and user, which host GPU is cuda:N in the
 #                                                   containers, the container's CPU/memory, ports, Telegram topic,
 #                                                   every devbox container running/stopped (this project's in bold)
+#   devbox doctor --fix [-y]                        the same, then runs the fix of each known issue it found, asking
+#                                                   y/N for each (-y: all); the others are only reported. devbox
+#                                                   up and attach end with "N known issues: devbox doctor --fix"
 #   devbox deps [install] [-y]                      what the settings need outside the image: host tools (curl git
 #                                                   python3 jq, gh with GH_PR=on), GPU toolkit, the image, the
 #                                                   TG_VOICE/TG_POLISH weights for this GPU, their engine's env,
@@ -354,7 +357,7 @@ case " $COMMANDS version _job-notify " in
      die "unknown command '$cmd'${s:+; did you mean: $s?} (devbox help lists them)" ;;
 esac
 case "$cmd" in
-  prune|clean|reset|upgrade|stop|down|restart|jobs|cache|deps)
+  prune|clean|reset|upgrade|stop|down|restart|jobs|cache|deps|doctor)
     rest=(); for x in "$@"; do case "$x" in -y|--yes) YES=1 ;; *) rest+=("$x") ;; esac; done
     set -- ${rest[@]+"${rest[@]}"} ;;
 esac
@@ -760,7 +763,7 @@ case "$cmd" in
            done
            ux "$NAME" tmux has-session -t claude >/dev/null 2>&1 \
              || die "no tmux session in $NAME after 30 s: devbox logs shows why; devbox restart starts it again (Claude continues)"
-           update_notice
+           update_notice; issues_note
            ux -it "$NAME" tmux attach -t claude ;;
   approvals) approvals_audit ;;
   inspect) inspect ;;
@@ -772,7 +775,11 @@ case "$cmd" in
            echo "devbox: restarting $NAME so Claude loads the plugins (Claude continues)" >&2
            exec "$SELF" ${SESSION:+-s "$SESSION"} restart ;;
   template) template_cmd "$@" ;;
-  doctor)  doctor ;;
+  doctor)  case "${1:-}" in
+             "")    doctor ;;
+             --fix) doctor_fix ;;
+             *)     die "doctor [--fix [-y]]" ;;
+           esac ;;
   deps)    case "${1:-ls}" in
              ls)      deps_ls ;;
              install) . "$DEVBOX_DIR/wizard.sh"; deps_install ;;

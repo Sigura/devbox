@@ -32,6 +32,9 @@ same flags, one line each.
 | Telegram's `/po` (`on`: the engine in the Telegram container with `TG_POLISH_MODELS`, or the endpoint of `TG_POLISH_URL`; `off`: neither, so no env download and no model loaded) | `--polish on\|off` (also `devbox tg up\|restart --polish …`) | no menu: flag only; `off` | `TG_POLISH`, project |
 | Telegram voice messages as text (`on`: the engine in the Telegram container transcribes them with Whisper, whose weights `devbox tg up` downloads; `off`: Claude gets the audio as an attachment) | `--voice on\|off` (also `devbox tg up\|restart --voice …`) | no menu: flag only; `off` | `TG_VOICE`, project |
 
+`devbox doctor --fix` asks y/N before each fix it runs, with the same prompts (Enter = no, so
+piped answers work); `-y` runs them all.
+
 The first run with nothing asked:
 ```bash
 devbox up -y --gpus device=1 --data /mnt/ml2datasets/diseases --login later --telegram no

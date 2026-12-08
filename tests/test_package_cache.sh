@@ -106,6 +106,15 @@ conf "PACKAGE_CACHE=$T/away"
 has "folder away: warned" "$out" "warning: no $T/away (PACKAGE_CACHE): no package cache"
 eq "folder away: not mounted" "$(run_line | grep -c "$T/away" || true)" 0
 has "folder away: doctor" "$("$DEVBOX" doctor 2>&1 || true)" "package cache $T/away missing (PACKAGE_CACHE)"
+has "folder away: counted after up" "$out" "devbox: 1 known issue: devbox doctor --fix"
+out="$(echo n | "$DEVBOX" doctor --fix 2>&1 || true)"
+has "doctor --fix: the fix shown" "$out" "fix: mkdir -p $T/away"
+[ ! -e "$T/away" ] && ok "doctor --fix, answered n: nothing done" || fail "doctor --fix, answered n: nothing done"
+out="$("$DEVBOX" doctor --fix -y 2>&1 </dev/null || true)"
+[ -d "$T/away" ] && ok "doctor --fix -y: the folder made" || fail "doctor --fix -y: the folder made: $out"
+: > "$STUB_LOG"; out="$("$DEVBOX" up </dev/null 2>&1)" || fail "up, folder made: $out"
+eq "folder made: no known issues after up" "$(grep -c 'known issue' <<<"$out" || true)" 0
+rm -r "$T/away"
 
 # devbox build saves the image for this checkout's files; an earlier one goes.
 conf "PACKAGE_CACHE=$C" "OFFLINE=off"
