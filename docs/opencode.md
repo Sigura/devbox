@@ -38,6 +38,9 @@ What devbox sets up: `opencode-config.sh` generates the config at start, passed 
 - Update notices off: the image sets `OPENCODE_DISABLE_AUTOUPDATE=1`. `autoupdate: false` in the generated
   config is not enough: the update check reads only the global config (`~/.config/opencode`).
 - Logins and sessions in `~/.devbox/opencode/<container>` (`XDG_DATA_HOME`), kept across restarts.
+  A restart opens the folder's latest session by its id (`--session`), read from OpenCode's database
+  beforehand: OpenCode 1.19.5's own `--continue` opens the oldest one on its first start after the
+  folder's first commit, when it moves the sessions to the new project, all with the same update time.
   `devbox reset` leaves them.
 
 ## This machine's models for any project (`LLM_PROVIDER`)

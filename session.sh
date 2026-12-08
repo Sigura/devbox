@@ -18,6 +18,10 @@ launcher() { if [ "${TG_DAEMON_EXTERNAL:-}" = 1 ]; then echo "tg-claude.sh${DEVB
 # CLAUDE_HOME=container one, say) Claude exits "No conversation found to continue": start fresh instead.
 # One line: tests/test_tg_cli.sh runs it. Claude names the folder by its path, non-alphanumerics as -.
 has_session() { compgen -G "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/${1//[^a-zA-Z0-9]/-}/*.jsonl" >/dev/null; }
+# OpenCode's latest top-level session of the folder, read before it starts: its first start after the folder's
+# first commit moves the sessions to a new project, all with one update time, and --continue then opens the oldest.
+# One line: tests/test_tg_cli.sh runs it.
+oc_last() { local db="${XDG_DATA_HOME:-$HOME/.local/share}/opencode/opencode.db"; [ ! -f "$db" ] || python3 -I -c 'import sqlite3, sys; r = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True).execute("select id from session where directory = ? and parent_id is null and time_archived is null order by time_updated desc, time_created desc limit 1", (sys.argv[2],)).fetchone(); print(r[0] if r else "")' "$db" "$1"; }
 resume="${DEVBOX_RESUME:-}"
 [ "$resume" != --continue ] || has_session "$DEVBOX_PROJECT" || resume=""
 # shellcheck disable=SC2206  # flags are simple words, split on purpose
@@ -88,6 +92,8 @@ if [ "${DEVBOX_AGENT:-claude}" = opencode ]; then
   OPENCODE_CONFIG_CONTENT="$(DEVBOX_RULES="$([ -s "$rules" ] && echo "$rules" || echo none)" devbox-opencode-config)"; export OPENCODE_CONFIG_CONTENT
   devbox-opencode-config base > /tmp/devbox-opencode-base.json; export OPENCODE_CONFIG=/tmp/devbox-opencode-base.json
   oc=(--port 4096)
+  last=""; [ "${DEVBOX_RESUME:-}" != --continue ] || last="$(oc_last "$DEVBOX_PROJECT")"
+  [ -z "$last" ] || export DEVBOX_RESUME="--resume $last"
   case "${DEVBOX_RESUME:-}" in --continue) oc+=(--continue) ;; --resume\ *) oc+=(--session "${DEVBOX_RESUME#--resume }") ;; esac
   # Only this OpenCode listens on the port, so only it gets the address: one started by hand elsewhere
   # gets its Telegram messages typed into its pane. Enter starts it again here, on the port.

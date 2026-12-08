@@ -116,6 +116,19 @@ mkdir -p "$T/ch/projects/-home-u-my-proj"
 eq "no session: no --continue" "$(CLAUDE_CONFIG_DIR="$T/ch" has_session /home/u/my_proj && echo yes || echo no)" no
 touch "$T/ch/projects/-home-u-my-proj/a.jsonl"
 eq "session: --continue" "$(CLAUDE_CONFIG_DIR="$T/ch" has_session /home/u/my_proj && echo yes || echo no)" yes
+# OpenCode: the folder's latest top-level session, read before OpenCode starts (its first start after
+# the folder's first commit gives all of them one update time, and --continue then opens the oldest)
+eval "$(grep '^oc_last()' "$ROOT/session.sh")"
+eq "opencode: no database, no session" "$(XDG_DATA_HOME="$T/oc" oc_last /p)" ""
+mkdir -p "$T/oc/opencode"
+python3 -c 'import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+c.execute("create table session (id text, parent_id text, directory text, time_created int, time_updated int, time_archived int)")
+c.executemany("insert into session values (?,?,?,?,?,?)", [("ses_old", None, "/p", 1, 5, None), ("ses_new", None, "/p", 3, 9, None),
+  ("ses_child", "ses_new", "/p", 4, 20, None), ("ses_archived", None, "/p", 5, 30, 31), ("ses_other", None, "/q", 6, 40, None)])
+c.commit()' "$T/oc/opencode/opencode.db"
+eq "opencode: the folder's latest session" "$(XDG_DATA_HOME="$T/oc" oc_last /p)" ses_new
+eq "opencode: none for another folder" "$(XDG_DATA_HOME="$T/oc" oc_last /r)" ""
 # devbox plugin's project config: its enabled plugins, each by its folder
 eval "$(grep '^project_plugins()' "$ROOT/session.sh")"
 eq "project plugins: none installed" "$(project_plugins "$T/pp")" ""
