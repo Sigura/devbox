@@ -1114,28 +1114,30 @@ export function sessionStatus(): string[] {
   return lines
 }
 
+// Before the first hook event the CLI's arguments name the transcript: --continue the newest,
+// --resume ID its own. null is a fresh session; undefined unknown (--resume without an id is the picker).
+function currentSession(pid: number, cwd: string): { id: string; transcript: string } | null | undefined {
+  if (hookSession) return hookSession
+  const args = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0')
+  const dir = transcriptDir(cwd)
+  const r = args.findIndex(a => a === '-r' || a === '--resume' || a.startsWith('--resume='))
+  if (r >= 0) {
+    const id = args[r].startsWith('--resume=') ? args[r].slice('--resume='.length) : args[r + 1]
+    return id && SESSION_ID_RE.test(id) ? { id, transcript: join(dir, `${id}.jsonl`) } : undefined
+  }
+  if (!args.some(a => a === '-c' || a === '--continue')) return null
+  const latest = existsSync(dir) ? transcriptsByMtime(dir)[0] : undefined
+  return latest ? { id: latest.name.slice(0, -'.jsonl'.length), transcript: join(dir, latest.name) } : null
+}
+
 // A session started with --continue or --resume (devbox restart, /restart continue, /mcp) looks new
 // in the chat but carries the old context, so the start and reconnect notices say how full it is.
-// Before the first hook event the CLI's arguments name the transcript; --resume without an id
-// (the picker) names none.
 export function withContext(notice: string, pid: number, cwd: string): string {
   if (cli === 'opencode') return notice
-  let session = hookSession
   try {
-    if (!session) {
-      const args = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0')
-      const dir = transcriptDir(cwd)
-      const r = args.findIndex(a => a === '-r' || a === '--resume' || a.startsWith('--resume='))
-      if (r >= 0) {
-        const id = args[r].startsWith('--resume=') ? args[r].slice('--resume='.length) : args[r + 1]
-        if (!id || !SESSION_ID_RE.test(id)) return notice
-        session = { id, transcript: join(dir, `${id}.jsonl`) }
-      } else if (args.some(a => a === '-c' || a === '--continue')) {
-        const latest = existsSync(dir) ? transcriptsByMtime(dir)[0] : undefined
-        if (latest) session = { id: latest.name.slice(0, -'.jsonl'.length), transcript: join(dir, latest.name) }
-      }
-      if (!session) return `${notice}\n🆕 Fresh conversation, empty context.`
-    }
+    const session = currentSession(pid, cwd)
+    if (session === undefined) return notice
+    if (session === null) return `${notice}\n🆕 Fresh conversation, empty context.`
     const usage = contextUsage(session.transcript, session.id)
     return `${notice}\n📚 ${usage
       ? `Context: ${usage.pct}% (${Math.round(usage.tokens / 1000)}k/${Math.round(usage.limit / 1000)}k), the conversation goes on.`
@@ -1365,13 +1367,19 @@ export async function costReport(reply: Reply, command = 'cost'): Promise<void> 
     })
     return
   }
-  if (!hookSession) {
-    await reply('No session events yet: ask again after Claude has done something.')
-    return
-  }
   try {
-    const usage = contextUsage(hookSession.transcript, hookSession.id)
-    const t = sessionTokens(hookSession.transcript)
+    const pid = findClaudePid()
+    const session = pid ? currentSession(pid, realpathSync(`/proc/${pid}/cwd`)) : undefined
+    if (session === null) {
+      await reply('Context: empty, a fresh session.')
+      return
+    }
+    if (!session) {
+      await reply('No session events yet: ask again after Claude has done something.')
+      return
+    }
+    const usage = contextUsage(session.transcript, session.id)
+    const t = sessionTokens(session.transcript)
     await reply([
       usage ? `Context: ${usage.pct}% (${usage.tokens} of ${usage.limit} tokens), ${usage.model}` : 'Context: nothing yet',
       `This session: ${t.input} input, ${t.output} output, ${t.cacheRead} cache read, ${t.cacheWrite} cache write tokens`,

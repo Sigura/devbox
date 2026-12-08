@@ -134,9 +134,11 @@ proj="$T/cfg/projects/$(realpath "$T" | sed 's/[^A-Za-z0-9]/-/g')"; mkdir -p "$p
 usage() { echo "{\"type\":\"assistant\",\"message\":{\"model\":\"m\",\"usage\":{\"input_tokens\":$1,\"cache_read_input_tokens\":0}}}"; }
 usage 50000 > "$proj/11111111-1111-1111-1111-111111111111.jsonl"
 usage 84000 > "$proj/22222222-2222-2222-2222-222222222222.jsonl"; touch -d '-1 hour' "$proj/11111111-1111-1111-1111-111111111111.jsonl"
-{ echo "import { init, channelSession, withContext, type ChatIO } from '$ROOT/telegram/scripts/telegram-patch/chat-core.ts'"
+{ echo "import { init, channelSession, withContext, costReport, type ChatIO } from '$ROOT/telegram/scripts/telegram-patch/chat-core.ts'"
   echo "init({} as ChatIO, { name: 'telegram', label: 'Telegram', stateDir: '$T', restartFile: '$T/restart' })"
-  echo "const s = channelSession()!; console.log(withContext('🟢 Session started', s.pid, s.cwd))"
+  echo "const s = channelSession()!"
+  echo "if (process.env.CTX_CMD) await costReport(async t => console.log(t), 'context')"
+  echo "else console.log(withContext('🟢 Session started', s.pid, s.cwd))"
 } > "$T/ctx.ts"
 # No `bash -c` in the stub's arguments: -c is claude's --continue.
 printf 'bun "%s"; :\n' "$T/ctx.ts" > "$T/ctx.sh"
@@ -145,6 +147,9 @@ eq "start notice: fresh" "$(ctx)" $'🟢 Session started\n🆕 Fresh conversatio
 eq "start notice: --continue" "$(ctx --continue)" $'🟢 Session started\n📚 Context: 42% (84k/200k), the conversation goes on.'
 eq "start notice: --resume ID" "$(ctx --resume 11111111-1111-1111-1111-111111111111)" $'🟢 Session started\n📚 Context: 25% (50k/200k), the conversation goes on.'
 eq "start notice: --resume picker" "$(ctx --resume)" '🟢 Session started'
+# /context before Claude's first hook event: the same session as the notice.
+eq "/context before any hook event: fresh" "$(CTX_CMD=1 ctx)" 'Context: empty, a fresh session.'
+has "/context before any hook event: --continue" "$(CTX_CMD=1 ctx --continue)" 'Context: 42% (84000 of 200000 tokens), m'
 # OpenCode with its server (DEVBOX_OPENCODE_URL, session.sh): messages and commands are calls of its API.
 # A stub of the server records them; nothing is typed, so no pane is needed.
 cat > "$T/ocs.ts" <<TS

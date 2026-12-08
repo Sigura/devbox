@@ -300,6 +300,7 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
 - **Context in the start notice** (`chat-core.ts`: `withContext`; `ours.ts` passes the hello's notice
   through it): *Session started*, *Session restarted* and *Reconnected* say how full the context is, or
   that the conversation is fresh, since a `--continue` or `--resume` session looks new in the chat.
+  `/context` and `/cost` find the session the same way before Claude's first hook event.
   `SessionStart` with `clear` or `compact` goes to the hook bridge too: a `/clear` in the terminal and
   the end of a compaction are posted to the chat that wrote last.
 - **📋 Copy button** (`ours.ts`): `reply` takes `copy`, a text of at most 256 characters (Telegram's
