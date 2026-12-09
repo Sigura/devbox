@@ -182,6 +182,10 @@ echo broken > "$plug/server.ts"; out="$("$DEVBOX" tg install 2>&1)"
 eq "install re-applies the patch" "$(cmp -s "$ROOT/telegram/scripts/telegram-patch/ours.ts" "$plug/server.ts" && echo same)" same
 eq "install brings the modules" "$(cmp -s "$ROOT/telegram/scripts/telegram-patch/chat-core.ts" "$plug/chat-core.ts" && cmp -s "$ROOT/telegram/scripts/telegram-patch/opencode.ts" "$plug/opencode.ts" && echo same)" same
 has "install says the patch is applied" "$out" "patch applied to the plugin"
+# An earlier patch in the host's plugin: the container's copy gets the checkout's, the host's stays
+echo earlier > "$plug/chat-core.ts"; "$DEVBOX" up >/dev/null 2>&1
+eq "copy gets the checkout's patch" "$(cmp -s "$ROOT/telegram/scripts/telegram-patch/chat-core.ts" "$HOME/.devbox/plugins/proj/telegram/chat-core.ts" && echo same)" same
+eq "host's earlier patch untouched" "$(cat "$plug/chat-core.ts")" earlier
 python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$ROOT/telegram/settings.telegram.json" && ok "settings snippet is JSON" || fail "settings snippet is JSON"
 # TG_BOT=name without its own setup: up says so instead of silently running without Telegram.
 echo 'TG_BOT=work' >> .devbox.conf

@@ -203,6 +203,17 @@ tg_behind() {
     || ! cmp -s "$DEVBOX_DIR/telegram/scripts/telegram-patch/opencode.ts" "$HOME/.claude/scripts/telegram-patch/opencode.ts" \
     || ! bash "$HOME/.claude/scripts/tg-patch.sh" check 2>/dev/null
 }
+# A container's private copy of the plugin ($1) gets this checkout's patch when the host's plugin has
+# an earlier one of the same plugin version; another version needs the merge of devbox tg install.
+tg_patch_copy() {
+  local dst="$1" p="$DEVBOX_DIR/telegram/scripts/telegram-patch" v f
+  [ -f "$dst/chat-core.ts" ] && tg_behind || return 0
+  v="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["plugins"]["telegram@claude-plugins-official"][0]["version"])' \
+    "$HOME/.claude/plugins/installed_plugins.json")" || return 0
+  [ "$v" = "$(cat "$p/base.version")" ] || return 0
+  cp "$p/ours.ts" "$dst/server.ts"
+  for f in chat-core.ts opencode.ts; do cp "$p/$f" "$dst/$f"; done
+}
 
 # First run: everything that needs claude, jq or the network runs in a one-off container with
 # ~/.claude writable (telegram/tg-setup.sh). The bot must have no other poller meanwhile.

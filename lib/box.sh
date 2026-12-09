@@ -112,6 +112,7 @@ claude_mounts() {
       src="$(plugin_path "$id")"; [ -n "$src" ] && [ -d "$src" ] || continue
       dst="$HOME/.devbox/plugins/$NAME/${id%%@*}"
       rm -rf "$dst"; mkdir -p "$(dirname "$dst")"; cp -a "$src" "$dst"
+      [ "$id" != telegram@claude-plugins-official ] || tg_patch_copy "$dst"
       a+=(-v "$dst:$src")
     done
   elif [ "$CLAUDE_HOME" != host ]; then

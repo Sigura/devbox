@@ -37,7 +37,9 @@ error there (say `401 Invalid bearer token`) may be history; `/status` shows wha
 patch to the plugin, builds the image if its files changed, and restarts the daemon, proxy,
 devbox-gh and running containers (Claude continues). `devbox up` and `devbox attach` print
 `behind this checkout (…)` until then; `devbox doctor` shows `plugin not patched` and how many
-commits ago the container was made.
+commits ago the container was made. A container that `devbox up` or `restart` makes gets this
+checkout's Telegram patch in its own copy of the plugin anyway (same plugin version only); the
+host's plugin waits for `devbox upgrade`.
 
 ## Access and VS Code
 
