@@ -316,6 +316,11 @@ has "ssh: terminal attach" "$out" "info terminal from another machine: ssh -t $(
 has "ssh: attach with devbox's path" "$out" " -p 2222 'cd $T/proj && "
 has "tg: channels check" "$out" "claude --channels plugin:telegram@claude-plugins-official"
 has "tg + token: login fails" "$out" "FAIL Claude login: the devbox login token keeps Telegram off"
+echo TG_DAEMON=off >> .devbox.conf
+out="$(PATH="$T/d2:$PATH" STUB_BOX=1 STUB_OWNER="$T/proj" STUB_RUN=true "$DEVBOX" doctor 2>&1 || true)"
+sed -i '/^TG_DAEMON=off$/d' .devbox.conf
+has "TG_DAEMON=off: says so" "$out" "--   Telegram: off (TG_DAEMON=off)"
+eq "TG_DAEMON=off: no bot checks" "$(grep -cE 'paired chat|plugin not patched|daemon container|channels plugin:telegram' <<<"$out" || true)" 0
 has "gpus: CUDA numbering" "$out" "info GPUS=\"device=1\": host GPU 1 = cuda:0 in the containers"
 has "gpu load" "$out" "info GPU 1: NVIDIA RTX A6000, 20000 / 49140 MiB used, 87% busy; devbox: proj"
 eq "gpu 0: no devbox user" "$(grep -c 'GPU 0:.*devbox:' <<<"$out" || true)" 0

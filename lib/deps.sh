@@ -76,11 +76,12 @@ deps_ls() {
     [ ! -f "$TG_POLISH_HOME/environment.yml" ] || cmp -s "$DEVBOX_DIR/telegram/scripts/polish/environment.yml" "$TG_POLISH_HOME/environment.yml" \
       || d_note "voice and /po engine: its env was made from an older environment.yml: rm -rf $TG_POLISH_HOME, then devbox deps install makes it again"
   fi
-  if [ -f "$TG_STATE/.env" ]; then
+  if [ "$TG_DAEMON" = off ]; then d_info "Telegram: off (TG_DAEMON=off)"
+  elif [ -f "$TG_STATE/.env" ]; then
     if [ ! -f "$HOME/.claude/scripts/tg-patch.sh" ]; then d_fail "Telegram: scripts not in ~/.claude: devbox tg setup"
     elif tg_behind; then d_fail "Telegram: the patch or scripts in ~/.claude are behind this checkout: devbox deps install"
     else d_ok "Telegram: plugin patched, scripts and hooks current in ~/.claude"; fi
-  elif [ "$TG_DAEMON" != off ]; then
+  else
     d_info "Telegram: optional, no bot yet: devbox tg setup (asks for the bot's token and pairs your account)"
   fi
   [ "$D_RC" = 0 ] && echo "${D_OK}Everything the settings need is here.${D_OFF}"
@@ -111,7 +112,7 @@ deps_install() {
     echo "devbox: deps: the voice and /po engine's env into $TG_POLISH_HOME (3.4 GB, several minutes)"
     tg_engine_env || die "deps: the engine's env didn't install; devbox deps install tries again"
   fi
-  if [ -f "$TG_STATE/.env" ] && tg_behind; then tg_update; fi
+  if deps_tg_on && tg_behind; then tg_update; fi
   echo
   deps_ls
 }

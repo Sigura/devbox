@@ -47,6 +47,11 @@ has "image not built" "$out" "FAIL image devbox-claude:latest: not built: devbox
 has "voice weights to download" "$out" "FAIL voice weights: whisper-tiny, 1 MB of 1 MB to download into $HOME/.devbox/tg-models: devbox deps install"
 has "engine env missing" "$out" "FAIL voice and /po engine: no env in $HOME/.devbox/tg-polish yet"
 grep -q '^gh ' <<<"$out" && fail "no gh line with GH_PR=off" || ok "no gh line with GH_PR=off"
+echo TG_DAEMON=off >> .devbox.conf
+out="$("$DEVBOX" deps 2>&1)" || true
+has "TG_DAEMON=off: says so" "$out" "info Telegram: off (TG_DAEMON=off)"
+grep -qE "voice weights|engine|Telegram: (scripts|the patch|plugin)" <<<"$out" && fail "TG_DAEMON=off: no bot, weights or engine checks" || ok "TG_DAEMON=off: no bot, weights or engine checks"
+sed -i '/^TG_DAEMON=off$/d' .devbox.conf
 
 # Declining apt: nothing is installed, the rest goes on.
 "$DEVBOX" build >/dev/null

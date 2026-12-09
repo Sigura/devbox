@@ -105,6 +105,21 @@ not carry channels: `/login` in the container, then `rm ~/.config/devbox/claude.
 opens, and the plugin types each message into Claude's terminal as a prompt instead
 ([how](telegram/README.md#channels-blocked-typed-prompts)); permission prompts are answered in the terminal.
 
+**Telegram off, everywhere.** In `~/.config/devbox/default.conf` (and no `TG_DAEMON` line in a
+project's `.devbox.conf`, which would win):
+
+```bash
+TG_DAEMON=off    # no Telegram container; Claude and OpenCode start without the channel
+JOB_NOTIFY=off   # jobs message the bot themselves, without the container: this stops that too
+```
+
+Then `devbox tg down` stops the Telegram container, and with it `/po` and voice (`TG_POLISH`,
+`TG_VOICE`), whose engine runs inside it. `devbox restart --all` starts the running sessions again
+without Telegram, and Claude continues. `TG_POLISH` and `TG_VOICE` then do nothing, and `devbox deps`
+no longer fetches their weights; `devbox doctor` and `devbox deps` say `Telegram: off` instead of
+checking the bot. The bot's token and pairing stay in `~/.claude/channels/telegram`: to turn it back on,
+remove the two lines and run `devbox restart --all`.
+
 Something not working, or a new machine? `devbox doctor` checks what a first run needs and says how to fix
 each problem. A wrong answer: `devbox restart --FLAG VALUE` changes it
 ([how](docs/setup-flags.md)), and `devbox init` runs the menus again and applies what changed. Both files
