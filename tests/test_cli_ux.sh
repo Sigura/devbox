@@ -112,6 +112,18 @@ out="$("$DEVBOX" mount "$T/data" 2>&1 || true)"
 has "mount: taken path stays" "$out" "isn't empty inside proj, so it stays there as it is"
 has "mount: then at /mnt/devbox" "$out" "$T/data -> /mnt/devbox/data (ro)"
 eq "mount: nothing bound over it" "$(grep -c "bind /mnt/devbox" "$STUB_LOG")" 0
+# The same folder there already (RO_MOUNTS): /mnt/devbox/data inside is that folder, so rw goes on top.
+cp "$T/bin/nsenter" "$T/nsenter.keep"
+cat > "$T/bin/nsenter" <<EOF
+#!/bin/bash
+echo "nsenter \$1 \$2 \$3" >> "\$STUB_LOG"; shift 4; m=/mnt/devbox/data; exec "\${@/#\$m/$T/data}"
+EOF
+rm -rf "$HOME/.devbox/mounts/proj/data"; : > "$STUB_LOG"
+out="$("$DEVBOX" mount "$T/data" rw 2>&1 || true)"
+has "mount rw over ro: at its own path" "$out" "$T/data -> $T/data (rw)"
+has "mount rw over ro: says so" "$out" "$T/data is mounted inside already: this rw bind goes on top"
+has "mount rw over ro: bound on top" "$(cat "$STUB_LOG")" "mount --bind $T/data $T/data"
+mv "$T/nsenter.keep" "$T/bin/nsenter"
 printf '#!/bin/sh\necho "nsenter: cannot open /proc/4242/ns/mnt" >&2; exit 1\n' > "$T/bin/nsenter"; rm -rf "$HOME/.devbox/mounts/proj/data"
 out="$("$DEVBOX" mount "$T/data" 2>&1)" && ok "mount: failing inside keeps the host bind" || fail "mount: failing inside keeps the host bind"
 has "mount: says the inside step failed" "$out" "binding it at $T/data inside proj failed"
