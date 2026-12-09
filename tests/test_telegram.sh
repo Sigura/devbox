@@ -312,7 +312,7 @@ EOT
 )"
 # OpenCode's question tool (question.asked, shapes of 1.19.5): the questions come with option buttons and
 # the answers go back to /question/ID/reply, a list of labels per question; one answered in the terminal
-# closes its message.
+# closes its message; one handed to the terminal keeps its options in the message.
 cat > "$T/ocq.ts" <<TS
 const calls: string[] = []
 const events = [
@@ -324,6 +324,7 @@ const events = [
   ] } },
   { type: 'question.asked', properties: { id: 'que_2', sessionID: 'ses_a', questions: [{ question: 'Docs?', header: 'Docs', options: [{ label: 'yes', description: '' }] }] } },
   { type: 'question.replied', properties: { sessionID: 'ses_a', requestID: 'que_2', answers: [['yes']] } },
+  { type: 'question.asked', properties: { id: 'que_3', sessionID: 'ses_a', questions: [{ question: 'Add deps?', header: 'Deps', options: [{ label: 'yes', description: 'install' }, { label: 'no', description: '' }] }] } },
 ]
 const stub = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
   const u = new URL(req.url)
@@ -333,6 +334,10 @@ const stub = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
   return Response.json(true)
 } })
 process.env.DEVBOX_OPENCODE_URL = \`http://127.0.0.1:\${stub.port}\`
+// OpenCode waits for the reply as long as it takes: no question gets AskUserQuestion's 25-minute timeout.
+const longTimers: number[] = []
+const setTimeout0 = globalThis.setTimeout
+globalThis.setTimeout = ((f: any, ms?: number, ...rest: any[]) => { if ((ms ?? 0) >= 20 * 60_000) longTimers.push(ms!); return setTimeout0(f, ms, ...rest) }) as any
 const { init, channelSession, startBridge, askButton } = await import('$ROOT/telegram/scripts/telegram-patch/chat-core.ts')
 const ids: string[] = []
 const io = { send: async (c: string, t: string, out?: any) => {
@@ -346,6 +351,8 @@ init(io as any, { name: 'telegram', label: 'Telegram', stateDir: '$T', restartFi
 const sent = () => new Promise(f => setTimeout(f, 300))
 startBridge(channelSession()!.pid, '$T/repo'); await sent()
 askButton(ids[0]!, 'o1'); askButton(ids[0]!, 'o0'); askButton(ids[0]!, 'o1'); askButton(ids[0]!, 'ok'); await sent()
+askButton(ids[2]!, 'term'); await sent()
+console.log('long timers:', longTimers.length)
 console.log(calls.join('\\n'))
 process.exit(0)
 TS
@@ -360,6 +367,11 @@ send 42 ❓ OpenCode asks
 <b>Docs?</b>
 
 1. <b>yes</b> [[{"label":"yes","data":"ask:ID:o0"}],[{"label":"✏️ Other","data":"ask:ID:other"}],[{"label":"🖥 Answer in terminal","data":"ask:ID:term"}]]
+send 42 ❓ OpenCode asks
+<b>Add deps?</b>
+
+1. <b>yes</b> — install
+2. <b>no</b> [[{"label":"yes","data":"ask:ID:o0"}],[{"label":"no","data":"ask:ID:o1"}],[{"label":"✏️ Other","data":"ask:ID:other"}],[{"label":"🖥 Answer in terminal","data":"ask:ID:term"}]]
 edit <b>Docs?</b>
 → yes
 
@@ -392,6 +404,13 @@ edit <b>Python &lt;version&gt;?</b>
 → ruff, mypy
 
 ✅ Answered 
+edit <b>Add deps?</b>
+1. <b>yes</b> — install
+2. <b>no</b>
+→ —
+
+🖥 Handed to the terminal 
+long timers: 0
 POST /question/que_1/reply {"answers":[["3.12"],["ruff","mypy"]]}
 EOT
 )"

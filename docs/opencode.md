@@ -220,7 +220,9 @@ With Telegram set up (`devbox tg check`), an OpenCode container gets its topic l
   `/permission/:id/reply`; one given in the terminal marks the message too.
 - Questions: OpenCode's question tool (`question.asked`) comes to the chat like Claude's
   AskUserQuestion, with a button per option, Other for typed text and Submit for multiple choice. The
-  answers go to `/question/:id/reply`; one given in the terminal marks the message too.
+  answers go to `/question/:id/reply`; one given in the terminal marks the message too. Unlike
+  Claude's (25 minutes, the hook's limit), the buttons stay until the question is answered: OpenCode
+  waits for it as long as it takes. One handed to the terminal keeps its options in the message.
 - Missing: the context % in the summary and the context warning (`/context` has it).
 - When the TUI exits, Enter in its window starts it again on the port (`--continue`). Only that one
   gets `DEVBOX_OPENCODE_URL`.

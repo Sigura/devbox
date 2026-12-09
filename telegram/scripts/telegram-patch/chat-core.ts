@@ -459,11 +459,14 @@ function askText(a: Ask): string {
   }
   const q = a.questions[a.step]!
   const head = a.questions.length > 1 ? `❓ Question ${a.step + 1}/${a.questions.length}` : `❓ ${a.request ? 'OpenCode' : 'Claude'} asks`
-  const options = q.options
+  const hint = a.awaitingText ? '\n\n✏️ Send your answer as a message.' : q.multiSelect ? '\n\nPick any, then Submit.' : ''
+  return `${head}\n<b>${escapeHtml(q.question)}</b>\n\n${optionLines(q)}${hint}`
+}
+
+function optionLines(q: AskQuestion): string {
+  return q.options
     .map((o, i) => `${i + 1}. <b>${escapeHtml(o.label)}</b>${o.description ? ` — ${escapeHtml(o.description)}` : ''}`)
     .join('\n')
-  const hint = a.awaitingText ? '\n\n✏️ Send your answer as a message.' : q.multiSelect ? '\n\nPick any, then Submit.' : ''
-  return `${head}\n<b>${escapeHtml(q.question)}</b>\n\n${options}${hint}`
 }
 
 function askButtons(a: Ask): Button[][] {
@@ -506,7 +509,9 @@ function showAskOutcome(a: Ask): void {
   if (a.msgId == null || a.outcome == null) return
   const summary = a.tool === 'ExitPlanMode'
     ? '📋 <b>Plan</b>'
-    : a.questions.map((q, i) => `<b>${escapeHtml(q.question)}</b>\n→ ${escapeHtml(a.answers[i] ?? '—')}`).join('\n\n')
+    : a.questions.map((q, i) => a.answers[i] != null
+      ? `<b>${escapeHtml(q.question)}</b>\n→ ${escapeHtml(a.answers[i]!)}`
+      : `<b>${escapeHtml(q.question)}</b>\n${q.options.length ? `${optionLines(q)}\n` : ''}→ —`).join('\n\n')
   void io.edit(a.chat_id, a.msgId, `${summary}\n\n${a.outcome}`, { html: true }).catch(() => {})
 }
 
@@ -662,8 +667,9 @@ function onPermissionButton(p: Permission, action: string): void {
   })
 }
 
-// OpenCode's question tool: the same message as AskUserQuestion's. "Answer in terminal" and the
-// timeout leave the question to its TUI, where an answer closes the message here (QuestionReplied).
+// OpenCode's question tool: the same message as AskUserQuestion's, without its timeout: OpenCode
+// takes the reply whenever it comes, so the buttons stay until it is answered here or in its TUI,
+// where an answer closes the message (QuestionReplied). "Answer in terminal" leaves it to the TUI.
 // A request stays known until OpenCode says it was answered: the catch-up after a reconnect lists it
 // again while it waits, also once handed to the terminal.
 const questionsSeen = new Set<string>()
@@ -688,7 +694,6 @@ function onQuestionAsked(d: HookEvent): void {
     },
   }
   asks.set(a.id, a)
-  a.timer = setTimeout(() => finishAsk(a, '⌛ No answer, left to the terminal', undefined), ASK_TIMEOUT_MS)
   io.send(chat, askText(a), { html: true, buttons: askButtons(a) }).then(
     id => {
       a.msgId = id
