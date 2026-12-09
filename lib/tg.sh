@@ -345,8 +345,9 @@ tg_check() {
   if tg_running; then d_ok "daemon container $TG_NAME running"
     # 409s in the daemon's first minute or two are the previous daemon's getUpdates still open at
     # Telegram; past 2 minutes, recent ones mean a second reader of the same bot.
-    local up c409
-    up=$(( $(date +%s) - $(date -d "$(docker inspect -f '{{.State.StartedAt}}' "$TG_NAME" 2>/dev/null)" +%s 2>/dev/null || date +%s) ))
+    local up c409 started
+    started="$(date -d "$(docker inspect -f '{{.State.StartedAt}}' "$TG_NAME" 2>/dev/null)" +%s 2>/dev/null || date +%s)"
+    up=$(( $(date +%s) - started ))
     c409="$(docker logs --since 5m "$TG_NAME" 2>&1 | grep -c 'getUpdates 409' || true)"
     [ "$up" -le 120 ] || [ "${c409:-0}" = 0 ] \
       || d_note "$c409 getUpdates 409s in the last 5 min, daemon up $((up / 60)) min: another program reads this bot (a host Claude with --channels, another machine, another TG_BOT's daemon): docs/faq.md: getUpdates 409"
