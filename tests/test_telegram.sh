@@ -763,6 +763,30 @@ eq "numeric chat_id (OpenCode's models): passes the allowlist" "$(bun "$T/numeri
 } > "$T/projects.ts"
 eq "devbox-projects closes without a reply: an error" "$(bun "$T/projects.ts" "$T/projects.sock" 2>&1)" \
   "devbox-projects closed the connection without a reply: devbox tg up restarts it"
+# A second getUpdates poller (409s, each side now and then): at 4 within 5 minutes a daemon up less than
+# 10 minutes stops reading; one up longer warns once and says when they stopped; a restart's leftover
+# poll and 409s spread out don't count.
+{ sed -n '/^class Conflicts/,/^const MACHINE/p' "$ROOT/telegram/scripts/tg-daemon.ts" | sed '$d'
+  cat <<'TS'
+const s = 1000, out: string[] = []
+const run = (name: string, steps: [string, number][]) => {
+  const c = new Conflicts(0)
+  out.push(`${name}: ${steps.map(([k, t]) => (k === '409' ? c.conflict(t * s) : c.ok(t * s)) ?? '-').join(' ')}`)
+}
+run('newcomer', [['ok', 0], ['409', 30], ['ok', 31], ['409', 75], ['409', 120], ['409', 165]])
+run('restart', [['409', 0], ['409', 15], ['ok', 30]])
+run('first', [['ok', 3600], ['409', 3630], ['409', 3675], ['409', 3720], ['409', 3765], ['409', 3810], ['ok', 3900], ['ok', 4110]])
+run('spread out', [['409', 3600], ['409', 3800], ['409', 4000], ['409', 4200]])
+console.log(out.join('\n'))
+TS
+} > "$T/conflicts.ts"
+eq "409s: the newer daemon stops reading, the first warns once and says when it cleared" "$(bun "$T/conflicts.ts" 2>&1)" "$(cat <<'EOT'
+newcomer: - - - - - stop
+restart: - - -
+first: - - - - warn - - clear
+spread out: - - - -
+EOT
+)"
 # Topics off: no refusal. Each session start posts a note to the plain chat, which goes to the
 # session started last; when it ends, the chat goes back to the previous one. Fake Bot API.
 F="$T/fake"; mkdir -p "$F"; export TELEGRAM_STATE_DIR="$T/plain"; mkdir -p "$TELEGRAM_STATE_DIR"

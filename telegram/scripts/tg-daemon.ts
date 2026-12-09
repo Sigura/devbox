@@ -11,7 +11,7 @@
 //   daemon → session  {type: 'topic', name, threads: {chat_id: thread_id}} (empty threads: topics off) | {type: 'update', update} | {type: 'error', message}
 import { createServer, connect, type Socket } from 'net'
 import { readFileSync, writeFileSync, rmSync, renameSync, linkSync } from 'fs'
-import { homedir } from 'os'
+import { homedir, hostname } from 'os'
 import { join, basename } from 'path'
 
 const STATE_DIR = process.env.TELEGRAM_STATE_DIR
@@ -393,8 +393,12 @@ async function route(u: Update): Promise<void> {
 }
 
 let idleTimer: ReturnType<typeof setTimeout> | undefined
+// A daemon that stopped reading for another one stays until restarted: devbox would start it again
+// after an idle exit, and it would meet the other one and say so again.
+let stoppedReading = false
 function armIdle(): void {
   clearTimeout(idleTimer)
+  if (stoppedReading) return
   idleTimer = setTimeout(() => {
     log('no sessions, exiting')
     shutdown()
@@ -460,12 +464,58 @@ rmSync(SOCKET, { force: true })
 server.listen(SOCKET, () => log(`listening on ${SOCKET}`))
 armIdle()
 
+// Telegram allows one getUpdates poller per bot. A second one (usually devbox or a Claude with
+// --channels on another machine with this bot) ends the other's open poll, so both see 409s now and
+// then and each gets some of the messages. When 409s keep coming, the daemon that started recently
+// stops polling for good, so the one that was there first keeps the bot; that one warns, and says
+// when they stopped. A poll after stopping would take messages again, so it stays off until restarted.
+class Conflicts {
+  static WINDOW_MS = 5 * 60_000
+  // A previous daemon's last poll, still open after a restart, makes one or two.
+  static COUNT = 4
+  static NEW_MS = 10 * 60_000
+  private seen: number[] = []
+  private warned = false
+  constructor(private readonly started: number) {}
+
+  conflict(now: number): 'stop' | 'warn' | undefined {
+    this.seen = [...this.seen.filter(t => now - t < Conflicts.WINDOW_MS), now]
+    if (this.seen.length < Conflicts.COUNT) return
+    if (now - this.started < Conflicts.NEW_MS) return 'stop'
+    if (this.warned) return
+    this.warned = true
+    return 'warn'
+  }
+
+  ok(now: number): 'clear' | undefined {
+    if (!this.warned || now - this.seen.at(-1)! < Conflicts.WINDOW_MS) return
+    this.warned = false
+    this.seen = []
+    return 'clear'
+  }
+}
+
+const MACHINE = process.env.DEVBOX_HOST || hostname()
+const CONFLICT_NOTES = {
+  stop: `⚠️ Another program already reads this bot's messages (Telegram 409), so the daemon on ${MACHINE} stopped reading them: sessions there get no messages. Usually devbox or a Claude with --channels on another machine with this bot. Stop that one, then devbox tg restart on ${MACHINE}; or give one machine its own bot (TG_BOT).`,
+  warn: `⚠️ Another program also reads this bot's messages (Telegram 409), so some of yours go to it: they get lost, or answered "This topic has no session". Usually devbox or a Claude with --channels on another machine with this bot. Stop it there (devbox tg down), or give one machine its own bot (TG_BOT).`,
+  clear: `✅ No other program has read this bot's messages for 5 minutes: ${MACHINE} reads them alone again.`,
+}
+
+function notifyAll(text: string): void {
+  log(text)
+  for (const chat of allowedChats()) void api('sendMessage', { chat_id: chat, text }).catch(err => log(`notice to ${chat} failed: ${err}`))
+}
+
 await me
 let offset = 0
+const conflicts = new Conflicts(Date.now())
 for (let attempt = 0; !shuttingDown;) {
   try {
     const updates = await api<Update[]>('getUpdates', { offset, timeout: 30, allowed_updates: ['message', 'edited_message', 'callback_query'] })
     attempt = 0
+    const note = conflicts.ok(Date.now())
+    if (note) notifyAll(CONFLICT_NOTES[note])
     for (const u of updates) {
       offset = u.update_id + 1
       await route(u).catch(err => log(`update ${u.update_id} failed: ${err}`))
@@ -473,7 +523,20 @@ for (let attempt = 0; !shuttingDown;) {
   } catch (err) {
     attempt++
     const conflict = err instanceof ApiError && err.code === 409
-    log(conflict ? 'getUpdates 409: another poller holds the token (an old unpatched server.ts?)' : `getUpdates failed: ${err}`)
-    await new Promise(r => setTimeout(r, Math.min(1000 * attempt, 15_000)))
+    if (!conflict) {
+      log(`getUpdates failed: ${err}`)
+      await new Promise(r => setTimeout(r, Math.min(1000 * attempt, 15_000)))
+      continue
+    }
+    log('getUpdates 409: another poller holds the token')
+    const note = conflicts.conflict(Date.now())
+    if (note) notifyAll(CONFLICT_NOTES[note])
+    // The sockets stay up: sessions keep running, and a restart here picks the bot up again.
+    if (note === 'stop') {
+      stoppedReading = true
+      clearTimeout(idleTimer)
+      break
+    }
+    await new Promise(r => setTimeout(r, 15_000))
   }
 }

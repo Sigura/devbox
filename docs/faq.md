@@ -167,6 +167,10 @@ and it clears by itself. Lasting 409s mean a second reader (`devbox tg check` an
 devbox, another machine with the same bot, a `devbox-tg-*` for another `TG_BOT`. To be sure, stop
 the daemon (`docker stop devbox-tg`), wait 40 s, and call `getUpdates` yourself: a 409 then is
 someone else (the token shows up in `ps` for that second; don't do it on a shared machine).
+The daemon says so in the bot's chat too: at 4 409s within 5 minutes, one up less than 10 minutes
+(e.g. devbox just started on a second laptop with the same bot) stops reading for good and says its
+sessions get no messages until `devbox tg restart` there; one up longer warns once, and says when
+the 409s stopped.
 
 *`another daemon is running`, over and over.* A daemon killed in its container left `daemon.pid`,
 and the next one, in a fresh container with pids from 1, got the same pid and took itself for a

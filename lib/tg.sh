@@ -127,7 +127,7 @@ tg_up() {
     --label devbox.tg=1 --label devbox.tg.state="$TG_STATE" --label devbox.tg.polish="$models" --label devbox.tg.voice="$TG_VOICE"
     --security-opt no-new-privileges --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add CHOWN --cap-add KILL
     -e HOME="$HOME" -e DEVBOX_USER="$(id -un)" -e DEVBOX_UID="$(id -u)" -e DEVBOX_GID="$(id -g)"
-    -e TELEGRAM_STATE_DIR="$TG_STATE"
+    -e TELEGRAM_STATE_DIR="$TG_STATE" -e DEVBOX_HOST="$(hostname)"
     -v "$TG_STATE:$TG_STATE" -v "$HOME/.claude/scripts:$HOME/.claude/scripts:ro"
     --label devbox.tg.cache="$PACKAGE_CACHE"
     --label devbox.tg.admin="$TG_ADMIN" --label devbox.tg.projects=1 -e TG_ADMIN="$TG_ADMIN"
