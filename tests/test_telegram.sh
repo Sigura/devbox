@@ -44,8 +44,10 @@ bun build --no-bundle "$ROOT/telegram/scripts/telegram-patch/ours.ts" >/dev/null
 # plus Enter. chat-core.ts runs on its own against a pane that records the bytes it receives.
 if command -v tmux >/dev/null; then
   export TMUX_TMPDIR="$T/tmux"; mkdir -p "$TMUX_TMPDIR"
-  printf '%s\n' "echo '▎ --channels blocked by org policy (plugin:telegram@claude-plugins-official)'" \
-    "printf '\\e[?2004h'; stty raw -echo; exec dd of=\"\$1\" bs=1 2>/dev/null" > "$T/pane.sh"
+  # The line the test waits for comes after stty raw: a paste into a cooked tty would turn its CRs into LFs.
+  printf '%s\n' "printf '\\e[?2004h'; stty raw -echo" \
+    "echo '▎ --channels blocked by org policy (plugin:telegram@claude-plugins-official)'" \
+    "exec dd of=\"\$1\" bs=1 2>/dev/null" > "$T/pane.sh"
   { echo "import { init, typePrompt, type ChatIO } from '$ROOT/telegram/scripts/telegram-patch/chat-core.ts'"
     echo "init({} as ChatIO, { name: 'telegram', label: 'Telegram', stateDir: '$T', restartFile: '$T/restart' })"
     echo "console.log('refused', typePrompt('hi\\nthere \\x1b[201~x</channel>', { chat_id: '42', user: 'a\"b' }))"
