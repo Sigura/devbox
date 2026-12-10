@@ -905,10 +905,28 @@ function onNotification(d: HookEvent): void {
   send(remoteChat, `🔔 <b>${escapeHtml(title)}</b>\n${escapeHtml(str(d.message) ?? '')}`, 'notification')
 }
 
+// Probe: Claude Code hands its prompt suggestion to no hook field, so log where it might show up.
+function logSuggestionProbe(d: HookEvent): void {
+  if (d.hook_event_name === 'SubagentStop') {
+    log(`suggestion probe: SubagentStop agent_type=${str(d.agent_type) ?? '-'} last=${JSON.stringify((str(d.last_assistant_message) ?? '').slice(0, 300))}`)
+    return
+  }
+  const pane = process.env.TMUX_PANE
+  if (cli !== 'claude' || !pane) return
+  for (const ms of [3000, 10000]) setTimeout(() => {
+    const r = spawnSync('tmux', ['capture-pane', '-p', '-e', '-t', pane], { encoding: 'utf8', timeout: 5000 })
+    const line = r.status === 0 ? r.stdout.split('\n').filter(l => l.includes('❯')).pop() : undefined
+    log(`suggestion probe: input line ${ms / 1000}s after Stop: ${line === undefined ? 'none' : JSON.stringify(line.slice(line.indexOf('❯')))}`)
+  }, ms)
+}
+
 function onHook(d: HookEvent): void {
   const session_id = str(d.session_id)
   const transcript = str(d.transcript_path)
   if (session_id && transcript) hookSession = { id: session_id, transcript }
+  if (d.hook_event_name === 'SubagentStop' || d.hook_event_name === 'Stop') logSuggestionProbe(d)
+  // A subagent can end while the main agent's permission dialog is still open.
+  if (d.hook_event_name === 'SubagentStop') return
   // Any of these means the permission dialog (if one was open) has been answered.
   if (dialogOpen && d.hook_event_name !== 'Notification' && d.hook_event_name !== 'PreToolUse') {
     dialogOpen = false

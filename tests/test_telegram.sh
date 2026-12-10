@@ -521,6 +521,25 @@ edit <b>Pick?</b>
 {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","updatedInput":{"questions":[{"question":"Pick?","options":[{"label":"A"},{"label":"B"}],"multiSelect":false},{"question":"Many?","options":[{"label":"x"},{"label":"y"}],"multiSelect":true}],"answers":{"Pick?":"B","Many?":"y, typed"}}}}
 EOT
 )"
+# SubagentStop (the prompt suggestion probe) goes to the log only, never to the chat.
+cat > "$T/sub.ts" <<TS
+import { readFileSync } from 'node:fs'
+import { hostname } from 'node:os'
+const { init, channelSession, startBridge } = await import('$ROOT/telegram/scripts/telegram-patch/chat-core.ts')
+const io = { send: async (c: string, t: string) => { console.log('send', c, t); return t }, edit: async () => {},
+  allowed: () => true, typing: () => {}, isTyping: () => true, sendFile: async () => {} }
+init(io as any, { name: 'telegram', label: 'Telegram', stateDir: '$T', restartFile: '$T/restart' })
+const s = channelSession()!
+startBridge(s.pid, '$T/repo')
+const { port, secret } = JSON.parse(readFileSync(\`$T/bridge-\${hostname()}-\${s.pid}.json\`, 'utf8'))
+await fetch(\`http://127.0.0.1:\${port}/hook\`, { method: 'POST', headers: { 'x-bridge-secret': secret },
+  body: JSON.stringify({ hook_event_name: 'SubagentStop', agent_type: 'prompt_suggestion', last_assistant_message: 'run the tests' }) })
+await new Promise(f => setTimeout(f, 300))
+process.exit(0)
+TS
+out="$(cd "$T" && env -u TMUX_PANE bash -c 'exec -a claude bash -c "bun \"\$1\"; :" sh "$1" --channels plugin:telegram@claude-plugins-official' sh "$T/sub.ts" 2>&1)"
+has "SubagentStop: logged for the suggestion probe" "$out" 'suggestion probe: SubagentStop agent_type=prompt_suggestion last="run the tests"'
+case "$out" in *send*) fail "SubagentStop: nothing to the chat" ;; *) ok "SubagentStop: nothing to the chat" ;; esac
 # /po: code, links and paths reach the model as placeholders and come back as written, list markers
 # stay, an answer that lost a placeholder is refused, and the preview's buttons give the text to send.
 cat > "$T/po.ts" <<TS
