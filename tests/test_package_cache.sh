@@ -132,8 +132,11 @@ has "folder away: counted after up" "$out" "devbox: 1 known issue: devbox doctor
 out="$(echo n | "$DEVBOX" doctor --fix 2>&1 || true)"
 has "doctor --fix: the fix shown" "$out" "fix: mkdir -p $T/away"
 [ ! -e "$T/away" ] && ok "doctor --fix, answered n: nothing done" || fail "doctor --fix, answered n: nothing done"
+nf="$(grep -c '^  FAIL' <<<"$out" || true)" nn="$(grep -c '^  --' <<<"$out" || true)"
+has "doctor --fix, answered n: the FAIL and -- lines counted" "$(tail -1 <<<"$out")" "Still to fix: $nf FAIL line$([ "$nf" = 1 ] || echo s) above; each says what to do, and $nn notes (--)"
 out="$("$DEVBOX" doctor --fix -y 2>&1 </dev/null || true)"
 [ -d "$T/away" ] && ok "doctor --fix -y: the folder made" || fail "doctor --fix -y: the folder made: $out"
+has "doctor --fix -y: the fixed note no longer counted" "$(tail -1 <<<"$out")" "and $((nn - 1)) notes (--)"
 : > "$STUB_LOG"; out="$("$DEVBOX" up </dev/null 2>&1)" || fail "up, folder made: $out"
 eq "folder made: no known issues after up" "$(grep -c 'known issue' <<<"$out" || true)" 0
 rm -r "$T/away"

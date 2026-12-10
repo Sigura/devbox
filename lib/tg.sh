@@ -338,7 +338,7 @@ tg_check() {
     if running && { ux "$NAME" tmux capture-pane -p -t claude -S -3000 2>/dev/null | grep -q -- '--channels blocked by org policy' \
       || ux "$NAME" bash -c 'f="$(ls -1 "$1"/*.jsonl 2>/dev/null | tail -1)"; [ -n "$f" ] && grep -q "Channel notifications skipped" "$f"' \
         sh "$HOME/.cache/claude-cli-nodejs/${PROJECT//[^a-zA-Z0-9]/-}/mcp-logs-plugin-telegram-telegram" 2>/dev/null; }; then
-      d_note "channels blocked by your organization's policy for the account in $NAME (Claude: \"--channels blocked by org policy\"): Telegram messages are typed into Claude's terminal as prompts instead, and permission prompts are answered there (devbox attach). For channels proper, an Owner of the account's claude.ai organization enables Organization settings → Claude Code → Channels (channelsEnabled); /status in devbox attach shows Channels: Configured but not active (blocked by org policy), and the account"
+      d_note "channels blocked by your organization's policy for the account in $NAME (Claude: \"--channels blocked by org policy\"): Telegram messages are typed into Claude's terminal as prompts instead, and permission prompts are answered there (devbox attach). For channels proper, an Owner of the account's claude.ai organization enables Organization settings → Claude Code → Channels (channelsEnabled), then devbox restart (docs/faq.md: Channels blocked by org policy)"
     fi
   esac
   fi

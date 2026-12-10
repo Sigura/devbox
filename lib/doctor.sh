@@ -10,8 +10,10 @@ else
   D_OK="" D_BAD="" D_WARN="" D_DIM="" D_BOLD="" D_OFF=""
 fi
 d_ok()   { echo "  ${D_OK}ok${D_OFF}   $*"; }
-d_fail() { echo "  ${D_BAD}FAIL $*${D_OFF}"; D_RC=1; }
-d_note() { echo "  ${D_WARN}--${D_OFF}   $*"; }
+# D_COUNT, when set, names a file each FAIL and -- line is recorded in: tg_check runs in a subshell.
+D_COUNT=""
+d_fail() { echo "  ${D_BAD}FAIL $*${D_OFF}"; D_RC=1; [ -z "$D_COUNT" ] || echo fail >> "$D_COUNT"; }
+d_note() { echo "  ${D_WARN}--${D_OFF}   $*"; [ -z "$D_COUNT" ] || echo note >> "$D_COUNT"; }
 d_info() { echo "  ${D_DIM}info${D_OFF} $*"; }
 # d_issue fail|note MSG [FIX]: a known issue, and the shell command devbox doctor --fix runs for it (none:
 # only reported). Recorded in the file D_ISSUES names, when set: tg_check runs in a subshell.
@@ -276,24 +278,33 @@ issues_note() {
 
 # devbox doctor --fix [-y]: doctor, then each issue's fix, asked y/N (-y: all); the rest stay as doctor said them.
 doctor_fix() {
-  local rc=0 msg fix n=0 left=0; local -A ran=()
-  D_ISSUES="$(mktemp)"
+  local rc=0 kind msg fix n=0 left=0 fails notes; local -A ran=()
+  D_ISSUES="$(mktemp)" D_COUNT="$(mktemp)"
   doctor || rc=$?
+  fails="$(grep -c fail "$D_COUNT" || true)" notes="$(grep -c note "$D_COUNT" || true)"
+  rm -f "$D_COUNT"; D_COUNT=""
   . "$DEVBOX_DIR/wizard.sh"
   echo
-  while IFS=$'\t' read -r _ msg fix <&3; do
+  # A fix that ran clears every issue it was given for, so each of those lines is taken off its count.
+  while IFS=$'\t' read -r kind msg fix <&3; do
     [ -n "$fix" ] || continue
-    [ -z "${ran[$fix]+x}" ] || continue
-    n=$((n + 1))
-    echo "${D_BOLD}$msg${D_OFF}"; echo "  fix: $fix"
-    if [ "$YES" = 1 ] || w_yn "run it?" N; then
-      ran[$fix]=1
-      if (eval "$fix"); then d_ok "done"; else d_fail "the fix failed (output above)"; left=1; fi
+    if [ -z "${ran[$fix]+x}" ]; then
+      n=$((n + 1))
+      echo "${D_BOLD}$msg${D_OFF}"; echo "  fix: $fix"
+      if [ "$YES" = 1 ] || w_yn "run it?" N; then
+        if (eval "$fix"); then ran[$fix]=ok; d_ok "done"; else ran[$fix]=failed; d_fail "the fix failed (output above)"; left=1; fi
+      else ran[$fix]=no; fi
+    fi
+    if [ "${ran[$fix]}" = ok ]; then
+      if [ "$kind" = fail ]; then fails=$((fails - 1)); else notes=$((notes - 1)); fi
     fi
   done 3< "$D_ISSUES"
   rm -f "$D_ISSUES"; D_ISSUES=""
-  if [ $n = 0 ]; then echo "Nothing here that devbox doctor --fix can fix itself; the lines above say what to do."
-  else echo "The other lines above (FAIL, --) need you: each says what to do. devbox doctor again shows what is left."; fi
+  [ $n -gt 0 ] || [ $((fails + notes)) = 0 ] || echo "Nothing here that devbox doctor --fix can fix itself."
+  local also=""; [ "$notes" = 0 ] || also="$notes note$([ "$notes" = 1 ] || echo s) (--) may be worth a look"
+  if [ "$fails" -gt 0 ]; then echo "${D_BAD}Still to fix: $fails FAIL line$([ "$fails" = 1 ] || echo s) above${D_OFF}; each says what to do${also:+, and $also}. devbox doctor again shows what is left."
+  elif [ -n "$also" ]; then echo "Nothing blocks devbox up. $also: each says what to do."
+  else echo "${D_OK}Nothing left to fix.${D_OFF}"; fi
   # doctor's exit code stands (devbox doctor again tells what the fixes changed); a failed fix makes it 1.
   [ $left = 0 ] || rc=1
   return "$rc"
