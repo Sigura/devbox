@@ -82,6 +82,7 @@ case "$1 ${2:-}" in
   "image inspect") exit 0 ;;
   "network inspect") [[ $* != *Gateway* ]] || { [[ $* == *devbox-net* ]] && echo 172.18.0.1 || echo 172.17.0.1; }; exit 0 ;;
   "inspect "*) exit 1 ;;
+  "ps -a") [[ $* != *devbox.serve=1* ]] || [ -z "${STUB_SERVE:-}" ] || printf '%b\n' "$STUB_SERVE"; exit 0 ;;
 esac
 exit 0
 STUB
@@ -138,6 +139,14 @@ out="$("$DEVBOX" doctor 2>&1 || true)"
 has "doctor: its models" "$out" "model big (local)"
 has "doctor: its folders" "$out" "model provider local: config $CD: agents: review"
 has "doctor: its tools counted, not named" "$out" "model provider local: tools $T/tools: 1 command(s) (devbox llm names them)"
+has "doctor: no service on the port, how to serve it" "$out" "no devbox service publishes port 8085: serve it in the model's project: devbox serve NAME --port 8085 --shared -- CMD"
+has "doctor: and a prompt for Claude there" "$out" "\"Serve the model fast with devbox serve --port 8085 --shared, so that http://llm-local:8085/v1 answers on /health.\""
+srv='%s-serve-%s\t%s\t/m/llm\t%s\t127.0.0.1:%s:%s 172.17.0.1:%s:%s'
+out="$(STUB_SERVE="$(printf "$srv" llm big running big 8080 8080 8080 8080)" "$DEVBOX" doctor 2>&1 || true)"
+has "doctor: a running service, its log" "$out" "service big of /m/llm runs; a model still loading answers once it's up, its log says: cd /m/llm && devbox serve logs big"
+has "doctor: only the one on its port" "$out" "no devbox service publishes port 8085"
+out="$(STUB_SERVE="$(printf "$srv" llm big exited big 8080 8080 8080 8080)" "$DEVBOX" doctor 2>&1 || true)"
+has "doctor: a stopped service, its restart" "$out" "service big of /m/llm is exited: cd /m/llm && devbox serve restart big"
 echo ROLE=none >> .devbox.conf; : > "$STUB_LOG"; "$DEVBOX" serve router --llm local -- true >"$T/serve.out" 2>&1 || fail "serve --llm: $(cat "$T/serve.out")"; svc="$(grep -- '--name proj-serve-router ' "$STUB_LOG")"
 has "serve --llm: the servers' URLs and key paths" "$svc" "-e LLM_SERVER_BIG_URL=http://llm-local:8080/v1 -e LLM_SERVER_BIG_KEY=$K "
 eq "serve --llm: no agent folders" "$(grep -c 'OPENCODE_CONFIG_DIR\|DEVBOX_LLM_TOOLS' <<<"$svc" || true)" 0

@@ -51,6 +51,34 @@ llm_ls() {
   done
 }
 
+# The devbox service of any project that publishes host port $1: "STATE PROJECT SERVICE", STATE being
+# docker's, or finished.
+llm_serve_of() {
+  local name state proj svc ports
+  while IFS=$'\t' read -r name state proj svc ports; do
+    [[ " $ports" == *":$1:"* ]] || continue
+    [ "$state" != running ] || [ ! -e "$proj/.devbox/logs/$name.finished" ] || state=finished
+    echo "$state $proj $svc"; return 0
+  done < <(docker ps -a --filter label=devbox.serve=1 --format \
+    '{{.Names}}	{{.State}}	{{.Label "devbox.project"}}	{{.Label "devbox.serve.name"}}	{{.Label "devbox.serve.ports"}}' 2>/dev/null)
+}
+
+# doctor's FAIL for server $1 at $2 that gave no /health answer, with the next step for the service behind
+# its port: its log while it runs, a restart (doctor --fix) once it stopped, else how to serve it.
+llm_no_answer() {
+  local what="model $1 ($LLM_PROVIDER): no answer from its /health ($2)" port state proj svc
+  port="$(sed -nE 's#^https?://[^/:]+:([0-9]+).*#\1#p' <<<"$2")"
+  [ -n "$port" ] || { port=80; [[ $2 != https:* ]] || port=443; }
+  read -r state proj svc < <(llm_serve_of "$port"; echo)
+  case "$state" in
+    running)    d_fail "$what: service $svc of $proj runs; a model still loading answers once it's up, its log says: cd $proj && devbox serve logs $svc" ;;
+    restarting) d_fail "$what: service $svc of $proj keeps restarting (its command fails); why: cd $proj && devbox serve logs $svc" ;;
+    "")         d_fail "$what: no devbox service publishes port $port: serve it in the model's project: devbox serve NAME --port $port --shared -- CMD; or ask Claude there: \"Serve the model $1 with devbox serve --port $port --shared, so that $2 answers on /health.\"" ;;
+    *)          d_issue fail "$what: service $svc of $proj is $state: cd $proj && devbox serve restart $svc" \
+                  "cd $(printf %q "$proj") && $(printf '%q ' "$SELF") serve restart $(printf %q "$svc")" ;;
+  esac
+}
+
 # doctor's lines: a server that doesn't answer fails the check only for the provider this project uses.
 llm_doctor() {
   local n id url state users cmds
@@ -58,8 +86,7 @@ llm_doctor() {
     users="$(llm_users "$n")"
     while read -r id url state; do
       if [ "$state" = answers ]; then d_ok "model $id ($n): $url answers; used by ${users:-no running container}"
-      elif [ "$n" = "$LLM_PROVIDER" ] && [ "$state" = "no answer" ]; then
-        d_fail "model $id ($n): no answer from its /health ($url): is its server running (devbox serve ls in its project) and published with --shared?"
+      elif [ "$n" = "$LLM_PROVIDER" ] && [ "$state" = "no answer" ]; then llm_no_answer "$id" "$url"
       else d_note "model $id ($n): $url: $state; used by ${users:-no running container}"; fi
     done < <(llm_health "$n")
     while read -r state url; do

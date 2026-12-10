@@ -247,10 +247,15 @@ topics, for the admin only ([telegram/README.md](../telegram/README.md#projects-
 *`devbox doctor`: `model big (local): no answer from its /health (http://llm-local:8080/v1)`.* doctor
 asks each server of the project's provider (`LLM_PROVIDER`) for `/health` from the host, at
 `127.0.0.1` and the URL's port, and got nothing within 3 s. `devbox llm` shows the same for every
-provider of the machine. Then:
-- Is the server running? `devbox serve ls` in the project that owns it; its log
-  (`devbox serve logs NAME`) shows a model still loading, which answers once it's up.
-- Is the port the one in `~/.config/devbox/llm/NAME.conf`? `devbox serve ls` shows the ports.
+provider of the machine. doctor looks for the `devbox serve` service, of any project, that publishes
+the URL's port, and its line ends with the next step:
+- *`service S of P runs`*: its log (`cd P && devbox serve logs S`) shows a model still loading, which
+  answers once it's up, or what went wrong. *`keeps restarting`*: its command fails; the log says why.
+- *`service S of P is exited`* (or `finished`): `cd P && devbox serve restart S`; `devbox doctor --fix`
+  runs it.
+- *`no devbox service publishes port N`*: nothing serves it, or not with `devbox serve`. Serve it in the
+  model's project (`devbox serve NAME --port N --shared -- CMD`), or paste the quoted prompt to Claude
+  there. If something else runs it, is its port the one in `~/.config/devbox/llm/NAME.conf`?
 
 *`devbox doctor`: `model provider local: LLM_TOOLS_DIR … : no such folder, so devbox up stops`.* The
 provider file names a folder (`LLM_CONFIG_DIR`, `LLM_TOOLS_DIR`) that isn't there: make it, or fix or
