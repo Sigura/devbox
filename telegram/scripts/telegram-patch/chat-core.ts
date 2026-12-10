@@ -912,13 +912,16 @@ const SUGGESTION = /❯\u00a0\x1b\[2m(.+?)(?:\x1b\[(?:0|22)?m|$)/
 const INPUT_TYPED = /❯\u00a0\s*\S/
 const SUGGEST_POLL_MS = 2000
 const SUGGEST_WAIT_MS = 30_000
+// A turn can start and end between two polls: the later offer takes over from the earlier one.
+let suggestGen = 0
 
 function offerSuggestion(chat_id: string): void {
   const pane = process.env.TMUX_PANE
   if (cli !== 'claude' || !pane) return
+  const gen = ++suggestGen
   const until = Date.now() + SUGGEST_WAIT_MS
   const poll = () => {
-    if (turn) return
+    if (turn || gen !== suggestGen) return
     const r = spawnSync('tmux', ['capture-pane', '-p', '-e', '-J', '-t', pane], { encoding: 'utf8', timeout: 5000 })
     const line = r.status === 0 ? r.stdout.split('\n').filter(l => l.includes('❯\u00a0')).pop() : undefined
     const m = line ? SUGGESTION.exec(line) : null

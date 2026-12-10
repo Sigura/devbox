@@ -537,8 +537,12 @@ const s = channelSession()!
 startBridge(s.pid, '$T/repo')
 const { port, secret } = JSON.parse(readFileSync(\`$T/bridge-\${hostname()}-\${s.pid}.json\`, 'utf8'))
 const post = (body: object) => fetch(\`http://127.0.0.1:\${port}/hook\`, { method: 'POST', headers: { 'x-bridge-secret': secret }, body: JSON.stringify(body) })
-await post({ hook_event_name: 'UserPromptSubmit', prompt: '<channel source="plugin:telegram:telegram" chat_id="42">\nhi\n</channel>' })
-await post({ hook_event_name: 'Stop' })
+// Two turns, the second one over before the first one's poll: one suggestion.
+for (let i = 0; i < 2; i++) {
+  await post({ hook_event_name: 'UserPromptSubmit', prompt: '<channel source="plugin:telegram:telegram" chat_id="42">\nhi\n</channel>' })
+  await post({ hook_event_name: 'Stop' })
+  await new Promise(f => setTimeout(f, 500))
+}
 await new Promise(f => setTimeout(f, 2600))
 process.exit(0)
 TS
@@ -555,7 +559,8 @@ TS
       *) has "suggestion: offered with ▶ Send and 📋 Copy" "$out" \
            'send 42 💡 open the PR for the doctor fix [[{"label":"▶ Send","data":"po:send:'
          has "suggestion: 📋 Copy holds it" "$out" '{"label":"📋 Copy","data":"","copy":"open the PR for the doctor fix"}]]'
-         has "suggestion: ▶ Send gives it to Claude" "$out" "send gives open the PR for the doctor fix" ;;
+         has "suggestion: ▶ Send gives it to Claude" "$out" "send gives open the PR for the doctor fix"
+         eq "suggestion: two quick turns, sent once" "$(grep -c '💡' <<<"$out" || true)" 1 ;;
     esac
   done
 fi
