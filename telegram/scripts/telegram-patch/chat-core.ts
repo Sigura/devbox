@@ -782,6 +782,7 @@ function onStop(d: HookEvent): void {
     send(t.chat_id, `⚠️ Context is ${usage.pct}% full (${Math.round(usage.tokens / 1000)}k tokens). /restart starts a fresh session.`, 'context warning')
   }
   if (t.queued) startTurn(t.chat_id)
+  else offerSuggestion(t.chat_id)
 }
 
 function onPrompt(d: HookEvent): void {
@@ -905,28 +906,45 @@ function onNotification(d: HookEvent): void {
   send(remoteChat, `🔔 <b>${escapeHtml(title)}</b>\n${escapeHtml(str(d.message) ?? '')}`, 'notification')
 }
 
-// Probe: Claude Code hands its prompt suggestion to no hook field, so log where it might show up.
-function logSuggestionProbe(d: HookEvent): void {
-  if (d.hook_event_name === 'SubagentStop') {
-    log(`suggestion probe: SubagentStop agent_type=${str(d.agent_type) ?? '-'} last=${JSON.stringify((str(d.last_assistant_message) ?? '').slice(0, 300))}`)
-    return
-  }
+// Claude Code shows its next-prompt suggestion on screen only (no hook or transcript has it): dim text
+// after the input box's "❯" and a no-break space; earlier prompts in the scrollback have a plain space.
+const SUGGESTION = /❯\u00a0\x1b\[2m(.+?)(?:\x1b\[(?:0|22)?m|$)/
+const INPUT_TYPED = /❯\u00a0\s*\S/
+const SUGGEST_POLL_MS = 2000
+const SUGGEST_WAIT_MS = 30_000
+
+function offerSuggestion(chat_id: string): void {
   const pane = process.env.TMUX_PANE
   if (cli !== 'claude' || !pane) return
-  for (const ms of [3000, 10000]) setTimeout(() => {
-    const r = spawnSync('tmux', ['capture-pane', '-p', '-e', '-t', pane], { encoding: 'utf8', timeout: 5000 })
-    const line = r.status === 0 ? r.stdout.split('\n').filter(l => l.includes('❯')).pop() : undefined
-    log(`suggestion probe: input line ${ms / 1000}s after Stop: ${line === undefined ? 'none' : JSON.stringify(line.slice(line.indexOf('❯')))}`)
-  }, ms)
+  const until = Date.now() + SUGGEST_WAIT_MS
+  const poll = () => {
+    if (turn) return
+    const r = spawnSync('tmux', ['capture-pane', '-p', '-e', '-J', '-t', pane], { encoding: 'utf8', timeout: 5000 })
+    const line = r.status === 0 ? r.stdout.split('\n').filter(l => l.includes('❯\u00a0')).pop() : undefined
+    const m = line ? SUGGESTION.exec(line) : null
+    const text = m?.[1]!.replace(/\x1b\[[0-9;]*m/g, '').trim()
+    if (text) {
+      const id = randomBytes(4).toString('hex')
+      polished.set(id, { original: text, text })
+      if (polished.size > POLISHED_KEPT) polished.delete(polished.keys().next().value!)
+      void io.send(chat_id, `💡 ${escapeHtml(text)}`, {
+        html: true,
+        silent: true,
+        buttons: [[{ label: '▶ Send', data: `po:send:${id}` }, ...(text.length <= COPY_MAX ? [{ label: '📋 Copy', data: '', copy: text }] : [])]],
+      }).catch(err => log(`suggestion send failed: ${err}`))
+      return
+    }
+    // Text that isn't dim was typed at the terminal: whoever is there has the input box.
+    if (line && INPUT_TYPED.test(line.replace(/\x1b\[[0-9;]*m/g, ''))) return
+    if (Date.now() < until) setTimeout(poll, SUGGEST_POLL_MS)
+  }
+  setTimeout(poll, SUGGEST_POLL_MS)
 }
 
 function onHook(d: HookEvent): void {
   const session_id = str(d.session_id)
   const transcript = str(d.transcript_path)
   if (session_id && transcript) hookSession = { id: session_id, transcript }
-  if (d.hook_event_name === 'SubagentStop' || d.hook_event_name === 'Stop') logSuggestionProbe(d)
-  // A subagent can end while the main agent's permission dialog is still open.
-  if (d.hook_event_name === 'SubagentStop') return
   // Any of these means the permission dialog (if one was open) has been answered.
   if (dialogOpen && d.hook_event_name !== 'Notification' && d.hook_event_name !== 'PreToolUse') {
     dialogOpen = false

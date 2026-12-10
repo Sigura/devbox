@@ -83,17 +83,6 @@
         ]
       }
     ],
-    "SubagentStop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 -B ~/.claude/hooks/telegram_bridge.py",
-            "async": true
-          }
-        ]
-      }
-    ],
     "PreCompact": [
       {
         "hooks": [

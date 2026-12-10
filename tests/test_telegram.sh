@@ -521,25 +521,44 @@ edit <b>Pick?</b>
 {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","updatedInput":{"questions":[{"question":"Pick?","options":[{"label":"A"},{"label":"B"}],"multiSelect":false},{"question":"Many?","options":[{"label":"x"},{"label":"y"}],"multiSelect":true}],"answers":{"Pick?":"B","Many?":"y, typed"}}}}
 EOT
 )"
-# SubagentStop (the prompt suggestion probe) goes to the log only, never to the chat.
-cat > "$T/sub.ts" <<TS
+# Claude's prompt suggestion, read off its input line after a turn from the chat, comes with ▶ Send and
+# 📋 Copy; text typed at the terminal (not dim) is left alone. The input line is as Claude Code draws it.
+if command -v tmux >/dev/null; then
+  export TMUX_TMPDIR="$T/tmux"; mkdir -p "$TMUX_TMPDIR"
+  cat > "$T/sg.ts" <<TS
 import { readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
-const { init, channelSession, startBridge } = await import('$ROOT/telegram/scripts/telegram-patch/chat-core.ts')
-const io = { send: async (c: string, t: string) => { console.log('send', c, t); return t }, edit: async () => {},
-  allowed: () => true, typing: () => {}, isTyping: () => true, sendFile: async () => {} }
+const { init, channelSession, startBridge, polishChoice } = await import('$ROOT/telegram/scripts/telegram-patch/chat-core.ts')
+const io = { send: async (c: string, t: string, out?: any) => {
+  if (t.startsWith('💡')) { console.log('send', c, t, JSON.stringify(out.buttons)); console.log('send gives', polishChoice(/po:send:(\w+)/.exec(JSON.stringify(out.buttons))![1]!, 'send')) }
+  return t }, edit: async () => {}, allowed: () => true, typing: () => {}, isTyping: () => true, sendFile: async () => {} }
 init(io as any, { name: 'telegram', label: 'Telegram', stateDir: '$T', restartFile: '$T/restart' })
 const s = channelSession()!
 startBridge(s.pid, '$T/repo')
 const { port, secret } = JSON.parse(readFileSync(\`$T/bridge-\${hostname()}-\${s.pid}.json\`, 'utf8'))
-await fetch(\`http://127.0.0.1:\${port}/hook\`, { method: 'POST', headers: { 'x-bridge-secret': secret },
-  body: JSON.stringify({ hook_event_name: 'SubagentStop', agent_type: 'prompt_suggestion', last_assistant_message: 'run the tests' }) })
-await new Promise(f => setTimeout(f, 300))
+const post = (body: object) => fetch(\`http://127.0.0.1:\${port}/hook\`, { method: 'POST', headers: { 'x-bridge-secret': secret }, body: JSON.stringify(body) })
+await post({ hook_event_name: 'UserPromptSubmit', prompt: '<channel source="plugin:telegram:telegram" chat_id="42">\nhi\n</channel>' })
+await post({ hook_event_name: 'Stop' })
+await new Promise(f => setTimeout(f, 2600))
 process.exit(0)
 TS
-out="$(cd "$T" && env -u TMUX_PANE bash -c 'exec -a claude bash -c "bun \"\$1\"; :" sh "$1" --channels plugin:telegram@claude-plugins-official' sh "$T/sub.ts" 2>&1)"
-has "SubagentStop: logged for the suggestion probe" "$out" 'suggestion probe: SubagentStop agent_type=prompt_suggestion last="run the tests"'
-case "$out" in *send*) fail "SubagentStop: nothing to the chat" ;; *) ok "SubagentStop: nothing to the chat" ;; esac
+  for input in $'\e[2mopen the PR for the doctor fix\e[0m' 'my own words'; do
+    printf '%s' "$input" > "$T/sg-input"
+    echo "printf '❯ earlier prompt\\n❯\\u00a0%s\\n' \"\$(cat '$T/sg-input')\"; sleep 30" > "$T/sg-pane.sh"
+    tmux -L tgtest new-session -d -s sg -x 200 -y 20 "bash $T/sg-pane.sh"
+    wait_for '[ -n "$(tmux -L tgtest capture-pane -p -t sg 2>/dev/null | grep earlier)" ]' || true
+    out="$(cd "$T" && TMUX="$TMUX_TMPDIR/tmux-$(id -u)/tgtest,0,0" TMUX_PANE="$(tmux -L tgtest list-panes -t sg -F '#{pane_id}')" \
+      bash -c 'exec -a claude bash -c "bun \"\$1\"; :" sh "$1" --channels plugin:telegram@claude-plugins-official' sh "$T/sg.ts" 2>&1)"
+    tmux -L tgtest kill-session -t sg 2>/dev/null || true
+    case "$input" in
+      my*) eq "suggestion: typed text at the terminal isn't offered" "$(grep -c '💡' <<<"$out" || true)" 0 ;;
+      *) has "suggestion: offered with ▶ Send and 📋 Copy" "$out" \
+           'send 42 💡 open the PR for the doctor fix [[{"label":"▶ Send","data":"po:send:'
+         has "suggestion: 📋 Copy holds it" "$out" '{"label":"📋 Copy","data":"","copy":"open the PR for the doctor fix"}]]'
+         has "suggestion: ▶ Send gives it to Claude" "$out" "send gives open the PR for the doctor fix" ;;
+    esac
+  done
+fi
 # /po: code, links and paths reach the model as placeholders and come back as written, list markers
 # stay, an answer that lost a placeholder is refused, and the preview's buttons give the text to send.
 cat > "$T/po.ts" <<TS
