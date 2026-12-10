@@ -36,10 +36,11 @@ case "$1 ${2:-}" in
       *State.Running*)  echo "${STUB_RUN:-false}" ;;
       *'{{if eq .State.Status "exited"}}{{.State.ExitCode}}{{end}}'*) [ "${STUB_RUN:-}" = true ] || echo "${STUB_EXIT:-0}" ;;
       *State.Status*)   [ "${STUB_RUN:-}" = true ] && echo running || echo "exited(0)" ;;
-      *DeviceRequests*) echo "0:1 " ;;
+      *DeviceRequests*) echo "${STUB_DEVREQ:-0:1 }" ;;
     esac ;;
   "logs "*)  case "$last" in devbox-tg) printf '%b' "${STUB_TG_LOGS:-}" ;; proj) printf '%b' "${STUB_BOX_LOGS:-}" ;; esac ;;
-  "ps "*)    [ -z "${STUB_RUN:-}" ] || case "$*" in *devbox=1*) echo proj ;; esac ;;
+  "ps "*)    [ -z "${STUB_RUN:-}" ] || case "$*" in *devbox=1*) echo proj ;; esac
+             [ "$2" != -a ] || printf '%s\n' ${STUB_STOPPED:-} ;;
   "stats "*) echo "proj: CPU 12.5%, memory 1GiB / 16GiB (6.25%), 40 processes" ;;
   "exec -u")  case "$*" in *" proj tmux capture-pane"*) printf '%b' "${STUB_PANE:-}" ;;
                 *" proj bash -c "*"Channel notifications skipped"*) [ -n "${STUB_SKIPPED:-}" ] || exit 1 ;; *) exit 1 ;; esac ;;
@@ -324,7 +325,19 @@ eq "TG_DAEMON=off: no bot checks" "$(grep -cE 'paired chat|plugin not patched|da
 has "gpus: CUDA numbering" "$out" "info GPUS=\"device=1\": host GPU 1 = cuda:0 in the containers"
 has "gpu load" "$out" "info GPU 1: NVIDIA RTX A6000, 20000 / 49140 MiB used, 87% busy; devbox: proj"
 eq "gpu 0: no devbox user" "$(grep -c 'GPU 0:.*devbox:' <<<"$out" || true)" 0
-has "inside: matched by UUID" "$out" "info in proj: cuda:0 = host GPU 1"
+has "inside: as GPUS says" "$out" "ok   GPUs: proj sees the ones GPUS gives (nvidia-smi in it)"
+eq "inside: no cuda list repeating GPUS" "$(grep -c 'info in proj: cuda:' <<<"$out" || true)" 0
+eq "one GPU used: no every-GPU line" "$(grep -c 'devbox on every GPU' <<<"$out" || true)" 0
+cp .devbox.conf "$T/conf.keep"; echo GPUS=all >> .devbox.conf
+out="$(PATH="$T/d2:$PATH" STUB_DEVREQ="-1: " STUB_STOPPED="old-a old-b" STUB_PANE="$blocked" STUB_BOX=1 STUB_OWNER="$T/proj" STUB_RUN=true "$DEVBOX" doctor 2>&1 || true)"
+cp "$T/conf.keep" .devbox.conf
+has "inside: matched by UUID, not as GPUS says" "$out" "info in proj: cuda:0 = host GPU 1"
+has "every GPU: the containers once" "$out" "info devbox on every GPU: proj"
+eq "every GPU: not on each GPU line" "$(grep -c 'GPU [01]:.*devbox:' <<<"$out" || true)" 0
+has "containers: stopped ones counted" "$out" "info containers: 1 running, 2 stopped (this project in bold); devbox ls lists the stopped ones"
+eq "containers: stopped ones not listed" "$(grep -c 'old-a' <<<"$out" || true)" 0
+has "channels blocked: noted in doctor" "$out" "channels blocked by your organization's policy"
+eq "channels blocked: no hint to try --channels" "$(grep -c 'claude --channels plugin:telegram' <<<"$out" || true)" 0
 eq "cgroupfs: no daemon-reload note" "$(grep -c 'daemon-reload' <<<"$out" || true)" 0
 # Docker's systemd cgroup driver: a systemctl daemon-reload takes running containers' GPUs away
 # (NVIDIA Container Toolkit troubleshooting); nvidia-smi then says "Failed to initialize NVML: Unknown Error".

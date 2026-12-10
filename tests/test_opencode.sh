@@ -137,6 +137,7 @@ has "llm: the tools" "$out" "tools $T/tools: ask-big"
 out="$("$DEVBOX" doctor 2>&1 || true)"
 has "doctor: its models" "$out" "model big (local)"
 has "doctor: its folders" "$out" "model provider local: config $CD: agents: review"
+has "doctor: its tools counted, not named" "$out" "model provider local: tools $T/tools: 1 command(s) (devbox llm names them)"
 echo ROLE=none >> .devbox.conf; : > "$STUB_LOG"; "$DEVBOX" serve router --llm local -- true >"$T/serve.out" 2>&1 || fail "serve --llm: $(cat "$T/serve.out")"; svc="$(grep -- '--name proj-serve-router ' "$STUB_LOG")"
 has "serve --llm: the servers' URLs and key paths" "$svc" "-e LLM_SERVER_BIG_URL=http://llm-local:8080/v1 -e LLM_SERVER_BIG_KEY=$K "
 eq "serve --llm: no agent folders" "$(grep -c 'OPENCODE_CONFIG_DIR\|DEVBOX_LLM_TOOLS' <<<"$svc" || true)" 0

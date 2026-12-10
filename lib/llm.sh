@@ -53,7 +53,7 @@ llm_ls() {
 
 # doctor's lines: a server that doesn't answer fails the check only for the provider this project uses.
 llm_doctor() {
-  local n id url state users
+  local n id url state users cmds
   for n in $(llm_names); do
     users="$(llm_users "$n")"
     while read -r id url state; do
@@ -63,7 +63,10 @@ llm_doctor() {
       else d_note "model $id ($n): $url: $state; used by ${users:-no running container}"; fi
     done < <(llm_health "$n")
     while read -r state url; do
-      if [ "$state" = ok ]; then d_ok "model provider $n: $url"
+      if [ "$state" = ok ] && [[ $url == "tools "* ]]; then
+        if [ "${url#*: }" = none ]; then cmds=0; else cmds="$(wc -w <<<"${url#*: }")"; fi
+        d_ok "model provider $n: ${url%%: *}: $cmds command(s) (devbox llm names them)"
+      elif [ "$state" = ok ]; then d_ok "model provider $n: $url"
       elif [ "$n" = "$LLM_PROVIDER" ]; then d_fail "model provider $n: $url, so devbox up stops: make it or fix the path in $LLM_DIR/$n.conf"
       else d_note "model provider $n: $url"; fi
     done < <(llm_folders "$n")

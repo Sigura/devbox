@@ -99,6 +99,21 @@ gpus_meaning() {
        echo "$out in the containers (they see only these; CUDA_VISIBLE_DEVICES isn't set)" ;;
   esac
 }
+# What gpus_meaning promises, in d_gpus's "cuda:N = host GPU M" form; $1: nvidia-smi's GPU lines
+# (index, ..., uuid), to number GPUS given by UUID.
+gpus_expected() {
+  local ids i n=0 out=""
+  case "$GPUS" in
+    all) ids="$(awk -F', *' '{printf "%s ", $1}' <<<"$1")" ;;
+    +([0-9])) ids="$(seq -s ' ' 0 $((GPUS - 1)))" ;;
+    *) ids="${GPUS//\"/}"; ids="${ids#device=}"; ids="${ids//,/ }" ;;
+  esac
+  for i in $ids; do
+    [[ $i == +([0-9]) ]] || i="$(awk -F', *' -v u="$i" '$6 == u {print $1}' <<<"$1")"
+    out+="${out:+, }cuda:$n = host GPU $i"; n=$((n + 1))
+  done
+  echo "$out"
+}
 # Each GPU's load, which devbox containers have it, and for a running project container the GPUs
 # it actually sees, matched to the host's by UUID.
 d_gpus() {
@@ -127,16 +142,24 @@ d_gpus() {
       [ -n "${reqs// /}" ] && uses+="$c=$reqs"$'\n'
     done
   fi
+  local lines=() users=() same=1
   while IFS=, read -r i name used total util uuid; do
     i="${i// /}" uuid="${uuid// /}"
     [[ $i == +([0-9]) ]] || continue
-    line="GPU $i:${name}, ${used// /} / ${total// /} MiB used, ${util// /}% busy"
+    lines+=("GPU $i:${name}, ${used// /} / ${total// /} MiB used, ${util// /}% busy")
     c="$(awk -v i="$i" -v u="$uuid" '{split($0, kv, "="); n = split(kv[2], r, " "); for (k = 1; k <= n; k++) {
            split(r[k], cd, ":"); m = split(cd[2], d, ",")
            if (cd[1] == "-1") hit = 1; else for (j = 1; j <= m; j++) if (d[j] == i || d[j] == u) hit = 1 }
          if (hit) printf "%s%s", (o++ ? ", " : ""), kv[1]; hit = 0}' <<<"$uses")"
-    d_info "$line${c:+; devbox: $c}"
+    [ "$c" = "${users[0]-$c}" ] || same=0
+    users+=("$c")
   done <<<"$q"
+  if [ ${#lines[@]} -gt 1 ] && [ $same = 1 ] && [ -n "${users[0]}" ]; then
+    for line in "${lines[@]}"; do d_info "$line"; done
+    d_info "devbox on every GPU: ${users[0]}"
+  else
+    for i in "${!lines[@]}"; do d_info "${lines[i]}${users[i]:+; devbox: ${users[i]}}"; done
+  fi
   [ "${1:-1}" = 1 ] && [ -n "$NAME" ] && running || return 0
   inside="$(docker exec "$NAME" nvidia-smi --query-gpu=index,uuid --format=csv,noheader 2>&1)" || {
     if [[ $inside == *"Failed to initialize NVML"* ]] && [ $nocg = 1 ]; then
@@ -151,7 +174,8 @@ d_gpus() {
     line+="${line:+, }cuda:${i// /} = host GPU $(awk -F', *' -v u="$uuid" '$6 == u {print $1}' <<<"$q")"
   done <<<"$inside"
   c="$(docker exec "$NAME" printenv CUDA_VISIBLE_DEVICES 2>/dev/null || true)"
-  d_info "in $NAME: $line${c:+ (CUDA_VISIBLE_DEVICES=$c)}"
+  if [ -z "$c" ] && [ "$line" = "$(gpus_expected "$q")" ]; then d_ok "GPUs: $NAME sees the ones GPUS gives (nvidia-smi in it)"
+  else d_info "in $NAME: $line${c:+ (CUDA_VISIBLE_DEVICES=$c)}"; fi
 }
 
 # The project's running containers: CPU and memory now, ports, how to attach an editor, jobs.
@@ -203,7 +227,7 @@ image_by_date() {
   else d_ok "image $IMAGE built after the last change to its files"; fi
 }
 
-# Every devbox container, running or stopped; this project's in bold on a terminal.
+# Every running devbox container and this project's, in bold on a terminal; other stopped ones only counted.
 d_containers() {
   local c st proj b="$D_BOLD" r="$D_OFF" up=0 down=0 lines=""
   for c in $(every_container); do
@@ -212,12 +236,12 @@ d_containers() {
     if [ "$st" = running ]; then up=$((up + 1)); else down=$((down + 1)); fi
     if [ -n "$proj" ] && [ "$proj" = "$PROJECT" ]; then
       lines+="$(printf '         %s%-11s %-32s %s%s' "$b" "$st" "$c" "${proj/#$HOME/\~}" "$r")"$'\n'
-    else
+    elif [ "$st" = running ]; then
       lines+="$(printf '         %-11s %-32s %s' "$st" "$c" "${proj/#$HOME/\~}")"$'\n'
     fi
   done
   if [ $((up + down)) = 0 ]; then d_info "containers: none yet"; return 0; fi
-  d_info "containers: $up running, $down stopped${NAME:+ (this project in ${b}bold${r})}"
+  d_info "containers: $up running, $down stopped${NAME:+ (this project in ${b}bold${r})}$([ $down = 0 ] || echo "; devbox ls lists the stopped ones")"
   printf '%s' "$lines"
 }
 
@@ -409,9 +433,11 @@ doctor() {
   llm_doctor
   if [ "$TG_DAEMON" = off ]; then d_note "Telegram: off (TG_DAEMON=off)"
   elif [ -f "$TG_STATE/.env" ] || [ -n "$TG_BOT" ]; then
-    tg_check | sed 's/^/  /' || D_RC=1
-    # Telegram rides on claude --channels, which Claude Code can refuse for the account.
-    if [ "$AGENT" != opencode ]; then
+    local tgout; tgout="$(tg_check)" || D_RC=1
+    sed 's/^/  /' <<<"$tgout"
+    # Telegram rides on claude --channels, which Claude Code can refuse for the account; once
+    # tg_check has seen it refused, its note says what to do.
+    if [ "$AGENT" != opencode ] && [[ $tgout != *"channels blocked by your organization's policy"* ]]; then
       d_info "Telegram: if Claude says \"Channels are not currently available\", try on the host: claude --channels plugin:telegram@claude-plugins-official."
       d_info "  Refused there too: a claude.ai Team/Enterprise Owner enables Organization settings → Claude Code → Channels."
     fi
