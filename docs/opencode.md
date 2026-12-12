@@ -131,7 +131,7 @@ LLM_TOOLS_DIR=~/llm/tools       # optional: commands on PATH in these containers
 | `devbox llm use NAME` | restarts the container with OpenCode on the provider's models, until the container is made again |
 | `devbox llm use --keep NAME` | also saves `LLM_PROVIDER=NAME` in the project's `.devbox.conf` |
 | `devbox llm off` | removes it and restarts: back to the project's other settings (Claude Code by default; it names an `AGENT=opencode` that keeps OpenCode) |
-| `devbox llm` | the providers of this machine, each server with whether its `/health` answers, their folders, and the running containers using them |
+| `devbox llm` | the providers of this machine, each server with whether its `/health` answers (a hosted API's `/models`), their folders, and the running containers using them |
 
 `LLM_PROVIDER` means `AGENT=opencode`. A project can set its own `LLM_MODEL`, `LLM_SMALL_MODEL` and
 `LLM_AGENTS` in `.devbox.conf`; they win over the provider file's. It can't be combined with `LLM_URL`.

@@ -286,6 +286,14 @@ NAME` and serve it again (`serve restart` keeps the old container). In a `devbox
 fails: only Claude's session, jobs and services get the capability. `devbox doctor` shows both
 ([NUMA and locked memory](jobs.md#numa-and-locked-memory-cap_add-memlock)).
 
+*`devbox llm off`: `AGENT=opencode in … keeps OpenCode`.* The provider is gone, but the settings file
+itself asks for OpenCode. `devbox agent claude --keep` saves `AGENT=claude` there and restarts with
+Claude Code; `devbox agent claude` does it for this container only.
+
+*`devbox up`: `proj runs AGENT=opencode, the settings say claude: devbox restart applies it`.* The
+container was started with `devbox agent` (or `llm use`) without `--keep`, which lasts until it is
+made again. Nothing to do to keep it; `devbox restart` goes back to the settings.
+
 More: [OpenCode](opencode.md).
 
 ## OpenCode's checks (`OPENCODE_GATE`)

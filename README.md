@@ -152,6 +152,11 @@ DeepSeek's API itself; no Claude login is used. Your code goes to DeepSeek: not 
    ```
 3. `devbox up` (or `devbox restart` when the container exists), then `devbox attach`.
 
+Switching without editing the file: `devbox agent claude` / `devbox agent opencode` (`--keep` saves it),
+or both at once: `devbox -s oc agent opencode` runs OpenCode in a second container beside Claude.
+DeepSeek's API next to models on this machine, switched inside OpenCode: one provider file with both
+([docs/opencode.md](docs/opencode.md#this-machines-models-for-any-project-llm_provider)).
+
 Telegram with OpenCode: messages, replies and the commands (`/new`, `/resume`, `/model`, `/cost`, …), the status message and approval buttons work. Details: [OpenCode](docs/opencode.md#telegram-today).
 
 ### OpenCode with llm_coder (models on this machine's GPUs)
@@ -178,7 +183,7 @@ OpenAI-compatible) from this machine's GPUs. devbox only consumes its API: nothi
    devbox attach
    ```
 `devbox llm` shows the providers and whether each server answers; `devbox llm off` goes back to
-Claude Code. Details: [this machine's models for any project](docs/opencode.md#this-machines-models-for-any-project-llm_provider).
+Claude Code (`devbox agent claude --keep` too, when `.devbox.conf` says `AGENT=opencode`). Details: [this machine's models for any project](docs/opencode.md#this-machines-models-for-any-project-llm_provider).
 
 In every OpenCode container devbox's plugin checks the agent's work, since a local model told to do so
 stops after a while: a syntax check after each edit, the project's `scripts/check.sh` when a turn ends
