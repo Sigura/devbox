@@ -167,6 +167,16 @@ for h in llm-local host.docker.internal; do
   has "proxy: $h is devbox-net's gateway" "$prj" "--add-host $h:172.18.0.1 "
   has "proxy: $h let through there" "$prj" "-e DEVBOX_LLM_ALLOW=172.18.0.1:8000 "
 done
+# A hosted API goes by name, like ALLOW_DOMAINS: no address resolved and pinned at start.
+cp "$L/local.conf" "$T/local.conf"; echo 'LLM_SERVERS+=("deepseek-chat https://api.deepseek.invalid/v1")' >> "$L/local.conf"
+: > "$STUB_LOG"; printf 'GPUS=none\nFIREWALL=1\nLLM_PROVIDER=local\n' > .devbox.conf
+out="$("$DEVBOX" up 2>&1)" || fail "hosted: up: $out"; prj="$(grep -- '--name proj ' "$STUB_LOG")"
+has "hosted: on the allowlist by name" "$prj" "registry.npmjs.org api.deepseek.invalid -e "
+eq "hosted: not pinned" "$(grep -c 'add-host api.deepseek' <<<"$prj" || true)" 0
+has "hosted: in the config" "$prj" "deepseek-chat|https://api.deepseek.invalid/v1|-|-|-"
+out="$("$DEVBOX" doctor 2>&1 || true)"
+has "doctor: hosted, its model list" "$out" "model deepseek-chat (local): hosted, no answer from https://api.deepseek.invalid/v1/models: check its key file"
+cp "$T/local.conf" "$L/local.conf"
 printf 'GPUS=none\nFIREWALL=1\nLLM_PROVIDER=local\nLLM_SMALL_MODEL=big\n' > .devbox.conf
 echo LLM_MODEL=nope >> .devbox.conf
 has "unknown model refused" "$("$DEVBOX" restart 2>&1 || true)" "has no server 'nope'"
@@ -182,6 +192,20 @@ has "llm use --keep: saved" "$(cat .devbox.conf)" "LLM_PROVIDER=local"
 eq "llm off: removed from the settings" "$(grep -c LLM_PROVIDER .devbox.conf || true)" 0
 has "llm off: Claude again" "$(grep -- '--name proj ' "$STUB_LOG")" "-e DEVBOX_AGENT=claude "
 has "llm use: unknown name" "$("$DEVBOX" llm use nope 2>&1 || true)" "no $L/nope.conf"
+printf 'GPUS=none\nAGENT=opencode\n' > .devbox.conf
+has "llm off: a pinned AGENT is named" "$("$DEVBOX" llm off 2>&1)" "AGENT=opencode in"
+printf 'GPUS=none\n' > .devbox.conf
+: > "$STUB_LOG"; out="$("$DEVBOX" agent opencode 2>&1)" || fail "agent opencode: $out"
+has "agent: restarts with it" "$(grep -- '--name proj ' "$STUB_LOG")" "-e DEVBOX_AGENT=opencode "
+eq "agent: not saved" "$(grep -c '^AGENT=' .devbox.conf || true)" 0
+: > "$STUB_LOG"; "$DEVBOX" -s oc agent opencode >/dev/null 2>&1 || fail "-s oc agent opencode"
+has "agent -s: that session's container" "$(grep -- '--name proj-oc ' "$STUB_LOG")" "-e DEVBOX_AGENT=opencode "
+"$DEVBOX" llm use --keep local >/dev/null 2>&1 || fail "llm use --keep before agent claude"
+: > "$STUB_LOG"; "$DEVBOX" agent claude --keep >/dev/null 2>&1 || fail "agent claude --keep"
+has "agent claude --keep: Claude" "$(grep -- '--name proj ' "$STUB_LOG")" "-e DEVBOX_AGENT=claude "
+has "agent claude --keep: saved" "$(cat .devbox.conf)" "AGENT=claude"
+eq "agent claude --keep: the provider dropped" "$(grep -c LLM_PROVIDER .devbox.conf || true)" 0
+has "agent: only claude or opencode" "$("$DEVBOX" agent gemini 2>&1 || true)" "agent claude|opencode [--keep]"
 
 : > "$STUB_LOG"; printf 'GPUS=none\n' > .devbox.conf; "$DEVBOX" up >/dev/null 2>&1; prj="$(grep -- '--name proj ' "$STUB_LOG")"
 has "default: Claude" "$prj" "-e DEVBOX_AGENT=claude "

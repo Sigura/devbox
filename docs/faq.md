@@ -257,6 +257,12 @@ the URL's port, and its line ends with the next step:
   model's project (`devbox serve NAME --port N --shared -- CMD`), or paste the quoted prompt to Claude
   there. If something else runs it, is its port the one in `~/.config/devbox/llm/NAME.conf`?
 
+*`devbox doctor`: `model deepseek-chat (local): hosted, no answer from https://api.deepseek.com/v1/models`.*
+A hosted API (https on 443 at an internet name) has no `/health`, so doctor asks it for its model list
+with the server's `key=` file and got an error within 5 s: a wrong or missing key (401), a typo in the URL,
+or this machine can't reach the host. `curl -sS -H "Authorization: Bearer $(cat KEYFILE)" URL/models` on
+the host shows which.
+
 *`devbox doctor`: `model provider local: LLM_TOOLS_DIR … : no such folder, so devbox up stops`.* The
 provider file names a folder (`LLM_CONFIG_DIR`, `LLM_TOOLS_DIR`) that isn't there: make it, or fix or
 remove the line in `~/.config/devbox/llm/NAME.conf`.

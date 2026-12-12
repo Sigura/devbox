@@ -349,11 +349,32 @@ history_args() {
   a+=(-e DEVBOX_HISTORY="$d" -v "$d:$d")
 }
 net_gateway() { docker network inspect "$1" -f '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || true; }
+# A hosted API (https on 443 at an internet name, e.g. api.deepseek.com) prints its host: it goes into
+# ALLOW_DOMAINS like any other site, so the proxy resolves it per request. A pinned address would break
+# when its CDN moves; an address, llm-local or a LAN name (no dot) is pinned by llm_endpoint instead.
+llm_hosted() {
+  local re='^https://([^/:]+)(:443)?(/.*)?$' h
+  [[ $1 =~ $re ]] || return 1
+  h="${BASH_REMATCH[1]}"
+  [[ $h == *.* ]] && [[ ! $h =~ ^[0-9.]+$ ]] || return 1
+  echo "$h"
+}
+# Before box_args, which hands ALLOW_DOMAINS to the firewall and the proxy.
+llm_domains() {
+  local u h s
+  local urls=("$LLM_URL" "$TG_POLISH_URL")
+  [ -z "$LLM_PROVIDER" ] || for s in ${LLM_SERVERS[@]+"${LLM_SERVERS[@]}"}; do read -r _ u _ <<<"$s"; urls+=("$u"); done
+  for u in "${urls[@]}"; do
+    h="$(llm_hosted "$u")" || continue
+    [[ " $ALLOW_DOMAINS " == *" $h "* ]] || ALLOW_DOMAINS+="${ALLOW_DOMAINS:+ }$h"
+  done
+}
 # llm_endpoint URL SETTING: pins the URL's host in the container and adds its address:port to
 # llm_args' allow list. llm-local and host.docker.internal are this machine at the gateway of the
 # container's own network, where devbox serve --shared publishes. Not Docker's host-gateway: that is
 # the bridge's, which the firewall of a container on devbox-net (FIREWALL=proxy) doesn't let through.
 llm_endpoint() {
+  ! llm_hosted "$1" >/dev/null || return 0
   local re='^(https?)://([^/:]+)(:([0-9]+))?(/.*)?$'   # in a variable: extglob would read ?( as a pattern
   [[ $1 =~ $re ]] || die "$2 must be http(s)://HOST[:PORT][/PATH], got: $1"
   local scheme="${BASH_REMATCH[1]}" host="${BASH_REMATCH[2]}" port="${BASH_REMATCH[4]}" ip pin=""
@@ -765,6 +786,7 @@ up() {
     --mount "type=bind,src=$LIVE_DIR,dst=/mnt/devbox,bind-propagation=rslave")
   home_mount vscode "$HOME/.vscode-server"; home_mount cursor "$HOME/.cursor-server"
   [ "$AGENT" != opencode ] || ALLOW_DOMAINS+=" opencode.ai models.dev registry.npmjs.org"   # its model list, provider packages
+  llm_domains
   box_args claude "$NAME"
   a+=(--label devbox.conf="$(conf_sum)")   # after box_args, which may create .devbox.conf
   [ -z "$BASH_MAX_OUTPUT" ] || a+=(-e BASH_MAX_OUTPUT_LENGTH="$BASH_MAX_OUTPUT")

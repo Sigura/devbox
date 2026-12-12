@@ -58,8 +58,9 @@ has "machine file untouched" "$(cat "$g")" "GPUS='device=1'"
 
 # Lists grow; other project answers.
 eq "/po is off until asked for" "$(cat .devbox.conf "$g" | grep -c '^TG_POLISH=' || true)" 0
-run up --siblings sib --port 6006 --allow-domains "a.example.com" --ask never --approvals refuse --polish on --voice on >/dev/null || true   # saved first
+run up --siblings sib --port 6006 --allow-domains "a.example.com" --ask never --approvals refuse --polish on --voice on --agent opencode >/dev/null || true   # saved first
 has "/po on: saved in the project" "$(cat .devbox.conf)" "TG_POLISH=on"
+has "agent: saved in the project" "$(cat .devbox.conf)" "AGENT=opencode"
 has "voice on: saved in the project" "$(cat .devbox.conf)" "TG_VOICE=on"
 ( f0=$FAILS; . "$g"; . .devbox.conf
   eq "siblings added" "${RO_MOUNTS[*]}" "$T/data/diseases $T/ws/sib"

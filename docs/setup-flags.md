@@ -29,6 +29,7 @@ same flags, one line each.
 | Secrets file | `--env-file FILE` | yes | `ENV_FILE`, project |
 | Extra domains for the allowlist | `--allow-domains 'a.com b.com'` | yes (not with an open network) | `ALLOW_DOMAINS`, project |
 | Editor extensions | `--ide project\|all\|none\|ID,ID` | no: `project` (those for the project's languages) | `IDE_EXTENSIONS`, project |
+| The coding agent in tmux (`opencode`: [OpenCode](opencode.md); `devbox agent` switches it without other setup) | `--agent claude\|opencode` | no menu: flag only; `claude` | `AGENT`, project |
 | Telegram's `/po` (`on`: the engine in the Telegram container with `TG_POLISH_MODELS`, or the endpoint of `TG_POLISH_URL`; `off`: neither, so no env download and no model loaded) | `--polish on\|off` (also `devbox tg up\|restart --polish …`) | no menu: flag only; `off` | `TG_POLISH`, project |
 | Telegram voice messages as text (`on`: the engine in the Telegram container transcribes them with Whisper, whose weights `devbox tg up` downloads; `off`: Claude gets the audio as an attachment) | `--voice on\|off` (also `devbox tg up\|restart --voice …`) | no menu: flag only; `off` | `TG_VOICE`, project |
 

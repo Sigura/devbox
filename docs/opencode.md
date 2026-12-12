@@ -14,6 +14,10 @@ In `.devbox.conf` (or the machine's `default.conf`), then `devbox restart`:
 ```bash
 AGENT=opencode
 ```
+Or one command: `devbox agent opencode` restarts the container with OpenCode until it is made again,
+`devbox agent claude` goes back, and `--keep` saves `AGENT` in `.devbox.conf` (`agent claude --keep` also
+removes `LLM_PROVIDER` there). With `-s NAME` only that session changes, so Claude Code and OpenCode
+can work on one project side by side: `devbox -s oc agent opencode`.
 Then `devbox attach`: OpenCode in tmux as usual. `devbox sh` and VS Code work the same. Pick the model:
 - **A provider:** `opencode auth login` in `devbox sh`, or its key in `ENV_FILE`, and
   `LLM_MODEL=anthropic/<model>` (`provider/model`). Other providers' API hosts go in
@@ -105,6 +109,20 @@ LLM_TOOLS_DIR=~/llm/tools       # optional: commands on PATH in these containers
   `<ID>` is the server's ID in capitals with `_` for every other character (`qwen-coder` →
   `LLM_SERVER_QWEN_CODER_URL`); two IDs that give the same name are refused. A `devbox serve --llm NAME`
   service gets these variables too (not the two folders).
+- A **hosted API** (`https://` on port 443 at an internet name) is let through by name, like
+  `ALLOW_DOMAINS`, not pinned to the address it had at start; `devbox llm` and `doctor` ask it for
+  `/models` with the key instead of `/health`. Local and hosted models in one file switch in OpenCode
+  without a restart (`/models`, or Tab between the agents):
+  ```bash
+  LLM_SERVERS=(
+    "deepseek-local http://llm-local:8080/v1 key=~/llm/secrets/local.key ctx=131072 out=16384"
+    "deepseek-chat  https://api.deepseek.com/v1 key=~/llm/secrets/deepseek.key ctx=65536 out=8192"
+  )
+  LLM_MODEL=deepseek-local
+  LLM_AGENTS=(remote=deepseek-chat)
+  ```
+  The ID is the name the server answers to, so the local server gets its own (vLLM's
+  `--served-model-name deepseek-local`).
 
 **3. Attach it to a project**, in the project's folder:
 
@@ -112,7 +130,7 @@ LLM_TOOLS_DIR=~/llm/tools       # optional: commands on PATH in these containers
 |---|---|
 | `devbox llm use NAME` | restarts the container with OpenCode on the provider's models, until the container is made again |
 | `devbox llm use --keep NAME` | also saves `LLM_PROVIDER=NAME` in the project's `.devbox.conf` |
-| `devbox llm off` | removes it and restarts: back to the project's other settings (Claude Code by default) |
+| `devbox llm off` | removes it and restarts: back to the project's other settings (Claude Code by default; it names an `AGENT=opencode` that keeps OpenCode) |
 | `devbox llm` | the providers of this machine, each server with whether its `/health` answers, their folders, and the running containers using them |
 
 `LLM_PROVIDER` means `AGENT=opencode`. A project can set its own `LLM_MODEL`, `LLM_SMALL_MODEL` and

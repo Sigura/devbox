@@ -7,13 +7,17 @@ llm_names() { local f; for f in "$LLM_DIR"/*.conf; do [ -f "$f" ] && basename "$
 # The servers of provider $1, one per line: "ID URL STATE". Asked from the host, where llm-local is
 # 127.0.0.1 (devbox serve publishes there too); /health is llama.cpp's and vLLM's.
 llm_health() {
-  local s id url rest base state
+  local s id url rest base state key
   # shellcheck disable=SC1090
   ( LLM_SERVERS=(); . "$LLM_DIR/$1.conf"
     for s in ${LLM_SERVERS[@]+"${LLM_SERVERS[@]}"}; do
       read -r id url rest <<<"$s"
       base="$(sed -E 's#^(https?://[^/]+).*#\1#; s#//llm-local#//127.0.0.1#' <<<"$url")"
+      key="$(sed -nE 's#(^| )key=([^ ]+).*#\2#p' <<<"$rest")"; key="${key/#\~/$HOME}"
       if ! command -v curl >/dev/null; then state="unknown (no curl on this machine)"
+      elif llm_hosted "$url" >/dev/null; then   # a hosted API has no /health: its model list, with the key
+        if curl -fsS -m 5 -o /dev/null -H @<([ -z "$key" ] || printf 'Authorization: Bearer %s\n' "$(cat "$key")") "${url%/}/models" 2>/dev/null
+        then state=answers; else state="no answer from /models"; fi
       elif curl -fsS -m 3 -o /dev/null "$base/health" 2>/dev/null; then state=answers
       else state="no answer"; fi
       echo "$id $url $state"
@@ -87,6 +91,8 @@ llm_doctor() {
     while read -r id url state; do
       if [ "$state" = answers ]; then d_ok "model $id ($n): $url answers; used by ${users:-no running container}"
       elif [ "$n" = "$LLM_PROVIDER" ] && [ "$state" = "no answer" ]; then llm_no_answer "$id" "$url"
+      elif [ "$n" = "$LLM_PROVIDER" ] && [ "$state" = "no answer from /models" ]; then
+        d_fail "model $id ($n): hosted, no answer from ${url%/}/models: check its key file, and that this machine reaches the host"
       else d_note "model $id ($n): $url: $state; used by ${users:-no running container}"; fi
     done < <(llm_health "$n")
     while read -r state url; do
@@ -115,10 +121,37 @@ llm_off() {
   local f="$PROJECT/.devbox.conf" l
   in_project
   l="$(label "$NAME" devbox.llm 2>/dev/null || true)"
-  [ -n "$LLM_PROVIDER" ] || { [ -n "$l" ] && [ "$l" != "<no value>" ]; } || { echo "devbox: $NAME uses no model provider"; return 0; }
+  [ -n "$LLM_PROVIDER" ] || { [ -n "$l" ] && [ "$l" != "<no value>" ]; } || { echo "devbox: $NAME uses no model provider"; llm_pinned_note; return 0; }
   if grep -qs '^LLM_PROVIDER=' "$f"; then
     grep -v '^LLM_PROVIDER=' "$f" > "$f.new" || true; mv "$f.new" "$f"
     echo "devbox: removed LLM_PROVIDER from .devbox.conf"
   fi
+  llm_pinned_note
   DEVBOX_LLM_USE="" exec "$SELF" ${SESSION:+-s "$SESSION"} restart
+}
+llm_pinned_note() {
+  local f
+  for f in "$PROJECT/.devbox.conf" "$GLOBAL_CONF"; do
+    grep -qs '^AGENT=opencode' "$f" || continue
+    echo "devbox: AGENT=opencode in ${f/#"$HOME"/\~} keeps OpenCode; Claude Code: devbox agent claude [--keep]" >&2; return 0
+  done
+}
+
+# Claude Code needs no provider, and LLM_PROVIDER means OpenCode: devbox agent claude goes without it.
+agent_use() {
+  local keep=0 f="$PROJECT/.devbox.conf"
+  [ "${1:-}" != --keep ] || { keep=1; shift; }
+  [ "${2:-}" != --keep ] || { keep=1; set -- "$1"; }
+  case "${1:-}" in claude|opencode) ;; *) die "agent claude|opencode [--keep]" ;; esac
+  [ $# -eq 1 ] || die "agent claude|opencode [--keep]"
+  in_project
+  if [ $keep = 1 ]; then
+    . "$DEVBOX_DIR/wizard.sh"; CHANGED=0; conf_put AGENT "AGENT=$1"
+    if [ "$1" = claude ] && grep -qs '^LLM_PROVIDER=' "$f"; then
+      grep -v '^LLM_PROVIDER=' "$f" > "$f.new" || true; mv "$f.new" "$f"
+      echo "devbox: removed LLM_PROVIDER from .devbox.conf"
+    fi
+  else echo "devbox: $1 in $NAME until it is made again (restart, upgrade); lasting: devbox agent $1 --keep"; fi
+  if [ "$1" = claude ]; then DEVBOX_AGENT_USE=claude DEVBOX_LLM_USE="" exec "$SELF" ${SESSION:+-s "$SESSION"} restart; fi
+  DEVBOX_AGENT_USE=opencode exec "$SELF" ${SESSION:+-s "$SESSION"} restart
 }

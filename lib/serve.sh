@@ -56,6 +56,7 @@ serve() {
   mkdir -p "$(dirname "$log")"; rm -f "$fin"
   local a=(run -d --name "$sname" --hostname "$sname" --restart unless-stopped --label devbox.serve=1
     --label devbox.serve.name="$svc" --label devbox.serve.cmd="$*" --label devbox.serve.ports="${ports[*]}")
+  [ -z "$llm" ] || llm_domains
   box_args job "$sname"
   for p in "${ports[@]}"; do a+=(-p "$p"); done
   # --llm: a service in front of the model servers (a router) reaches them at llm-local, as OpenCode does.

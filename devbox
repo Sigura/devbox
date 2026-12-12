@@ -66,7 +66,8 @@
 #                                               attach / a long-lived token (it keeps Telegram channels off)
 #       --telegram yes|no                       set up Telegram now
 #      project (.devbox.conf):
-#       --polish on|off                         Telegram's /po (TG_POLISH; default off: no engine, env or
+#       --agent claude|opencode                 the coding agent in tmux (AGENT; default claude)
+#       --polish on|off                        Telegram's /po (TG_POLISH; default off: no engine, env or
 #                                               model for it)
 #       --voice on|off                          Telegram voice messages reach Claude as text (TG_VOICE;
 #                                               default off; on: Whisper's weights are downloaded)
@@ -120,6 +121,8 @@
 #   devbox llm use [--keep] NAME | off              restart this project's container with OpenCode on that
 #                                                   provider's models (--keep: also LLM_PROVIDER in
 #                                                   .devbox.conf) / back to the settings without it
+#   devbox [-s NAME] agent claude|opencode [--keep]  restart this container with that agent, until it is made
+#                                                   again (--keep: also AGENT in .devbox.conf, for all sessions)
 #   devbox ide list | import FILE|code|cursor | sync   VS Code / Cursor extensions for the containers
 #   devbox approvals                                what still makes Claude ask in the container, and how
 #                                                   APPROVALS answers it; the last answers
@@ -227,7 +230,7 @@ label() { docker inspect -f "{{index .Config.Labels \"$2\"}}" "$1"; }
 all_boxes() { docker ps -a --filter label=devbox=1 --format '{{.Names}}' | sort; }
 all_jobs() { docker ps -a --filter label=devbox.job=1 --format '{{.Names}}' | sort; }
 all_serves() { docker ps -a --filter label=devbox.serve=1 --format '{{.Names}}' | sort; }
-COMMANDS="up attach sh run install job jobs serve llm samples restart stop down logs mount umount config approvals inspect features plugin template doctor deps \
+COMMANDS="up attach sh run install job jobs serve llm agent samples restart stop down logs mount umount config approvals inspect features plugin template doctor deps \
 reset init login ide ls stats build upgrade images cache prune clean tg net help"
 
 # `devbox CMD --help`: the header lines about CMD (its line and the indented ones under it).
@@ -519,6 +522,7 @@ role_default() {
 [ -n "$ROLE" ] || ROLE="$(role_default)"
 # LLM_PROVIDER: its file gives the servers and the default models; what the project set itself stays.
 LLM_DIR="$HOME/.config/devbox/llm"
+AGENT="${DEVBOX_AGENT_USE:-$AGENT}"              # devbox agent without --keep: this start only
 LLM_PROVIDER="${DEVBOX_LLM_USE-$LLM_PROVIDER}"   # devbox llm use without --keep: this start only
 if [ -n "$LLM_PROVIDER" ]; then
   [[ $LLM_PROVIDER =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || die "LLM_PROVIDER: '$LLM_PROVIDER' is not a provider name"
@@ -831,6 +835,7 @@ case "$cmd" in
              off) llm_off ;;
              *)   die "llm [ls] | use [--keep] NAME | off" ;;
            esac ;;
+  agent)   agent_use "$@" ;;
   _job-notify) job_notify "${1:?_job-notify JOB}" ;;   # the watcher job_watch starts: removes the job's container, posts
   samples) for d in "${REST[@]}"; do SAMPLES+=("$d"); done
            [ ${#SAMPLES[@]} -gt 0 ] || die "samples DIR[:N] (or SAMPLES=() in .devbox.conf)"; fill_samples ;;
