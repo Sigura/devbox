@@ -6,7 +6,7 @@
  * <blockquote expandable> only.
  */
 
-import { randomBytes } from 'crypto'
+import { randomBytes, randomInt } from 'crypto'
 import { readFileSync, writeFileSync, readdirSync, rmSync, statSync, realpathSync, openSync, closeSync, readSync, existsSync } from 'fs'
 import { homedir, hostname, tmpdir } from 'os'
 import { execFileSync, spawnSync } from 'child_process'
@@ -29,6 +29,10 @@ export interface ChatIO {
   typing(chat_id: string, on: boolean): void
   isTyping(chat_id: string): boolean
   allowed(chat_id: string): boolean
+  // Chats that show the status as a draft, which leaves no message behind; stoppable adds a ⏹ button
+  // that comes back as stopTurn().
+  draftable?(chat_id: string): boolean
+  draft?(chat_id: string, draft_id: number, text: string, stoppable: boolean): Promise<void>
 }
 // name is the plugin's ("telegram": plugin:telegram@…, mcp__plugin_telegram_…), label what users call the chat.
 export type ChatConfig = { name: string; label: string; stateDir: string; restartFile: string }
@@ -84,6 +88,10 @@ type Turn = {
   // Chat messages that arrived mid-turn; Claude handles them in the next turn.
   queued: number
   msgId?: MsgId
+  // The status is a draft under this id (ChatIO.draft) instead of the message msgId.
+  draftId?: number
+  drafted: boolean
+  finalized: boolean
   sentText?: string
   sentAt: number
   sending: boolean
@@ -96,7 +104,8 @@ type GitBase = { commit: string; untracked: Set<string> }
 type FileStat = { path: string; add: number; del: number }
 
 const BRIDGE_SECRET = randomBytes(16).toString('hex')
-const STATUS_DELAY_MS = 8000
+// Tests shorten it.
+const STATUS_DELAY_MS = Number(process.env.TG_STATUS_DELAY_MS ?? 8000)
 const STATUS_EDIT_MS = 3000
 const STATUS_TICK_MS = 15_000
 const TURN_MAX_MS = 4 * 60 * 60_000
@@ -203,7 +212,7 @@ function lastSaid(): string | undefined {
 function startTurn(chat_id: string, auto = false): void {
   if (turn && Date.now() - turn.started < TURN_MAX_MS) {
     // Nothing has happened yet, so this is the same prompt (or a batch of them).
-    if (turn.tools === 0 && turn.running.size === 0 && turn.msgId == null) return
+    if (turn.tools === 0 && turn.running.size === 0 && !shown(turn)) return
     turn.queued++
     return
   }
@@ -211,7 +220,12 @@ function startTurn(chat_id: string, auto = false): void {
   turn = {
     chat_id, started: Date.now(), tools: 0, failed: 0, running: new Map(), finished: new Set(), files: new Set(),
     auto, replied: false, stale: false, queued: 0, sentAt: 0, sending: false, base: gitSnapshot(),
+    draftId: io.draft && io.draftable?.(chat_id) ? randomInt(1, 2 ** 31 - 1) : undefined, drafted: false, finalized: false,
   }
+}
+
+function shown(t: Turn): boolean {
+  return t.msgId != null || t.drafted
 }
 
 function git(args: string[]): string {
@@ -353,7 +367,8 @@ function scheduleStatus(t: Turn): void {
   if (t !== turn || t.sending || t.timer) return
   const now = Date.now()
   if (now - t.started > TURN_MAX_MS) return abandonTurn(t)
-  const wait = t.msgId == null
+  // sentAt is the last attempt, failed ones too, so a status that can't be sent is retried at the edit pace.
+  const wait = t.sentAt === 0
     ? t.started + STATUS_DELAY_MS - now
     : t.sentAt + STATUS_EDIT_MS - now
   if (wait > 0) {
@@ -368,7 +383,11 @@ async function sendStatus(t: Turn): Promise<void> {
   if (text === t.sentText) return
   t.sending = true
   try {
-    if (t.msgId == null) {
+    if (t.draftId != null) {
+      await io.draft!(t.chat_id, t.draftId, text, canInterrupt())
+      t.drafted = true
+      t.ticker ??= setInterval(() => scheduleStatus(t), STATUS_TICK_MS)
+    } else if (t.msgId == null) {
       t.msgId = await io.send(t.chat_id, text, { silent: true })
       t.ticker ??= setInterval(() => scheduleStatus(t), STATUS_TICK_MS)
     } else {
@@ -386,6 +405,13 @@ async function sendStatus(t: Turn): Promise<void> {
 }
 
 async function finalizeStatus(t: Turn): Promise<void> {
+  if (t.draftId != null) {
+    // The draft goes away with the next message; this one keeps what the turn did.
+    if (!t.drafted || t.final == null || t.finalized) return
+    t.finalized = true
+    await io.send(t.chat_id, t.final, { silent: true }).catch(err => log(`status finalize failed: ${err}`))
+    return
+  }
   if (t.msgId == null || t.final == null) return
   await io.edit(t.chat_id, t.msgId, t.final).catch(err => {
     log(`status finalize failed: ${err}`)
@@ -395,6 +421,11 @@ async function finalizeStatus(t: Turn): Promise<void> {
 function repostIfStale(t: Turn): void {
   if (!t.stale) return
   t.stale = false
+  // A reply ended the draft: the next update shows it again below the reply.
+  if (t.draftId != null) {
+    t.sentText = undefined
+    return
+  }
   if (t.msgId == null || t.sending) return
   void io.delete(t.chat_id, t.msgId).catch(() => {})
   t.msgId = undefined
@@ -762,9 +793,12 @@ function onStop(d: HookEvent): void {
     ...(t.files.size ? [`${plural(t.files.size, 'file')} edited`] : []),
     ...(usage ? [`context ${usage.pct}%`] : []),
   ].join(' · ')
+  const summary = !t.replied && !t.auto
+  // The summary below carries the final line, and ends the draft.
+  if (summary && t.draftId != null) t.finalized = true
   if (!t.sending) void finalizeStatus(t)
 
-  if (!t.replied && !t.auto) {
+  if (summary) {
     const last = str(d.last_assistant_message)
     send(t.chat_id, `${escapeHtml(t.final)}\nNo reply was sent to ${cfg.label}.${last ? `\n${quote(last)}` : ''}`, 'turn summary')
   }
@@ -802,7 +836,7 @@ function onPrompt(d: HookEvent): void {
     return
   }
   remoteChat = undefined
-  if (turn && turn.tools === 0 && turn.msgId == null) {
+  if (turn && turn.tools === 0 && !shown(turn)) {
     clearTurnTimers(turn)
     turn = undefined
   }
@@ -978,6 +1012,29 @@ function onHook(d: HookEvent): void {
 }
 
 // What the server tells the module about its chat.
+// ⏹ under the status draft: Claude is interrupted as Esc in its terminal would, which skips the Stop
+// hook, so the turn ends here.
+function canInterrupt(): boolean {
+  return cli !== 'opencode' && !!process.env.TMUX_PANE
+}
+
+export function stopTurn(chat_id: string, draft_id: number): void {
+  const t = turn
+  if (!t || t.chat_id !== chat_id || t.draftId !== draft_id) return
+  if (!canInterrupt()) return
+  const r = spawnSync('tmux', ['send-keys', '-t', process.env.TMUX_PANE!, 'Escape'], { encoding: 'utf8', timeout: 5000 })
+  if (r.status !== 0) {
+    log(`interrupt failed: tmux send-keys: ${r.error ?? r.stderr}`)
+    send(t.chat_id, `⏹ Couldn't interrupt Claude: ${escapeHtml(String(r.error ?? r.stderr))}`, 'interrupt failure')
+    return
+  }
+  turn = undefined
+  clearTurnTimers(t)
+  io.typing(t.chat_id, false)
+  t.final = `⏹ Stopped after ${clock(Date.now() - t.started)} · ${plural(t.tools, 'tool')}`
+  if (!t.sending) void finalizeStatus(t)
+}
+
 export function inbound(chat_id: string): void {
   remoteChat = chat_id
   startTurn(chat_id)

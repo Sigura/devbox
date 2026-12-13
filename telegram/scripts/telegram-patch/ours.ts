@@ -27,8 +27,9 @@ import { join, extname, sep } from 'path'
 import {
   init, channelSession, startBridge, stopBridge, inbound, replied, waitingFor, answerAskText, hasAsk, askButton, typePrompt,
   rememberInbound, editInbound, restart, newSession, opencodeNo, opencodeHelp, terminalCommand, costReport, resumeList, sessionStatus, withContext, TERMINAL_COMMANDS, TERMINAL_ONLY, SESSION_ID_RE,
-  polishPreview, polishChoice, voiceOn, voicePreview, COPY_MAX, escapeHtml, quote, str, ago, type Button, type Out, type Reply,
+  polishPreview, polishChoice, voiceOn, voicePreview, COPY_MAX, escapeHtml, quote, str, ago, stopTurn, type Button, type Out, type Reply,
 } from './chat-core.ts'
+import { earlier, markdownCopy, messageText, splitMarkdown } from './rich.ts'
 
 const STATE_DIR = process.env.TELEGRAM_STATE_DIR
   ?? join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'channels', 'telegram')
@@ -90,6 +91,11 @@ const PERMISSION_REPLY_RE = /^\s*(y|yes|n|no)\s+([a-km-z]{5})\s*$/i
 
 const bot = new Bot(TOKEN)
 let botUsername = ''
+
+// Methods newer than grammy's types (rich messages, drafts) go through here.
+function call<T = any>(method: string, params: Record<string, unknown>): Promise<T> {
+  return (bot.api.raw as unknown as Record<string, (p: object) => Promise<T>>)[method]!(params)
+}
 
 // chat_id → this session's topic in that chat, assigned by the daemon (none: topics off, plain chat).
 const threads = new Map<string, number>()
@@ -156,6 +162,11 @@ init({
   },
   typing: (chat_id, on) => on ? startTyping(chat_id) : stopTyping(chat_id),
   isTyping: chat_id => typingTimers.has(chat_id),
+  // Drafts are for private chats, whose ids are positive.
+  draftable: chat_id => !chat_id.startsWith('-'),
+  draft: async (chat_id, draft_id, text, stoppable) => {
+    await call('sendMessageDraft', { chat_id: Number(chat_id), draft_id, text, ...(stoppable ? { can_stop: true } : {}) })
+  },
   allowed: chat_id => {
     const access = loadAccess()
     return access.allowFrom.includes(chat_id) || chat_id in access.groups
@@ -488,7 +499,9 @@ const mcp = new Server(
       '',
       'Messages from Telegram arrive as <channel source="telegram" chat_id="..." message_id="..." user="..." ts="...">. If the tag has an image_path attribute, Read that file — it is a photo the sender attached. If the tag has attachment_file_id, call download_attachment with that file_id to fetch the file, then Read the returned path. Reply with the reply tool — pass chat_id back. Use reply_to (set to a message_id) only when replying to an earlier message; the latest message doesn\'t need a quote-reply, omit reply_to for normal responses.',
       '',
-      'When a reply includes shell commands, command output, diffs or other long text, send it with format "html" and wrap each such block in <blockquote expandable>…</blockquote> (HTML-escape &, < and > inside), so the chat stays short and the user taps to expand; its text becomes tap-to-copy code. A command or prompt the user will paste back (≤ 256 chars) gets a 📋 Copy button: pass it as copy, or send it as the reply\'s only quote. Keep html replies under 4096 chars — splitting can cut through a tag.',
+      'Write replies in Markdown and send them with format "markdown": Telegram renders headings, lists, tables, code blocks and links itself, nothing needs escaping, and long replies are split on paragraphs. Put shell commands, command output, diffs or other long text in a fenced code block inside <details><summary>what it is</summary> … </details> (blank lines around the block), so the chat stays short and the user taps to expand. A command or prompt the user will paste back (≤ 256 chars) gets a 📋 Copy button: pass it as copy, or make it the reply\'s only code block.',
+      '',
+      'A message that replies to or quotes an earlier one ends with <replying_to message_id="..." author="...">the earlier text</replying_to>; author "you" means your own message.',
       '',
       'reply accepts file paths (files: ["/abs/path.png"]) for attachments. Use react to add emoji reactions, and edit_message for interim progress updates. Edits don\'t trigger push notifications — when a long task completes, send a new reply so the user\'s device pings.',
       '',
@@ -627,12 +640,12 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
           },
           format: {
             type: 'string',
-            enum: ['text', 'markdownv2', 'html'],
-            description: "Rendering mode. 'markdownv2' enables Telegram formatting (bold, italic, code, links). Caller must escape special chars per MarkdownV2 rules. 'html' takes Telegram HTML (<b>, <i>, <code>, <pre>, <a>, <blockquote expandable>); escape &, < and > in text. Default: 'text' (plain, no escaping needed).",
+            enum: ['text', 'markdown', 'markdownv2', 'html'],
+            description: "Rendering mode. 'markdown' (preferred) sends a rich message: GitHub-style Markdown with headings, lists, tables, code blocks and <details><summary>…</summary>…</details>, no escaping. 'markdownv2' enables Telegram formatting (bold, italic, code, links). Caller must escape special chars per MarkdownV2 rules. 'html' takes Telegram HTML (<b>, <i>, <code>, <pre>, <a>, <blockquote expandable>); escape &, < and > in text. Default: 'text' (plain, no escaping needed).",
           },
           copy: {
             type: 'string',
-            description: `Text for a 📋 Copy button under the message (≤ ${COPY_MAX} chars): a command or prompt the user will paste. An html reply with a single short <blockquote> gets one for it without this.`,
+            description: `Text for a 📋 Copy button under the message (≤ ${COPY_MAX} chars): a command or prompt the user will paste. A markdown reply with a single short code block, or an html reply with a single short <blockquote>, gets one for it without this.`,
           },
         },
         required: ['chat_id', 'text'],
@@ -673,8 +686,8 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
           text: { type: 'string' },
           format: {
             type: 'string',
-            enum: ['text', 'markdownv2', 'html'],
-            description: "Rendering mode. 'markdownv2' enables Telegram formatting (bold, italic, code, links). Caller must escape special chars per MarkdownV2 rules. 'html' takes Telegram HTML (<b>, <i>, <code>, <pre>, <a>, <blockquote expandable>); escape &, < and > in text. Default: 'text' (plain, no escaping needed).",
+            enum: ['text', 'markdown', 'markdownv2', 'html'],
+            description: "Rendering mode. 'markdown' (preferred) sends a rich message: GitHub-style Markdown with headings, lists, tables, code blocks and <details><summary>…</summary>…</details>, no escaping. 'markdownv2' enables Telegram formatting (bold, italic, code, links). Caller must escape special chars per MarkdownV2 rules. 'html' takes Telegram HTML (<b>, <i>, <code>, <pre>, <a>, <blockquote expandable>); escape &, < and > in text. Default: 'text' (plain, no escaping needed).",
           },
         },
         required: ['chat_id', 'message_id', 'text'],
@@ -695,7 +708,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
         const text = format === 'html' ? copyableQuotes(args.text as string) : args.text as string
         const reply_to = args.reply_to != null ? Number(args.reply_to) : undefined
         const files = (args.files as string[] | undefined) ?? []
-        const copy = copyText(args.text as string, format, args.copy)
+        const copy = copyText(args.text as string, format, args.copy) ?? (format === 'markdown' ? markdownCopy(text) : undefined)
         const parseMode = format === 'markdownv2' ? 'MarkdownV2' as const : format === 'html' ? 'HTML' as const : undefined
 
         assertAllowedChat(chat_id)
@@ -715,7 +728,8 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
         const limit = Math.max(1, Math.min(access.textChunkLimit ?? MAX_CHUNK_LIMIT, MAX_CHUNK_LIMIT))
         const mode = access.chunkMode ?? 'length'
         const replyMode = access.replyToMode ?? 'first'
-        const chunks = chunk(text, limit, mode)
+        const markdown = format === 'markdown'
+        const chunks = markdown ? splitMarkdown(text) : chunk(text, limit, mode)
         const sentIds: number[] = []
 
         try {
@@ -724,11 +738,13 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
               reply_to != null &&
               replyMode !== 'off' &&
               (replyMode === 'all' || i === 0)
-            const sent = await bot.api.sendMessage(chat_id, chunks[i], {
+            const opts = {
               ...(shouldReplyTo ? { reply_parameters: { message_id: reply_to } } : {}),
-              ...(parseMode ? { parse_mode: parseMode } : {}),
               ...(copy && i === chunks.length - 1 ? { reply_markup: new InlineKeyboard().copyText('📋 Copy', copy) } : {}),
-            })
+            }
+            const sent: { message_id: number } = markdown
+              ? await call('sendRichMessage', { chat_id, rich_message: { markdown: chunks[i] }, ...opts })
+              : await bot.api.sendMessage(chat_id, chunks[i], { ...opts, ...(parseMode ? { parse_mode: parseMode } : {}) })
             sentIds.push(sent.message_id)
           }
         } catch (err) {
@@ -784,12 +800,14 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
         assertAllowedChat(args.chat_id as string)
         const editFormat = (args.format as string | undefined) ?? 'text'
         const editParseMode = editFormat === 'markdownv2' ? 'MarkdownV2' as const : editFormat === 'html' ? 'HTML' as const : undefined
-        const edited = await bot.api.editMessageText(
-          args.chat_id as string,
-          Number(args.message_id),
-          editFormat === 'html' ? copyableQuotes(args.text as string) : args.text as string,
-          ...(editParseMode ? [{ parse_mode: editParseMode }] : []),
-        )
+        const edited = editFormat === 'markdown'
+          ? await call('editMessageText', { chat_id: args.chat_id, message_id: Number(args.message_id), rich_message: { markdown: args.text } })
+          : await bot.api.editMessageText(
+            args.chat_id as string,
+            Number(args.message_id),
+            editFormat === 'html' ? copyableQuotes(args.text as string) : args.text as string,
+            ...(editParseMode ? [{ parse_mode: editParseMode }] : []),
+          )
         const id = typeof edited === 'object' ? edited.message_id : args.message_id
         return { content: [{ type: 'text', text: `edited (id: ${id})` }] }
       }
@@ -840,6 +858,22 @@ function onDaemonMessage(m: { type: string; [key: string]: unknown }): void {
   }
 }
 
+// The bot's command menu; the daemon sets it, with its own admin commands, when a session brings a new one.
+const COMMANDS = [
+  { command: 'start', description: 'Welcome and setup guide' },
+  { command: 'help', description: 'What this bot can do' },
+  { command: 'status', description: 'Check your pairing status' },
+  { command: 'restart', description: 'Restart the Claude Code session' },
+  { command: 'new', description: 'Start a fresh session' },
+  { command: 'clear', description: 'Start a fresh session (same as /new)' },
+  { command: 'mcp', description: 'Reconnect MCP servers (restart, keep the conversation)' },
+  ...Object.entries(TERMINAL_COMMANDS).map(([command, spec]) => ({ command, description: spec.about })),
+  { command: 'cost', description: 'Tokens used by this session' },
+  { command: 'context', description: 'How full the context window is' },
+  { command: 'resume', description: 'Switch to a recent session' },
+  { command: 'po', description: 'Polish a message before sending it to Claude' },
+]
+
 // The first hello announces the session in its topic; a reconnect after the
 // daemon died announces that instead, silently.
 function connectDaemon(session: { pid: number; cwd: string }, notice: string, silent: boolean, attempt = 0): void {
@@ -849,7 +883,7 @@ function connectDaemon(session: { pid: number; cwd: string }, notice: string, si
   sock.on('connect', () => {
     daemon = sock
     attempt = 0
-    sock.write(JSON.stringify({ type: 'hello', pid: session.pid, cwd: session.cwd, notice: withContext(notice, session.pid, session.cwd), silent }) + '\n')
+    sock.write(JSON.stringify({ type: 'hello', pid: session.pid, cwd: session.cwd, notice: withContext(notice, session.pid, session.cwd), silent, commands: COMMANDS }) + '\n')
   })
   sock.on('data', chunk => {
     buf += chunk
@@ -1002,7 +1036,7 @@ bot.command('resume', async ctx => {
 bot.command('po', async ctx => {
   const gated = dmCommandGate(ctx)
   if (!gated || !gated.access.allowFrom.includes(gated.senderId)) return
-  await polishPreview(String(ctx.chat.id), ctx.match.trim() || ctx.message?.reply_to_message?.text || '', replier(ctx))
+  await polishPreview(String(ctx.chat.id), ctx.match.trim() || messageText(ctx.message?.reply_to_message), replier(ctx))
 })
 
 bot.command('status', async ctx => {
@@ -1357,10 +1391,13 @@ async function handleInbound(
 
   // image_path goes in meta only — an in-content "[image attached — read: PATH]"
   // annotation is forgeable by any allowlisted sender typing that string.
-  const content = inlined == null ? text : `${text}\n\n<attached_file name="${(attachment?.name ?? 'file').replace(/"/g, '_')}">\n${inlined}\n</attached_file>`
+  const about = ctx.message ? earlier(ctx.message, botUsername) : undefined
+  const content = (inlined == null ? text : `${text}\n\n<attached_file name="${(attachment?.name ?? 'file').replace(/"/g, '_')}">\n${inlined}\n</attached_file>`) +
+    (about ? `\n\n<replying_to message_id="${about.id}" author="${safeName(about.author)!.replace(/"/g, '_')}">\n${about.text}\n</replying_to>` : '')
   const meta: Record<string, string> = {
     chat_id,
     ...(msgId != null ? { message_id: String(msgId) } : {}),
+    ...(about ? { reply_to_message_id: String(about.id) } : {}),
     user: from.username ?? String(from.id),
     user_id: String(from.id),
     ts: new Date((ctx.msg?.date ?? 0) * 1000).toISOString(),
@@ -1406,6 +1443,14 @@ bot.on('edited_message', async ctx => {
   deliver(edit.content, edit.meta)
 })
 
+// ⏹ under the status draft (can_stop). grammy 1.41 doesn't know this update, so no bot.on() filter.
+bot.use(async (ctx, next) => {
+  const stop = (ctx.update as { stopped_message_generation?: { chat: { id: number }; draft_id: number } }).stopped_message_generation
+  if (!stop) return next()
+  const chat_id = String(stop.chat.id)
+  if (loadAccess().allowFrom.includes(chat_id)) stopTurn(chat_id, stop.draft_id)
+})
+
 // grammy's default error handler calls bot.stop() and rethrows.
 bot.catch(err => {
   process.stderr.write(`telegram channel: handler error: ${err.error}\n`)
@@ -1427,25 +1472,6 @@ void (async () => {
   }
   botUsername = bot.botInfo.username
   process.stderr.write(`telegram channel: bot @${botUsername}\n`)
-  void bot.api.setMyCommands(
-    [
-      { command: 'start', description: 'Welcome and setup guide' },
-      { command: 'help', description: 'What this bot can do' },
-      { command: 'status', description: 'Check your pairing status' },
-      { command: 'restart', description: 'Restart the Claude Code session' },
-      { command: 'new', description: 'Start a fresh session' },
-      { command: 'clear', description: 'Start a fresh session (same as /new)' },
-      { command: 'mcp', description: 'Reconnect MCP servers (restart, keep the conversation)' },
-      ...Object.entries(TERMINAL_COMMANDS).map(([command, spec]) => ({ command, description: spec.about })),
-      { command: 'cost', description: 'Tokens used by this session' },
-      { command: 'context', description: 'How full the context window is' },
-      { command: 'resume', description: 'Switch to a recent session' },
-      { command: 'po', description: 'Polish a message before sending it to Claude' },
-      { command: 'projects', description: 'Your devbox projects (admin, outside topics)' },
-      { command: 'devbox', description: 'A project\'s session: /devbox NAME [start|restart|stop] (admin, outside topics)' },
-    ],
-    { scope: { type: 'all_private_chats' } },
-  ).catch(() => {})
   const restarted = existsSync(RESTARTED_FILE)
   rmSync(RESTARTED_FILE, { force: true })
   connectDaemon(session, restarted ? 'Session restarted.' : `🟢 Session started in ${session.cwd}`, !restarted)

@@ -7,7 +7,7 @@
 // on demand by server.ts and exits once no session has been connected for a while.
 //
 // Socket protocol, one JSON object per line:
-//   session → daemon  {type: 'hello', pid, cwd, notice, silent}
+//   session → daemon  {type: 'hello', pid, cwd, notice, silent, commands}
 //   daemon → session  {type: 'topic', name, threads: {chat_id: thread_id}} (empty threads: topics off) | {type: 'update', update} | {type: 'error', message}
 import { createServer, connect, type Socket } from 'net'
 import { readFileSync, writeFileSync, rmSync, renameSync, linkSync } from 'fs'
@@ -108,7 +108,11 @@ type Msg = {
   chat: { id: number; type: string }
   [key: string]: unknown
 }
-type Update = { update_id: number; message?: Msg; edited_message?: Msg; callback_query?: { id: string; message?: Msg } }
+type Update = {
+  update_id: number; message?: Msg; edited_message?: Msg; callback_query?: { id: string; message?: Msg }
+  // The ⏹ under a status draft: it names the chat and topic, not a message.
+  stopped_message_generation?: { chat: Msg['chat']; message_thread_id?: number; draft_id: number }
+}
 
 type Session = {
   socket: Socket
@@ -205,7 +209,43 @@ function plainSessions(): Session[] {
   return ready().filter(s => s.plain)
 }
 
-async function onHello(s: Session, m: { pid: number; cwd: string; notice: string; silent: boolean }): Promise<void> {
+type BotCommand = { command: string; description: string }
+const ADMIN_COMMANDS: BotCommand[] = [
+  { command: 'projects', description: 'Your devbox projects (admin, outside topics)' },
+  { command: 'devbox', description: 'A project\'s session: /devbox NAME [start|restart|stop] (admin, outside topics)' },
+]
+let commandsSet = ''
+
+// Sessions bring the command menu, so it follows the newest patch; it is set once per change, and
+// the admin's chat also gets the admin's commands.
+async function setCommands(commands: BotCommand[] | undefined): Promise<void> {
+  const chat = admin()
+  const key = JSON.stringify([commands, chat])
+  if (!commands?.length || key === commandsSet) return
+  commandsSet = key
+  try {
+    await api('setMyCommands', { commands, scope: { type: 'all_private_chats' } })
+    if (chat) await api('setMyCommands', { commands: [...commands, ...ADMIN_COMMANDS], scope: { type: 'chat', chat_id: chat } })
+  } catch (err) {
+    commandsSet = ''
+    log(`setMyCommands failed: ${err}`)
+  }
+}
+
+// Opens the topic for whoever has it in their chat with the bot (Bot API 10.4).
+async function topicLink(thread: number): Promise<string> {
+  return `https://t.me/${(await me).username}/${thread}`
+}
+
+// The topics of a project in a chat, by the project's name (a topic key's last path part).
+function projectTopics(chat: string, name: string): number[] {
+  return Object.entries(loadTopics()[chat] ?? {})
+    .filter(([key]) => basename(key.replace(/#\d+$/, '')) === name)
+    .map(([, thread]) => thread)
+}
+
+async function onHello(s: Session, m: { pid: number; cwd: string; notice: string; silent: boolean; commands?: BotCommand[] }): Promise<void> {
+  void setCommands(m.commands)
   // Topics may have been turned on in @BotFather since the daemon started.
   if (!(await me).has_topics_enabled) me = getMe()
   const { has_topics_enabled: topicsOn, username } = await me
@@ -260,7 +300,8 @@ function ready(): Session[] {
 async function sessionList(chat: string): Promise<void> {
   const live = ready()
   const text = live.length
-    ? `Running sessions — open a session's topic to talk to it:\n\n${live.map(s => `• ${s.name} — ${s.cwd}, up ${ago(Date.now() - s.connected)}`).join('\n')}`
+    ? `Running sessions — open a session's topic to talk to it:\n\n${(await Promise.all(live.map(async s =>
+      `• ${s.name} — ${s.cwd}, up ${ago(Date.now() - s.connected)}${s.threads![chat] != null ? `\n  ${await topicLink(s.threads![chat]!)}` : ''}`))).join('\n')}`
     : !(await me).has_topics_enabled
       ? 'Topics are off for this bot, so sessions can\'t register. Turn on topics for the bot in @BotFather, then relaunch the session.'
       : 'No Claude Code sessions are running. Start one with ~/.claude/scripts/tg-claude.sh in the project directory.'
@@ -349,15 +390,33 @@ async function projectsCommand(chat: string, from: string | undefined, cmd: stri
     if (cmd !== 'projects') return void await say(await projectsCall(tool!, { name }))
     const list = await projectsCall(tool!, {})
     const examples = projectExamples(list)
+    const topics = await Promise.all([...list.matchAll(/^[▶·] (\S+)/gm)].map(async ([, n]) => {
+      const thread = projectTopics(chat, n!)[0]
+      return thread == null ? '' : `<a href="${await topicLink(thread)}">${escapeHtml(n!)}</a>`
+    }))
     await say(`Projects (▶ running) — /devbox NAME [start|restart|stop]:\n\n${escapeHtml(list)}` +
+      (topics.some(Boolean) ? `\n\nTopics: ${topics.filter(Boolean).join(' · ')}` : '') +
       (examples.length ? `\n\nTap to copy:\n${examples.map(e => `<code>${escapeHtml(e)}</code>`).join('\n')}` : ''), true)
   } catch (err) {
     await say(`/${cmd}: ${(err as Error).message}`)
   }
 }
 
+// t.me/<bot>?start=NAME (a deep link) sends /start NAME: the link to that project's topic.
+const START_CMD = /^\/start(?:@\w+)?\s+([\w-]{1,64})\s*$/
+
+async function startLink(chat: string, name: string): Promise<void> {
+  const threads = projectTopics(chat, name)
+  const text = threads.length
+    ? `${name}: ${(await Promise.all(threads.map(topicLink))).join('\n')}`
+    : `${name} has no topic here yet: it gets one when its session starts${chat === admin() ? ` (/devbox ${name})` : ''}.`
+  await api('sendMessage', { chat_id: chat, text })
+}
+
 async function route(u: Update): Promise<void> {
+  const stop = u.stopped_message_generation
   const msg = u.message ?? u.edited_message ?? u.callback_query?.message
+    ?? (stop && { message_id: 0, chat: stop.chat, message_thread_id: stop.message_thread_id })
   if (!msg) return
   if (Object.keys(msg).some(k => k.startsWith('forum_topic_'))) return
   const chat = String(msg.chat.id)
@@ -376,15 +435,17 @@ async function route(u: Update): Promise<void> {
       write(plain, { type: 'update', update: u })
       return
     }
+    const start = thread == null && u.message && typeof msg.text === 'string' ? START_CMD.exec(msg.text) : null
+    if (start) return void await startLink(chat, start[1]!)
     if (thread == null) {
-      if (u.edited_message) return
+      if (u.edited_message || stop) return
       if (u.callback_query) await api('answerCallbackQuery', { callback_query_id: u.callback_query.id, text: 'That session has ended.' })
       else await sessionList(chat)
       return
     }
     const s = ready().find(s => s.threads![chat] === thread)
     if (s) write(s, { type: 'update', update: u })
-    else if (!u.edited_message) await orphanTopic(u, chat, thread)
+    else if (!u.edited_message && !stop) await orphanTopic(u, chat, thread)
     return
   }
   // Pairing requests and groups run through the access gate of the newest session.
@@ -512,7 +573,7 @@ let offset = 0
 const conflicts = new Conflicts(Date.now())
 for (let attempt = 0; !shuttingDown;) {
   try {
-    const updates = await api<Update[]>('getUpdates', { offset, timeout: 30, allowed_updates: ['message', 'edited_message', 'callback_query'] })
+    const updates = await api<Update[]>('getUpdates', { offset, timeout: 30, allowed_updates: ['message', 'edited_message', 'callback_query', 'stopped_message_generation'] })
     attempt = 0
     const note = conflicts.ok(Date.now())
     if (note) notifyAll(CONFLICT_NOTES[note])

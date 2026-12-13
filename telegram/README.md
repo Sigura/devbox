@@ -7,13 +7,13 @@ that project's Claude session. The official plugin's `server.ts` is patched
 connect to the daemon, and the hooks in `hooks/telegram_bridge.py` forward tool events and
 questions to Telegram.
 
-The patch is two files and a module of the second (`opencode.ts`, [OpenCode's server](#what-ourts-changes)). `ours.ts` replaces `server.ts` and holds what is Telegram's: access, topics,
+The patch is two files and a module of each (`rich.ts` beside `ours.ts`: rich messages and reply context; `opencode.ts` beside `chat-core.ts`, [OpenCode's server](#what-ourts-changes)). `ours.ts` replaces `server.ts` and holds what is Telegram's: access, topics,
 the daemon client, the tools, the permission relay and the bot commands. `chat-core.ts` is installed
 beside it and holds what doesn't depend on the chat: the hook bridge, the status message, the change
 list, questions, typed prompts, terminal commands, `/restart` and `/resume`, sessions and context
 usage. It reaches the chat only through the `send`/`edit`/`delete`/`sendFile`/`typing` functions
 `ours.ts` gives it (`init`), so a second chat ([Slack](../docs/slack.md)) can use the same code.
-`tg-patch.sh` merges `ours.ts` with upstream changes and copies `chat-core.ts` as it is.
+`tg-patch.sh` merges `ours.ts` with upstream changes and copies the modules as they are.
 
 ## One-time setup
 **In @BotFather** (the only part devbox can't do for you; setup prints these steps too)
@@ -337,7 +337,7 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
   [its section](#voice-messages-as-text-tg_voice).
 
 - **`/projects` and `/devbox NAME`** (`tg-daemon.ts`: `projectsCommand`, before the plain chat's
-  session gets the message; `ours.ts`: the two lines in `setMyCommands` and `/help`, whose line
+  session gets the message, and `ADMIN_COMMANDS`; `ours.ts`: the line in `/help`, whose line
   shows `/devbox NAME restart` as an example and says `/projects` gives ready commands). See
   [its section](#projects-from-telegram-projects-devbox-name).
 
@@ -350,6 +350,37 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
   An edit of a message that never went as a prompt (a permission reply, an answer to a question, a
   command), one older than an hour or from before a restart gets 🤷 and goes nowhere; an unchanged
   text gets nothing.
+
+- **Rich messages** (Bot API 10.1; `rich.ts`; `ours.ts`: `call`, the `markdown` format of `reply` and
+  `edit_message`, their schemas and the instructions). `format: "markdown"` sends `sendRichMessage`
+  with `rich_message.markdown`, or edits with `editMessageText`'s `rich_message`: Telegram renders
+  headings, lists, tables, code and `<details>` itself. A reply over 32,000 UTF-8 bytes (the docs say
+  32,768 "UTF-8 characters" and don't say whether markup counts) is split on paragraphs, never inside
+  a code block or a `<details>`; a code block too big for one message closes and reopens its fence.
+  A markdown reply's only short code block gets the 📋 Copy button. grammy 1.41's types predate these
+  methods, so they go through `bot.api.raw` (`call`), past the same topic transformer.
+- **Reply context** (`rich.ts`: `earlier`, `messageText`, `richToText`; `ours.ts`: `handleInbound`,
+  `/po`, one paragraph in the instructions). A message that replies to or quotes another ends with
+  `<replying_to message_id="…" author="…">` and the quote's text, else the replied-to message's
+  (a rich message's blocks as text), at most 1,500 characters; `author="you"` is the bot's own. The
+  meta gets `reply_to_message_id`. A topic's creation message, which every message in a topic replies
+  to, is skipped. It comes after the text, so an edit of the message keeps it.
+- **The status as a draft** (`chat-core.ts`: `ChatIO.draftable`/`draft`, `stopTurn`; `ours.ts`: both
+  through `sendMessageDraft`, and the `stopped_message_generation` middleware; `tg-daemon.ts`: that
+  update in `allowed_updates`, routed by chat and topic). In a private chat the status is a draft
+  under one random `draft_id` per turn, refreshed at least every 15 s (a draft lasts 30 s), so no
+  status message is left behind; the turn's last line ("✅ Done in …") comes as a silent message,
+  or in the summary when Claude didn't reply. With Claude Code in tmux the draft has ⏹ (`can_stop`):
+  it sends Esc to Claude's pane, which skips the Stop hook, so the turn ends there with "⏹ Stopped
+  after …". Groups keep the edited status message. `TG_STATUS_DELAY_MS` (tests) shortens the 8 s
+  before the first status.
+- **Command menu and topic links** (`tg-daemon.ts`: `setCommands`, `topicLink`, `startLink`;
+  `ours.ts`: `COMMANDS`, sent in the hello). The daemon sets the menu, not each session: once per
+  change, for all private chats, and for the admin's chat with `/projects` and `/devbox`, which
+  others no longer see. The session list and `/projects` give each topic's link
+  (`https://t.me/<bot>/<thread>`, Bot API 10.4), and `/start NAME` outside topics (what the deep link
+  `https://t.me/<bot>?start=NAME` sends; letters, digits, `_` and `-`) answers with the link to that
+  project's topic.
 
 `tests/test_telegram.sh` covers the daemon change. It also showed that the original starts a
 second poller next to a live daemon in another container.

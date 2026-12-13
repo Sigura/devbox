@@ -97,6 +97,65 @@ TS
   has "unchanged edit: nothing; unknown message or chat: too late" "$out" "same {} unknown 🤷 other chat 🤷"
   eq "edit of a queued message: only the new text is typed" "$typed" \
     '^[[200~<channel source="plugin:telegram:telegram" chat_id="42">^Mzero^M</channel>^[[201~^M^[[200~<channel source="plugin:telegram:telegram" chat_id="42" message_id="1">^MONE +file^M</channel>^[[201~^M'
+  # The status in a private chat is a draft with ⏹, which interrupts Claude (Esc in its pane) and ends
+  # the turn; the final line comes as a silent message. A group's status stays a message, edited.
+  cat > "$T/draft.ts" <<TS
+import { readFileSync } from 'node:fs'
+import { hostname } from 'node:os'
+const { init, channelSession, startBridge, replied, stopTurn } = await import('$ROOT/telegram/scripts/telegram-patch/chat-core.ts')
+const calls: string[] = []
+let drafted = 0
+init({ send: async (c: string, t: string, o: any) => { calls.push(\`send \${c} \${JSON.stringify(t.split('\n')[0])}\${o?.silent ? ' silent' : ''}\`); return 1 },
+  edit: async (c: string) => { calls.push(\`edit \${c}\`) }, delete: async () => {}, sendFile: async () => {},
+  typing: () => {}, isTyping: () => true, allowed: () => true, draftable: (c: string) => !c.startsWith('-'),
+  draft: async (c: string, id: number, t: string, stop: boolean) => { drafted = id; calls.push(\`draft \${c} \${t.split('\n')[0]} \${stop}\`) },
+} as any, { name: 'telegram', label: 'Telegram', stateDir: '$T', restartFile: '$T/restart' })
+const s = channelSession()!
+startBridge(s.pid, '$T')
+const { port, secret } = JSON.parse(readFileSync(\`$T/bridge-\${hostname()}-\${s.pid}.json\`, 'utf8'))
+const post = (body: object) => fetch(\`http://127.0.0.1:\${port}/hook\`, { method: 'POST', headers: { 'x-bridge-secret': secret }, body: JSON.stringify(body) })
+const sleep = (ms: number) => new Promise(f => setTimeout(f, ms))
+const turn = async (chat: string, id: string) => {
+  await post({ hook_event_name: 'UserPromptSubmit', prompt: \`<channel source="plugin:telegram:telegram" chat_id="\${chat}">hi</channel>\` })
+  await post({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: id, tool_input: { description: 'List files' } })
+  await sleep(500)
+}
+await turn('42', 'a')
+stopTurn('42', drafted + 1)
+calls.push('wrong draft id')
+stopTurn('42', drafted)
+await sleep(300)
+await turn('42', 'b')
+replied('42')
+await post({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_use_id: 'b', tool_input: {} })
+await post({ hook_event_name: 'Stop' })
+await sleep(300)
+calls.push('group')
+await turn('-100', 'c')
+await post({ hook_event_name: 'Stop' })
+await sleep(300)
+console.log(calls.join('\n'))
+process.exit(0)
+TS
+  tmux -L tgtest new-session -d -s d -x 200 -y 50 "stty raw -echo; exec dd of=$T/draft.bin bs=1 2>/dev/null"
+  wait_for 'tmux -L tgtest list-panes -t d >/dev/null 2>&1' || true
+  out="$(cd "$T" && TG_STATUS_DELAY_MS=100 TMUX="$TMUX_TMPDIR/tmux-$(id -u)/tgtest,0,0" TMUX_PANE="$(tmux -L tgtest list-panes -t d -F '#{pane_id}')" \
+    bash -c 'exec -a claude bash -c "bun \"\$1\"; :" sh "$1" --channels plugin:telegram@claude-plugins-official' sh "$T/draft.ts" 2>"$T/draft.err")"
+  wait_for '[ -s "$T/draft.bin" ]' || true
+  pressed="$(cat -v "$T/draft.bin")"; tmux -L tgtest kill-session -t d 2>/dev/null || true
+  eq "status draft: ⏹, one stop, the final lines, a group's message" "$out" "$(cat <<'EOT'
+draft 42 ⚙️ Bash: List files true
+wrong draft id
+send 42 "⏹ Stopped after 0:00 · 0 tools" silent
+draft 42 ⚙️ Bash: List files true
+send 42 "✅ Done in 0:00 · 1 tool" silent
+group
+send -100 "⚙️ Bash: List files" silent
+edit -100
+send -100 "✅ Done in 0:00 · 0 tools"
+EOT
+)"
+  eq "status draft: ⏹ is Esc in Claude's pane, once" "$pressed" '^['
   # Claude Code 2.1.316 hides the refusal line ("1 more notice hidden"); the server's MCP log says it.
   { echo "import { init, channelSession, typePrompt, type ChatIO } from '$ROOT/telegram/scripts/telegram-patch/chat-core.ts'"
     echo "init({} as ChatIO, { name: 'telegram', label: 'Telegram', stateDir: '$T', restartFile: '$T/restart' })"
@@ -843,7 +902,8 @@ const server = Bun.serve({ port: 0, async fetch(req) {
   const method = new URL(req.url).pathname.split('/').pop()
   const body = await req.json().catch(() => ({}))
   appendFileSync(`${dir}/calls.log`, JSON.stringify({ method, ...body }) + '\n')
-  if (method === 'getMe') return Response.json({ ok: true, result: { username: 'test_bot', has_topics_enabled: false } })
+  if (method === 'getMe') return Response.json({ ok: true, result: { username: 'test_bot', has_topics_enabled: existsSync(`${dir}/topics`) } })
+  if (method === 'createForumTopic') return Response.json({ ok: true, result: { message_thread_id: 77 } })
   if (method === 'getUpdates') {
     await Bun.sleep(200)
     if (!existsSync(`${dir}/queue.json`)) return Response.json({ ok: true, result: [] })
@@ -858,7 +918,7 @@ cat > "$F/session.ts" <<'TS'
 import { connect } from 'net'
 import { appendFileSync } from 'fs'
 const [sock, cwd, out] = process.argv.slice(2)
-const s = connect(sock, () => s.write(JSON.stringify({ type: 'hello', pid: process.pid, cwd, notice: `🟢 Session started in ${cwd}`, silent: true }) + '\n'))
+const s = connect(sock, () => s.write(JSON.stringify({ type: 'hello', pid: process.pid, cwd, notice: `🟢 Session started in ${cwd}`, silent: true, commands: [{ command: 'help', description: 'h' }] }) + '\n'))
 s.setEncoding('utf8'); s.on('data', d => appendFileSync(out, d))
 TS
 bun "$F/api.ts" "$F" > "$F/port" & api=$!
@@ -883,5 +943,69 @@ kill "$sb"; wait "$sb" 2>/dev/null || true
 wait_for 'grep -q "beta ended; this chat now goes to alpha" "$F/calls.log"' && ok "topics off: handover note" || fail "topics off: handover note"
 echo '{"update_id":2,"message":{"message_id":8,"chat":{"id":555,"type":"private"},"text":"again"}}' > "$F/queue.json"
 wait_for 'grep -q "\"type\":\"update\"" "$F/alpha.out" 2>/dev/null' && ok "topics off: then to the previous one" || fail "then to the previous one"
-kill "$sa" "$pd" "$api" 2>/dev/null; wait "$sa" "$pd" "$api" 2>/dev/null || true
+kill "$sa" "$pd" 2>/dev/null; wait "$sa" "$pd" 2>/dev/null || true
+# Topics on: the command menu is set once, the admin's with /projects; ⏹ under a status draft goes to
+# the topic's session; /start NAME (a deep link) and the session list give the topic's link.
+export TELEGRAM_STATE_DIR="$T/topics"; mkdir -p "$TELEGRAM_STATE_DIR"; touch "$F/topics"; : > "$F/calls.log"
+echo '{"allowFrom":["555"]}' > "$TELEGRAM_STATE_DIR/access.json"
+sock="$TELEGRAM_STATE_DIR/daemon.sock"
+bun "$DAEMON" 2>"$T/topics.log" & td=$!
+wait_for '[ -S "$sock" ]' || fail "daemon listens (topics on): $(cat "$T/topics.log")"
+bun "$F/session.ts" "$sock" /work/gamma "$F/gamma.out" & sg=$!
+wait_for 'grep -q "\"threads\":{\"555\":77}" "$F/gamma.out" 2>/dev/null' && ok "topics on: session gets its topic" || fail "topics on: session gets its topic: $(cat "$T/topics.log")"
+bun "$F/session.ts" "$sock" /work/gamma "$F/gamma2.out" & sg2=$!
+wait_for 'grep -q threads "$F/gamma2.out" 2>/dev/null' || fail "second session accepted (topics on)"
+cmds="$(grep '"setMyCommands"' "$F/calls.log")"
+eq "commands: set once for all chats and once for the admin" "$(wc -l <<<"$cmds" | tr -d ' ')" 2
+has "commands: everyone's menu" "$cmds" '"commands":[{"command":"help","description":"h"}],"scope":{"type":"all_private_chats"}'
+has "commands: the admin's adds /projects" "$cmds" '"scope":{"type":"chat","chat_id":"555"}'
+has "commands: admin's /devbox" "$cmds" '"command":"devbox"'
+echo '{"update_id":1,"stopped_message_generation":{"chat":{"id":555,"type":"private"},"message_thread_id":77,"draft_id":9}}' > "$F/queue.json"
+wait_for 'cat "$F"/gamma*.out | grep -q stopped_message_generation' && ok "⏹: routed to the topic's session" || fail "⏹: routed to the topic's session"
+has "⏹: requested in getUpdates" "$(grep '"getUpdates"' "$F/calls.log" | head -1)" '"stopped_message_generation"'
+echo '{"update_id":2,"message":{"message_id":9,"chat":{"id":555,"type":"private"},"from":{"id":555},"text":"/start gamma"}}' > "$F/queue.json"
+wait_for 'grep -q "gamma: https://t.me/test_bot/77" "$F/calls.log"' && ok "/start NAME: the topic's link" || fail "/start NAME: $(tail -3 "$F/calls.log")"
+echo '{"update_id":3,"message":{"message_id":10,"chat":{"id":555,"type":"private"},"from":{"id":555},"text":"/start nope"}}' > "$F/queue.json"
+wait_for 'grep -q "nope has no topic here yet" "$F/calls.log"' && ok "/start NAME without a topic says so" || fail "/start without a topic: $(tail -3 "$F/calls.log")"
+echo '{"update_id":4,"message":{"message_id":11,"chat":{"id":555,"type":"private"},"from":{"id":555},"text":"hi"}}' > "$F/queue.json"
+wait_for 'grep -q "Running sessions" "$F/calls.log"' || fail "session list"
+has "session list: topic links" "$(grep 'Running sessions' "$F/calls.log")" '\n  https://t.me/test_bot/77'
+kill "$sg" "$sg2" "$td" "$api" 2>/dev/null; wait "$sg" "$sg2" "$td" "$api" 2>/dev/null || true
+
+# Rich messages: blocks back to text, Markdown split on paragraphs in UTF-8 bytes, the 📋 Copy text,
+# and what a reply or a quote refers to.
+cat > "$T/rich.ts" <<TS
+import { richToText, splitMarkdown, markdownCopy, earlier, messageText } from '$ROOT/telegram/scripts/telegram-patch/rich.ts'
+const rich = { blocks: [
+  { type: 'heading', size: 1, text: 'Title' },
+  { type: 'paragraph', text: ['Hi ', { type: 'bold', text: 'there' }, { type: 'custom_emoji', custom_emoji_id: '1', alternative_text: '🙂' }] },
+  { type: 'list', items: [{ label: '1.', blocks: [{ type: 'paragraph', text: 'one' }] }, { label: '•', has_checkbox: true, is_checked: true, blocks: [{ type: 'paragraph', text: 'done' }] }] },
+  { type: 'table', cells: [[{ text: 'a', is_header: true }, { text: 'b', is_header: true }], [{ text: '1' }, { text: { type: 'url', text: 'x', url: 'https://x' } }]] },
+  { type: 'details', summary: 'Sources', blocks: [{ type: 'pre', text: 'ls', language: 'sh' }] },
+  { type: 'photo', photo: [{ file_id: 'SECRET' }] },
+] }
+console.log(JSON.stringify(richToText(rich)))
+console.log(messageText({ rich_message: rich }) === richToText(rich), messageText({ text: 't' }), messageText({ caption: 'c' }))
+const para = 'Ж'.repeat(5000)
+const md = [para, para, '\`\`\`', 'x\n\n'.repeat(12000) + 'end', '\`\`\`', para].join('\n\n')
+const parts = splitMarkdown(md, 32000)
+console.log(parts.every(p => Buffer.byteLength(p) <= 32000), parts.every(p => (p.match(/\`\`\`/g) ?? []).length % 2 === 0), parts[0] === para + '\n\n' + para, parts.join('').replace(/\s|\`/g, '') === md.replace(/\s|\`/g, ''))
+console.log(JSON.stringify(splitMarkdown('aaaaaaaaaa\n\n<details><summary>s</summary>\n\nb\n\n</details>', 50)))
+console.log(splitMarkdown('short').length, markdownCopy('Run:\n\n\`\`\`sh\ndevbox up\n\`\`\`\n'), markdownCopy('\`\`\`\na\n\`\`\`\n\`\`\`\nb\n\`\`\`'), markdownCopy('\`\`\`\n' + 'y'.repeat(300) + '\n\`\`\`'))
+const bot = { from: { username: 'test_bot', is_bot: true } }
+console.log(JSON.stringify(earlier({ reply_to_message: { message_id: 5, ...bot, rich_message: { blocks: [{ type: 'paragraph', text: 'answer' }] } } }, 'test_bot')))
+console.log(JSON.stringify(earlier({ reply_to_message: { message_id: 6, from: { username: 'ann' }, text: 'long text' }, quote: { text: '', rich_texts: ['lo', { type: 'italic', text: 'ng' }], position: 0 } }, 'test_bot')))
+console.log(JSON.stringify(earlier({ reply_to_message: { message_id: 1, forum_topic_created: { name: 'p' } } }, 'test_bot')), earlier({ reply_to_message: { message_id: 2, text: 'q'.repeat(2000) } }, 'b')!.text.length)
+TS
+eq "rich messages: text, split, copy, earlier" "$(bun "$T/rich.ts" 2>&1)" "$(cat <<'EOT'
+"Title\n\nHi there🙂\n\n1. one\n• [x] done\n\na | b\n1 | x\n\nSources\nls\n\n[photo]"
+true t c
+true true true true
+["aaaaaaaaaa","<details><summary>s</summary>\n\nb\n\n</details>"]
+1 devbox up undefined undefined
+{"id":5,"author":"you","text":"answer"}
+{"id":6,"author":"ann","text":"long"}
+undefined 1501
+EOT
+)"
 done_

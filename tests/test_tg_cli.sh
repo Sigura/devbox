@@ -181,7 +181,7 @@ eq "host plugin untouched" "$(cat "$plug/server.ts")" upstream
 # tg install with the plugin there: a stale or broken patch in it is replaced by the checkout's
 echo broken > "$plug/server.ts"; out="$("$DEVBOX" tg install 2>&1)"
 eq "install re-applies the patch" "$(cmp -s "$ROOT/telegram/scripts/telegram-patch/ours.ts" "$plug/server.ts" && echo same)" same
-eq "install brings the modules" "$(cmp -s "$ROOT/telegram/scripts/telegram-patch/chat-core.ts" "$plug/chat-core.ts" && cmp -s "$ROOT/telegram/scripts/telegram-patch/opencode.ts" "$plug/opencode.ts" && echo same)" same
+eq "install brings the modules" "$(cmp -s "$ROOT/telegram/scripts/telegram-patch/chat-core.ts" "$plug/chat-core.ts" && cmp -s "$ROOT/telegram/scripts/telegram-patch/opencode.ts" "$plug/opencode.ts" && cmp -s "$ROOT/telegram/scripts/telegram-patch/rich.ts" "$plug/rich.ts" && echo same)" same
 has "install says the patch is applied" "$out" "patch applied to the plugin"
 # An earlier patch in the host's plugin: the container's copy gets the checkout's, the host's stays
 echo earlier > "$plug/chat-core.ts"; "$DEVBOX" up >/dev/null 2>&1

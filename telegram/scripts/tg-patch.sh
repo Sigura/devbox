@@ -3,7 +3,7 @@
 #   save   record the installed server.ts as ours and the matching upstream as base
 #   check  exit 0 if the installed plugin has our changes, 1 if not
 #   apply  3-way merge ours into the installed server.ts (git merge-file), and copy the modules
-#          ours imports (chat-core.ts, opencode.ts) beside it (ours alone has no upstream to merge with)
+#          ours imports (chat-core.ts, opencode.ts, rich.ts) beside it (ours alone has no upstream to merge with)
 #   hook   SessionStart: apply when clean, otherwise tell the user
 set -euo pipefail
 shopt -s inherit_errexit
@@ -13,7 +13,7 @@ PLUGINS="$CONFIG_DIR/plugins"
 UPSTREAM="$PLUGINS/marketplaces/claude-plugins-official/external_plugins/telegram"
 KEEP="$CONFIG_DIR/scripts/telegram-patch"
 OURS="$KEEP/ours.ts"
-MODULES=(chat-core.ts opencode.ts)
+MODULES=(chat-core.ts opencode.ts rich.ts)
 BASE="$KEEP/base.ts"
 BASE_VERSION="$KEEP/base.version"
 

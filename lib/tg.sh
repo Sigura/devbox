@@ -201,6 +201,7 @@ tg_behind() {
   ! cmp -s "$DEVBOX_DIR/telegram/scripts/telegram-patch/ours.ts" "$HOME/.claude/scripts/telegram-patch/ours.ts" \
     || ! cmp -s "$DEVBOX_DIR/telegram/scripts/telegram-patch/chat-core.ts" "$HOME/.claude/scripts/telegram-patch/chat-core.ts" \
     || ! cmp -s "$DEVBOX_DIR/telegram/scripts/telegram-patch/opencode.ts" "$HOME/.claude/scripts/telegram-patch/opencode.ts" \
+    || ! cmp -s "$DEVBOX_DIR/telegram/scripts/telegram-patch/rich.ts" "$HOME/.claude/scripts/telegram-patch/rich.ts" \
     || ! bash "$HOME/.claude/scripts/tg-patch.sh" check 2>/dev/null
 }
 # A container's private copy of the plugin ($1) gets this checkout's patch when the host's plugin has
@@ -212,7 +213,7 @@ tg_patch_copy() {
     "$HOME/.claude/plugins/installed_plugins.json")" || return 0
   [ "$v" = "$(cat "$p/base.version")" ] || return 0
   cp "$p/ours.ts" "$dst/server.ts"
-  for f in chat-core.ts opencode.ts; do cp "$p/$f" "$dst/$f"; done
+  for f in chat-core.ts opencode.ts rich.ts; do cp "$p/$f" "$dst/$f"; done
 }
 
 # First run: everything that needs claude, jq or the network runs in a one-off container with
