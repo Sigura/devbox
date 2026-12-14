@@ -224,7 +224,9 @@ DEVBOX_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 SELF="$(readlink -f "$0")"
 IMAGE_REPO=devbox-claude
 KEEP_IMAGES=2            # prune --all and upgrade keep this many newest dated tags, and project images per project (plus any in use)
-die() { echo "devbox: $*" >&2; exit 1; }
+color2() { [ -t 2 ] && [ -z "${NO_COLOR:-}" ]; }
+die() { if color2; then printf '\e[31mdevbox: %s\e[0m\n' "$*" >&2; else echo "devbox: $*" >&2; fi; exit 1; }
+warn() { if color2; then printf '\e[33mdevbox: warning: %s\e[0m\n' "$*" >&2; else echo "devbox: warning: $*" >&2; fi; }
 usage() { awk 'NR > 1 && !/^#/ {exit} NR > 1 {sub(/^# ?/, ""); print}' "$SELF"; }   # the header above
 label() { docker inspect -f "{{index .Config.Labels \"$2\"}}" "$1"; }
 all_boxes() { docker ps -a --filter label=devbox=1 --format '{{.Names}}' | sort; }
@@ -448,8 +450,8 @@ PACKAGE_CACHE=""         # DIR: one folder for what builds and installs download
 CACHE_SCOPE=user         # the ~/.cache volume (pip, uv, HF, torch hub) and the IDE server volumes: user: one per
                          # user, shared by all their projects; project: one per project, so a project can't
                          # leave code there that another one runs (docs/design.md, Accepted risks)
-OFFLINE=auto             # with PACKAGE_CACHE. auto: when OFFLINE_PROBE doesn't answer, build nothing and install
-                         # from the cache only; on: always; off: never
+OFFLINE=auto             # auto: when OFFLINE_PROBE doesn't answer, build nothing (the image at hand stays, with a
+                         # warning) and, with PACKAGE_CACHE, install from the cache only; on: always; off: never
 OFFLINE_PROBE=pypi.org:443   # host:port whose answer means the network is there
 GH_PR=on                 # on: Claude pushes branches and opens/updates PRs of the project's GitHub origin
                          # through devbox-gh, an MCP server on the host using your gh login and git
@@ -553,7 +555,6 @@ case "$APPROVALS" in auto|allow|deny|ask) ;; *) die "APPROVALS must be auto, all
 case "$GIT_SIGNING" in host|off) ;; *) die "GIT_SIGNING must be host or off" ;; esac
 case "$OFFLINE" in auto|on|off) ;; *) die "OFFLINE must be auto, on or off" ;; esac
 case "$CACHE_SCOPE" in user|project) ;; *) die "CACHE_SCOPE must be user or project" ;; esac
-[ "$OFFLINE" != on ] || [ -n "$PACKAGE_CACHE" ] || die "OFFLINE=on needs PACKAGE_CACHE=DIR: offline installs come from it"
 [[ $OFFLINE_PROBE =~ ^[A-Za-z0-9.-]+:[0-9]+$ ]] || die "OFFLINE_PROBE must be host:port"
 case "$GH_FORCE_PUSH" in on|off) ;; *) die "GH_FORCE_PUSH must be on or off" ;; esac
 case "$JOB_MCP" in auto|off|restart|on) ;; *) die "JOB_MCP must be auto, off, restart or on" ;; esac
@@ -669,7 +670,8 @@ case "$cmd" in
            if docker_check && [ -n "$NAME" ] && exists && behind="$(commits_behind "$NAME")"; then
              echo "container: $NAME made $behind commits ago"
            fi ;;
-  upgrade) running_boxes="$(docker ps --filter label=devbox=1 --format '{{.Names}}' | paste -sd' ' -)"
+  upgrade) ! offline || die "upgrade builds the new image and needs the network: run it once the network is back; $(offline_fix)"
+           running_boxes="$(docker ps --filter label=devbox=1 --format '{{.Names}}' | paste -sd' ' -)"
            [ -z "$running_boxes" ] \
              || confirm "devbox: upgrade restarts the running containers (Claude continues with --continue): $running_boxes?" || exit 1
            tg_update

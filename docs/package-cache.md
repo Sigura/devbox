@@ -51,16 +51,26 @@ container too.
 
 ## Offline
 `OFFLINE=auto` (the default) asks whether `OFFLINE_PROBE` (`pypi.org:443`) answers within 3 seconds,
-each time an image is needed or a container is made (`devbox up`, `restart`, `job`, `serve`). When it doesn't, or with `OFFLINE=on`:
+each time an image is needed or a container is made (`devbox up`, `attach`, `restart`, `job`, `serve`),
+with a package cache or without one. When it doesn't, or with `OFFLINE=on`, a yellow warning says so and:
 
-- **No image is built.** A missing image is loaded from `docker/`: the one of this checkout, else the
-  newest one there (with a warning). An image that is only older than the checkout keeps running.
-  A project's `APT_PACKAGES` image is loaded when the cache has it; otherwise `devbox up` stops and
-  says so.
-- **The containers install from the cache only**: `CONDA_OFFLINE=1`, `UV_OFFLINE=1`,
-  `PIP_NO_INDEX=1` with `PIP_FIND_LINKS=<cache>/pip/wheels`, `pnpm_config_offline=true`,
-  `npm_config_offline=true`, `COREPACK_ENABLE_NETWORK=0`; `devbox-conda` takes the Miniforge
-  installer from the cache, checked against its saved sha256.
+- **No image is built.** An image that is only older than the checkout keeps running, with a warning;
+  the first `devbox up` with the network builds the new one. With a cache, a missing image is loaded from
+  `docker/`: the one of this checkout, else the newest one there (with a warning). A project's
+  `APT_PACKAGES` image is loaded when the cache has it, else the project's last one stands in (with a
+  warning). With no image at all, `devbox up` stops and says so: the first build needs the network once.
+- **The containers install offline**: `CONDA_OFFLINE=1`, `UV_OFFLINE=1`, `PIP_NO_INDEX=1`,
+  `pnpm_config_offline=true`, `npm_config_offline=true`, `COREPACK_ENABLE_NETWORK=0`. With a cache they
+  take what it has (`PIP_FIND_LINKS=<cache>/pip/wheels`; `devbox-conda` takes the Miniforge installer
+  from it, checked against its saved sha256); without one, what the tools' own caches in `~/.cache` have.
+  Either way a missing package fails at once instead of waiting on the network.
+- **The firewall** (`FIREWALL=1`) finds no DNS answer and starts with an empty allowlist instead of
+  waiting on each domain.
+- **The container is marked** (label `devbox.offline`). The first `devbox up` or `restart` with the
+  network makes it again (Claude continues): allowlist resolved, installs from the network again; for a
+  running one, `devbox up` says to restart it.
+- **Updating everything** once the network is back: `devbox upgrade` (new image, the running containers
+  made again on it; it stops offline), and `devbox restart --no-cache` for a project's package indexes.
 
 ## The cache first, `--no-cache`
 With a network too, the cache comes first:
@@ -72,17 +82,17 @@ With a network too, the cache comes first:
 - **Installs.** conda takes its channel index as kept (`CONDA_USE_INDEX_CACHE`), npm and pnpm skip
   checking what they have cached (`prefer-offline`), and `devbox-conda` takes the Miniforge installer
   from the cache without looking up the latest release. What the cache lacks comes from the network
-  and is kept. A package newer than the kept conda index isn't seen until `--no-cache`.
+  and is kept. A package newer than the kept conda index isn't seen until `--no-cache`. Without
+  `PACKAGE_CACHE` the same goes for the tools' own caches in `~/.cache`.
 
 `devbox up --no-cache` / `devbox restart --no-cache` skip the cache once and renew it: the image is
 built with Docker's `--no-cache` (the project's `APT_PACKAGES` image too) and saved over its tar, and
 the container fetches indexes and metadata again (`CONDA_LOCAL_REPODATA_TTL=0`, `UV_REFRESH=1`,
 npm's `prefer-online`, `devbox-conda` the latest Miniforge), keeping what it downloads. The container
 keeps that mode until the next `up`/`restart` without the flag. Offline, `--no-cache` stops: it needs
-the network. Without `PACKAGE_CACHE` nothing changes but the fresh build.
+the network. Without `PACKAGE_CACHE` the same modes apply to the tools' own caches in `~/.cache`.
 
-`OFFLINE=off` never does any of this (a proxy that the probe can't see through, say). A container
-keeps the mode it was made with: when the network is back, `devbox restart`.
+`OFFLINE=off` never does any of this (a proxy that the probe can't see through, say).
 
 **What it can't do.** Offline gives you what was downloaded before, in the same versions: a new
 package, or a new version in a changed `requirements.txt` or lockfile, needs the network once. pnpm

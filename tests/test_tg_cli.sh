@@ -290,14 +290,15 @@ voice --voice on
 has "voice on by flag: saved in the project" "$out" "saved TG_VOICE=on in $PWD/.devbox.conf"
 eq "voice: the GPU machine's Whisper, every file of it" "$(cd "$m" && echo */*)" "whisper-large/config.json whisper-large/model.bin"
 has "voice: from the pinned commit" "$(cat "$STUB_LOG")" "https://huggingface.co/org/large/resolve/rev2/model.bin"
-has "voice: the engine, its weights read-only" "$tg" "-e TG_POLISH_HOME=$ph -v $ph:$ph -e TG_VOICE_MODELS=$m -v $m:$m:ro --gpus all "
+has "voice: the engine, its weights read-only" "$tg" "-e TG_POLISH_HOME=$ph -v $ph:$ph -e TG_VOICE_MODELS=$m -v $m:$m:ro "
+has "voice: the engine on the GPUs" "$tg" " --gpus all "
 has "voice: labelled" "$tg" "--label devbox.tg.voice=on "
 eq "voice: no /po model without TG_POLISH" "$(grep -c -- '-e TG_POLISH_MODELS' <<<"$tg" || true)" 0
 voice
 eq "voice: weights that are there aren't downloaded again" "$(grep -c '^curl' "$STUB_LOG" || true)" 0
 echo TG_POLISH=on >> .devbox.conf; voice
 eq "voice + /po: the model for a 24 GB card" "$(cd "$m" && echo big/* tiny*)" "big/big.gguf tiny*"
-has "voice + /po: one folder for both, mounted once" "$tg" "-e TG_POLISH_MODELS=$m -e TG_POLISH_HOME=$ph -v $m:$m:ro -v $ph:$ph -e TG_VOICE_MODELS=$m --gpus"
+has "voice + /po: one folder for both, mounted once" "$tg" "-e TG_POLISH_MODELS=$m -e TG_POLISH_HOME=$ph -v $m:$m:ro -v $ph:$ph -e TG_VOICE_MODELS=$m "
 echo TG_POLISH_GPUS=device=1 >> .devbox.conf; voice
 eq "voice + /po: the model for the engine's own card" "$(cd "$m" && echo tiny/*)" "tiny/tiny.gguf"
 sed -i 's/^TG_POLISH_GPUS=.*/TG_POLISH_GPUS=none/' .devbox.conf; voice

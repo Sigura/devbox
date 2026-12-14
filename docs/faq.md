@@ -397,17 +397,25 @@ Without sudo, add the folder to `RO_MOUNTS`/`RW_MOUNTS` in `.devbox.conf` and `d
 The folder of `PACKAGE_CACHE` isn't there (its disk is away, or it was never made). Containers start
 without it and downloads go to the usual places. `mkdir` it or bring the disk back, then `devbox restart`.
 
-*`devbox: no answer from pypi.org:443 in 3 s: working offline`* (doctor: `package cache: DIR; offline now`).
-With a package cache, devbox builds nothing and containers install from the cache only while the
-network is away. The probe is a plain TCP connect to `OFFLINE_PROBE` from the host, 3 seconds, no
+*`devbox: warning: no answer from pypi.org:443 in 3 s: working offline`* (doctor: `package cache: DIR; offline now`).
+devbox builds nothing while the network is away: the image at hand stays, and containers install
+offline (from the package cache when there is one, else from the tools' own caches in `~/.cache`). The probe is a plain TCP connect to `OFFLINE_PROBE` from the host, 3 seconds, no
 proxy: `timeout 3 bash -c ': </dev/tcp/pypi.org/443' && echo answers` shows what it sees. When the
 network is there after all (only through `https_proxy`, or pypi.org blocked, or slow), put
 `OFFLINE=off`, or `OFFLINE_PROBE=HOST:PORT` that answers, in `~/.config/devbox/default.conf` (all
 projects) or the project's `.devbox.conf`: `OFFLINE=off devbox ...` on the command line changes
 nothing, the settings files are read over it. A container keeps the mode it was made with: `devbox
-restart` once the network is back. *`offline, and no image in DIR/docker`* and *`offline, and no
-Miniforge installer`*: that build or install was never done with the cache on; it needs the network
-once ([package-cache.md](package-cache.md)).
+restart` once the network is back. *`offline, and no image in DIR/docker`*, *`offline, and no image
+devbox-claude:latest`* and *`offline, and no Miniforge installer`*: that build or install was never
+done (with the cache on); it needs the network once ([package-cache.md](package-cache.md)).
+
+*`devbox: warning: offline: NAME starts without the network`* and *`NAME was made offline … devbox
+restart now that the network is back`*. A container made offline has an empty firewall allowlist
+(`devbox firewall: no DNS answer (offline?)` in `devbox logs`) and installs offline only. The first
+`devbox up` or `restart` with the network makes it again (Claude continues); a running one isn't
+interrupted, so `devbox up` only tells you. *`offline: IMAGE … stands in`*: a project's changed
+`APT_PACKAGES` image can't be built offline, so its last one runs until the network is back. `devbox
+upgrade` then brings everything up to date at once.
 
 *`devbox: warning: devbox-claude:latest was built from older files than DIR has, and stays`* (doctor:
 `… and the package cache keeps it`). With `PACKAGE_CACHE` the image comes from the cache first, so a

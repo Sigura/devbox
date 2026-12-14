@@ -30,8 +30,8 @@ ENV_FILE="$HOME/.config/devbox/secrets.env"   # GEMINI_API_KEY=..., PERFECTSMILE
 
 # PACKAGE_CACHE=/mnt/ml2datasets/package_cache   # one folder for what builds and installs download (the image, conda,
 #                               # pip, uv, pnpm, npm), shared by all projects; usually in ~/.config/devbox/default.conf
-# OFFLINE=auto                  # with it: auto: no network (OFFLINE_PROBE=pypi.org:443 silent) means build nothing and
-#                               # install from the cache only; on: always; off: never (docs/package-cache.md)
+# OFFLINE=auto                  # auto: no network (OFFLINE_PROBE=pypi.org:443 silent) means build nothing (the image at
+#                               # hand stays) and install offline, from the cache if set; on: always; off: never (docs/package-cache.md)
 # CACHE_SCOPE=user              # ~/.cache and IDE server volumes: user: shared by your projects; project: one per project
 FIREWALL=1                      # 1: IP allowlist; proxy: hostname allowlist via the devbox proxy, logged; 0: open
 # Extra hosts on top of allowlist.txt (devbox init suggests them from the code; devbox net allow adds more).

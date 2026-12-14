@@ -701,6 +701,7 @@ conda_stale() {
 
 # The settings files (.devbox.conf, ~/.config/devbox/default.conf) changed since the container was made → 0.
 conf_stale() { [ "$(label "$NAME" devbox.conf)" != "$(conf_sum)" ]; }
+made_offline() { [ "$(label "$NAME" devbox.offline 2>/dev/null)" = 1 ]; }
 
 # A container that never asked (bypass mode, APPROVALS answering allow) is about to be made with
 # settings that ask: say which file sets them and what to put back. The last mode per container
@@ -747,6 +748,7 @@ up() {
     elif [ "$(agent_of "$NAME")" != "$AGENT" ]; then why="AGENT=$(agent_of "$NAME") (now $AGENT)"
     elif gh_missing; then why="no devbox-gh (now GH_PR=on)"
     elif conf_stale; then why="older settings"
+    elif made_offline && ! offline; then why="no network (offline), which is back now"
     elif [ "$GPUS" != none ] && [ "$(docker inspect -f '{{len .HostConfig.DeviceRequests}}' "$NAME")" != 0 ] && gpu_broken; then
       why="GPUs, which can't start until the NVIDIA driver's reboot"; fi
     if [ -n "$why" ]; then
@@ -770,6 +772,7 @@ up() {
     local bi; bi="$(box_image)"
     [ "$bi" = "$IMAGE" ] || [ -z "$bi" ] || docker image inspect "$bi" >/dev/null 2>&1 \
       || echo "devbox: APT_PACKAGES or $EXTRA_DOCKERFILE changed since $NAME was made: devbox ${SESSION:+-s $SESSION }restart builds its image again (Claude continues)" >&2
+    ! made_offline || offline || warn "$NAME was made offline (firewall allowlist unresolved, installs from the cache only): devbox ${SESSION:+-s $SESSION }restart now that the network is back (Claude continues)"
     update_notice; hold_note; issues_note
     echo "devbox: $NAME is up — devbox ${SESSION:+-s $SESSION }attach"; return
   fi
@@ -817,6 +820,10 @@ up() {
        a+=(-e DEVBOX_RULES="$CLAUDE_RULES" -v "$CLAUDE_RULES:$CLAUDE_RULES:ro") ;;
   esac
 
+  if offline; then
+    a+=(--label devbox.offline=1)
+    warn "offline: $NAME starts without the network$([ "$FIREWALL" != 1 ] || echo ", its firewall allowlist unresolved"); the first devbox up or restart with the network makes it again (Claude continues)"
+  fi
   run_box "$NAME" "${a[@]}" "$BOX_IMAGE"
   features_note
   update_notice; hold_note; issues_note

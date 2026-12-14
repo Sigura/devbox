@@ -31,13 +31,18 @@ fi
 domains=($(sed 's/#.*//' /etc/devbox/allowlist.txt) ${DEVBOX_ALLOW_DOMAINS:-})
 ipset create devbox-allow hash:net -exist
 ipset flush devbox-allow
-for d in "${domains[@]}"; do
-  for ip in $(dig +short A "${d#.}" | grep -E '^[0-9.]+$' || true); do ipset add devbox-allow "$ip" -exist; done
-done
-# GitHub publishes its ranges (git over https/ssh)
-curl -fsS --max-time 10 https://api.github.com/meta \
-  | jq -r '(.git + .web + .api)[]' 2>/dev/null | grep -v : \
-  | while read -r net; do ipset add devbox-allow "$net" -exist; done || true
+# Offline the resolver can't answer: one quick try instead of a timeout per domain.
+if dig +short +time=2 +tries=1 A api.github.com | grep -qE '^[0-9.]+$'; then
+  for d in "${domains[@]}"; do
+    for ip in $(dig +short +time=2 +tries=1 A "${d#.}" | grep -E '^[0-9.]+$' || true); do ipset add devbox-allow "$ip" -exist; done
+  done
+  # GitHub publishes its ranges (git over https/ssh)
+  curl -fsS --max-time 10 https://api.github.com/meta \
+    | jq -r '(.git + .web + .api)[]' 2>/dev/null | grep -v : \
+    | while read -r net; do ipset add devbox-allow "$net" -exist; done || true
+else
+  echo "devbox firewall: no DNS answer (offline?): the allowlist stays empty until the container starts again with the network"
+fi
 
 iptables -A OUTPUT -p udp --dport 53 -j ACCEPT
 iptables -A OUTPUT -p tcp --dport 53 -j ACCEPT

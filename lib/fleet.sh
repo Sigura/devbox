@@ -75,14 +75,18 @@ need_image() {
     ! offline || { off="offline: "; fix="devbox build once the network is back"; }
     f="$(find "$PACKAGE_CACHE/docker" -maxdepth 1 -name "$IMAGE_REPO-????????????????.tar" -printf '%T@ %f\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2)"
     if [ -n "$old" ]; then
-      echo "devbox: warning: $off$IMAGE was built from older files than $DEVBOX_DIR has, and stays; $fix" >&2
+      warn "$off$IMAGE was built from older files than $DEVBOX_DIR has, and stays; $fix"
       return 0
     elif [ -n "$f" ]; then
       image_load "${f%.tar}"
-      echo "devbox: warning: ${off}that image was built from other files than $DEVBOX_DIR has; $fix" >&2
+      warn "${off}that image was built from other files than $DEVBOX_DIR has; $fix"
       return 0
     fi
     ! offline || die "offline, and no image in $PACKAGE_CACHE/docker: devbox build needs the network once; $(offline_fix)"
+  elif offline; then
+    # Without a cache only the image already here can stand in; the next run online builds the new one.
+    [ -z "$old" ] || { warn "offline: $IMAGE was built from older files than $DEVBOX_DIR has, and stays; the first devbox up with the network builds it again"; return 0; }
+    die "offline, and no image $IMAGE: devbox build needs the network once (PACKAGE_CACHE=DIR then keeps it for offline runs, docs/package-cache.md); $(offline_fix)"
   fi
   echo "devbox: $why" >&2
   build >&2
@@ -119,7 +123,15 @@ need_box_image() {
     ! docker image inspect "$BOX_IMAGE" >/dev/null 2>&1 || return 0
     ! image_load "$BOX_IMAGE" || return 0
   fi
-  ! offline || die "offline, and no $BOX_IMAGE in $PACKAGE_CACHE/docker: its APT_PACKAGES or $EXTRA_DOCKERFILE need the network once; $(offline_fix)"
+  if offline; then
+    # The project's last image (base or spec changed since) stands in until a run with the network builds this one.
+    local last; last="$(docker images "$(derived_repo)" --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | head -1)"
+    if [ "$NO_CACHE" != 1 ] && [ -n "$last" ]; then
+      warn "offline: $BOX_IMAGE (APT_PACKAGES, $EXTRA_DOCKERFILE or the base changed) can't be built; $last stands in until the first devbox up with the network builds it"
+      BOX_IMAGE="$last"; return 0
+    fi
+    die "offline, and no $BOX_IMAGE$(! cache_on || echo " in $PACKAGE_CACHE/docker"): its APT_PACKAGES or $EXTRA_DOCKERFILE need the network once; $(offline_fix)"
+  fi
   local id; id="$(docker image inspect -f '{{.Id}}' "$IMAGE")"
   echo "devbox: building $BOX_IMAGE: $IMAGE + ${APT_PACKAGES[*]:-}$([ ! -s "$PROJECT/$EXTRA_DOCKERFILE" ] || echo " + $EXTRA_DOCKERFILE")" >&2
   local nc=(); [ "$NO_CACHE" != 1 ] || nc=(--no-cache)

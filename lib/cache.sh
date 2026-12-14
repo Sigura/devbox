@@ -27,14 +27,15 @@ home_mount() {
   a+=(-v "$v:$2")
 }
 
-# OFFLINE=on|off; auto: with a package cache, when OFFLINE_PROBE (host:port) doesn't answer. Asked once a run.
+# OFFLINE=on|off; auto: when OFFLINE_PROBE (host:port) doesn't answer. Asked once a run.
 offline() {
   case "$OFFLINE" in on) return 0 ;; off) return 1 ;; esac
-  cache_on || return 1
   if [ -z "${OFFLINE_NOW:-}" ]; then
     OFFLINE_NOW=1
     ! timeout 3 bash -c ': </dev/tcp/$0/$1' "${OFFLINE_PROBE%:*}" "${OFFLINE_PROBE##*:}" 2>/dev/null || OFFLINE_NOW=0
-    [ "$OFFLINE_NOW" = 0 ] || echo "devbox: no answer from $OFFLINE_PROBE in 3 s: working offline, from $PACKAGE_CACHE; $(offline_fix)" >&2
+    if [ "$OFFLINE_NOW" = 1 ]; then
+      warn "no answer from $OFFLINE_PROBE in 3 s: working offline, $(if cache_on; then echo "from $PACKAGE_CACHE"; else echo "with what is already here (no PACKAGE_CACHE)"; fi); $(offline_fix)"
+    fi
   fi
   [ "$OFFLINE_NOW" = 1 ]
 }
@@ -51,26 +52,25 @@ offline_fix() {
 
 # box_args' part: the folder (writable in Claude's container and the Telegram one's engine, which install;
 # read-only in jobs and services, which run what it installed) and where each tool keeps its downloads in it.
+# Without one the tools keep their own caches (the ~/.cache volume) and the modes below apply to those.
 cache_args() {  # cache_args claude|tg|job
-  [ -n "$PACKAGE_CACHE" ] || return 0
   local c="$PACKAGE_CACHE" d
   if ! cache_on; then
-    echo "devbox: warning: no $c (PACKAGE_CACHE): no package cache; mkdir it, then devbox restart" >&2
-    return 0
-  fi
-  a+=(-e DEVBOX_PACKAGE_CACHE="$c")
-  if [[ $1 == @(claude|tg) ]] && cache_writable; then
+    [ -z "$c" ] || warn "no $c (PACKAGE_CACHE): no package cache; mkdir it, then devbox restart"
+  elif [[ $1 == @(claude|tg) ]] && cache_writable; then
+    a+=(-e DEVBOX_PACKAGE_CACHE="$c")
     for d in "${CACHE_DIRS[@]}"; do mkdir -p "$c/$d"; done
     a+=(-v "$c:$c" -v "$c/docker:$c/docker:ro"
       -e CONDA_PKGS_DIRS="$c/conda/pkgs" -e PIP_CACHE_DIR="$c/pip/cache" -e UV_CACHE_DIR="$c/uv"
       -e pnpm_config_store_dir="$c/pnpm" -e npm_config_store_dir="$c/pnpm" -e npm_config_cache="$c/npm"
       -e COREPACK_HOME="$c/corepack" -e BUN_INSTALL_CACHE_DIR="$c/bun")
   else
-    a+=(-v "$c:$c:ro")
+    a+=(-e DEVBOX_PACKAGE_CACHE="$c" -v "$c:$c:ro")
   fi
   if offline; then
-    a+=(-e DEVBOX_OFFLINE=1 -e CONDA_OFFLINE=1 -e UV_OFFLINE=1 -e PIP_NO_INDEX=1 -e PIP_FIND_LINKS="$c/pip/wheels"
+    a+=(-e DEVBOX_OFFLINE=1 -e CONDA_OFFLINE=1 -e UV_OFFLINE=1 -e PIP_NO_INDEX=1
       -e pnpm_config_offline=true -e npm_config_offline=true -e COREPACK_ENABLE_NETWORK=0)
+    ! cache_on || a+=(-e PIP_FIND_LINKS="$c/pip/wheels")
   elif [ "$NO_CACHE" = 1 ]; then
     # --no-cache: indexes and metadata fetched again, and what comes renews the cache.
     a+=(-e DEVBOX_NO_CACHE=1 -e CONDA_LOCAL_REPODATA_TTL=0 -e UV_REFRESH=1 -e npm_config_prefer_online=true)
