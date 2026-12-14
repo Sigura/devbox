@@ -55,8 +55,11 @@ build() {
 # --no-cache (NO_CACHE=1) builds afresh, Docker's layer cache skipped, and saves it to the cache.
 need_image() {
   local have why old=""
+  if [ "$NO_CACHE" = 1 ] && offline; then
+    warn "offline: --no-cache skipped, it needs the network; devbox up --no-cache once it is back"
+    NO_CACHE=0
+  fi
   if [ "$NO_CACHE" = 1 ] && [ -z "${NO_CACHE_BUILT:-}" ]; then
-    ! offline || die "--no-cache needs the network: $(offline_fix)"
     NO_CACHE_BUILT=1
     echo "devbox: --no-cache: building $IMAGE afresh (a few minutes)" >&2
     build --no-cache >&2
@@ -124,13 +127,17 @@ need_box_image() {
     ! image_load "$BOX_IMAGE" || return 0
   fi
   if offline; then
-    # The project's last image (base or spec changed since) stands in until a run with the network builds this one.
+    # Nothing is built offline: the project's last image (base or spec changed since) stands in, else the
+    # base without them, until a run with the network builds this one.
     local last; last="$(docker images "$(derived_repo)" --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | head -1)"
-    if [ "$NO_CACHE" != 1 ] && [ -n "$last" ]; then
+    if [ -n "$last" ]; then
       warn "offline: $BOX_IMAGE (APT_PACKAGES, $EXTRA_DOCKERFILE or the base changed) can't be built; $last stands in until the first devbox up with the network builds it"
-      BOX_IMAGE="$last"; return 0
+      BOX_IMAGE="$last"
+    else
+      warn "offline: $BOX_IMAGE can't be built, so $IMAGE runs without ${APT_PACKAGES[*]:-}$([ ! -s "$PROJECT/$EXTRA_DOCKERFILE" ] || echo " $EXTRA_DOCKERFILE") until the first devbox up with the network adds them"
+      BOX_IMAGE="$IMAGE"
     fi
-    die "offline, and no $BOX_IMAGE$(! cache_on || echo " in $PACKAGE_CACHE/docker"): its APT_PACKAGES or $EXTRA_DOCKERFILE need the network once; $(offline_fix)"
+    return 0
   fi
   local id; id="$(docker image inspect -f '{{.Id}}' "$IMAGE")"
   echo "devbox: building $BOX_IMAGE: $IMAGE + ${APT_PACKAGES[*]:-}$([ ! -s "$PROJECT/$EXTRA_DOCKERFILE" ] || echo " + $EXTRA_DOCKERFILE")" >&2

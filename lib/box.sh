@@ -384,10 +384,14 @@ llm_endpoint() {
     pin="$host:$ip"
   elif [[ $host =~ ^[0-9.]+$ ]]; then ip="$host"
   else
-    ip="$(getent ahostsv4 "$host" 2>/dev/null | awk 'NR == 1 {print $1}')"
+    ip="$(getent ahostsv4 "$host" 2>/dev/null | awk 'NR == 1 {print $1}')" || ip=""   # unresolved: said below
     pin="$host:$ip"
   fi
-  [ -n "$ip" ] || die "$2: can't resolve $host on this machine"
+  if [ -z "$ip" ]; then
+    offline || die "$2: can't resolve $host on this machine"
+    warn "offline: $2: can't resolve $host, so the container can't reach it; devbox restart once the network is back"
+    return 0
+  fi
   [ -z "$pin" ] || [[ ",$hosts," == *",$host,"* ]] || a+=(--add-host "$pin")
   [[ ",$hosts," == *",$host,"* ]] || hosts+=",$host"
   allow+="${allow:+ }$ip:$port"

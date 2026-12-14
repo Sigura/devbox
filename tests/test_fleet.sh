@@ -180,6 +180,13 @@ has "install --keep: says when it lands" "$out" "the next up/restart builds them
 (cd "$T/beta" && "$DEVBOX" -s exp install --keep sox >/dev/null 2>&1 </dev/null || true)
 eq "install --keep: no duplicates" "$(grep '^APT_PACKAGES=' "$T/beta/.devbox.conf")" "APT_PACKAGES=( espeak-ng sox )"
 has "install: bad name refused" "$(cd "$T/beta" && "$DEVBOX" -s exp install 'x;rm' 2>&1 </dev/null || true)" "isn't an apt package name"
+echo OFFLINE=on >> "$T/beta/.devbox.conf"
+: > "$STUB_LOG"; out="$(cd "$T/beta" && "$DEVBOX" -s exp install --keep ffmpeg 2>&1 </dev/null)" || fail "install --keep offline: $out"
+eq "install --keep offline: no apt" "$(grep -c 'apt-get' "$STUB_LOG" || true)" 0
+eq "install --keep offline: kept" "$(grep '^APT_PACKAGES=' "$T/beta/.devbox.conf")" "APT_PACKAGES=( espeak-ng sox ffmpeg )"
+has "install --keep offline: says when it lands" "$out" "warning: offline: ffmpeg not installed now, only added to APT_PACKAGES"
+has "install offline: stops, points to --keep" "$(cd "$T/beta" && "$DEVBOX" -s exp install jq 2>&1 </dev/null || true)" "offline: apt needs the network; devbox install --keep jq"
+sed -i '/^OFFLINE=/d' "$T/beta/.devbox.conf"
 sed -i '/^APT_PACKAGES=/d' "$T/beta/.devbox.conf"
 : > "$STUB_LOG"; out="$("$DEVBOX" -n alpha up 2>&1 </dev/null || true)"
 eq "up: a running box is not remade" "$(grep -c '^docker rm' "$STUB_LOG" || true)" 0

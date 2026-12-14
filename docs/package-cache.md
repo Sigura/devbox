@@ -57,8 +57,8 @@ with a package cache or without one. When it doesn't, or with `OFFLINE=on`, a ye
 - **No image is built.** An image that is only older than the checkout keeps running, with a warning;
   the first `devbox up` with the network builds the new one. With a cache, a missing image is loaded from
   `docker/`: the one of this checkout, else the newest one there (with a warning). A project's
-  `APT_PACKAGES` image is loaded when the cache has it, else the project's last one stands in (with a
-  warning). With no image at all, `devbox up` stops and says so: the first build needs the network once.
+  `APT_PACKAGES` image is loaded when the cache has it, else the project's last one stands in, else the
+  base image runs without those packages (with a warning either way). With no image at all, `devbox up` stops and says so: the first build needs the network once.
 - **The containers install offline**: `CONDA_OFFLINE=1`, `UV_OFFLINE=1`, `PIP_NO_INDEX=1`,
   `pnpm_config_offline=true`, `npm_config_offline=true`, `COREPACK_ENABLE_NETWORK=0`. With a cache they
   take what it has (`PIP_FIND_LINKS=<cache>/pip/wheels`; `devbox-conda` takes the Miniforge installer
@@ -89,8 +89,8 @@ With a network too, the cache comes first:
 built with Docker's `--no-cache` (the project's `APT_PACKAGES` image too) and saved over its tar, and
 the container fetches indexes and metadata again (`CONDA_LOCAL_REPODATA_TTL=0`, `UV_REFRESH=1`,
 npm's `prefer-online`, `devbox-conda` the latest Miniforge), keeping what it downloads. The container
-keeps that mode until the next `up`/`restart` without the flag. Offline, `--no-cache` stops: it needs
-the network. Without `PACKAGE_CACHE` the same modes apply to the tools' own caches in `~/.cache`.
+keeps that mode until the next `up`/`restart` without the flag. Offline, `--no-cache` is skipped with a warning:
+it needs the network. Without `PACKAGE_CACHE` the same modes apply to the tools' own caches in `~/.cache`.
 
 `OFFLINE=off` never does any of this (a proxy that the probe can't see through, say).
 

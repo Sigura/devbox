@@ -798,7 +798,14 @@ case "$cmd" in
   install)
     keep=0; [ "${1:-}" != --keep ] || { keep=1; shift; }
     [ $# -gt 0 ] || die "install [--keep] PKG..."
-    apt_names "$@"; need
+    apt_names "$@"
+    if offline; then
+      [ $keep = 1 ] || die "offline: apt needs the network; devbox install --keep $* adds them to APT_PACKAGES, and the first up/restart with the network builds them in"
+      . "$DEVBOX_DIR/wizard.sh"; CHANGED=0; conf_add APT_PACKAGES "$@"
+      warn "offline: $* not installed now, only added to APT_PACKAGES; the first devbox up/restart with the network builds them into the project's image"
+      exit 0
+    fi
+    need
     # The container's root has no DAC_OVERRIDE/FOWNER (--cap-drop ALL), which apt's _apt sandbox needs
     docker exec --privileged -u root -e DEBIAN_FRONTEND=noninteractive "$NAME" \
       sh -c 'apt-get update && apt-get install -y --no-install-recommends -- "$@"' sh "$@"

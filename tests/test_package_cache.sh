@@ -71,6 +71,14 @@ has "offline, no cache, no image: why" "$out" "offline, and no image devbox-clau
 out="$("$DEVBOX" upgrade -y </dev/null 2>&1)" && fail "upgrade offline: ran" || ok "upgrade offline: stops"
 has "upgrade offline: why" "$out" "upgrade builds the new image and needs the network"
 echo "$inputs" > "$STUB_IMG"
+: > "$STUB_LOG"; out="$("$DEVBOX" up --no-cache </dev/null 2>&1)" || fail "--no-cache offline: $out"
+has "--no-cache offline: skipped, said" "$out" "warning: offline: --no-cache skipped, it needs the network"
+eq "--no-cache offline: nothing built" "$(grep -c '^docker build' "$STUB_LOG" || true)" 0
+"$DEVBOX" down >/dev/null 2>&1 || true
+conf "" OFFLINE=on LLM_URL=http://nosuchllmhost:8000/v1
+: > "$STUB_LOG"; out="$("$DEVBOX" up </dev/null 2>&1)" || fail "LLM_URL offline, unresolved: $out"
+has "LLM_URL offline, unresolved: said" "$out" "warning: offline: LLM_URL: can't resolve nosuchllmhost"
+"$DEVBOX" down >/dev/null 2>&1 || true
 conf "" OFFLINE=off
 : > "$STUB_LOG"; "$DEVBOX" up </dev/null >/dev/null 2>&1 || fail "online, no cache"
 eq "online: not marked" "$(run_line | grep -c devbox.offline || true)" 0
@@ -204,8 +212,10 @@ has "project image, --no-cache: built afresh, not loaded" "$(grep -- '--label de
 eq "project image, --no-cache: not loaded" "$(grep -c "docker load -i $dtar" "$STUB_LOG" || true)" 0
 rm -f "$C/docker/devbox-claude-$inputs.tar"   # its base, saved by that build: the seed below saves it
 rm -f "$dtar"; conf "PACKAGE_CACHE=$C" "OFFLINE=on"
-out="$("$DEVBOX" up </dev/null 2>&1)" && fail "project image offline: built anyway" || ok "project image offline: stops"
-has "project image offline: why" "$out" "need the network once"
+: > "$STUB_LOG"; out="$("$DEVBOX" up </dev/null 2>&1)" || fail "project image offline, none at all: $out"
+has "project image offline, none at all: the base runs" "$(run_line)" " devbox-claude:latest"
+has "project image offline, none at all: said" "$out" "devbox-claude:latest runs without ffmpeg until the first devbox up with the network adds them"
+eq "project image offline, none at all: nothing built" "$(grep -c '^docker build' "$STUB_LOG" || true)" 0
 : > "$STUB_LOG"; out="$(STUB_DERIVED=devbox-claude-p:0123456789ab "$DEVBOX" up </dev/null 2>&1)" || fail "project image offline, an older one: $out"
 has "project image offline: the older one stands in" "$(run_line)" " devbox-claude-p:0123456789ab"
 has "project image offline: said" "$out" "devbox-claude-p:0123456789ab stands in until the first devbox up with the network builds it"

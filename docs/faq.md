@@ -414,7 +414,8 @@ restart now that the network is back`*. A container made offline has an empty fi
 (`devbox firewall: no DNS answer (offline?)` in `devbox logs`) and installs offline only. The first
 `devbox up` or `restart` with the network makes it again (Claude continues); a running one isn't
 interrupted, so `devbox up` only tells you. *`offline: IMAGE … stands in`*: a project's changed
-`APT_PACKAGES` image can't be built offline, so its last one runs until the network is back. `devbox
+`APT_PACKAGES` image can't be built offline, so its last one runs until the network is back
+(*`… runs without PACKAGES`*: there was none, so the base image runs without them). `devbox
 upgrade` then brings everything up to date at once.
 
 *`devbox: warning: devbox-claude:latest was built from older files than DIR has, and stays`* (doctor:
