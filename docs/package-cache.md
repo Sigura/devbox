@@ -72,6 +72,9 @@ with a package cache or without one. When it doesn't, or with `OFFLINE=on`, a ye
 - **Updating everything** once the network is back: `devbox upgrade` (new image, the running containers
   made again on it; it stops offline), and `devbox restart --no-cache` for a project's package indexes.
 
+Online without `PACKAGE_CACHE` (or with one you can't write), what is missing comes from the network
+and isn't kept for offline runs, with a warning each time: a built image, Miniforge's installer, pip's wheels.
+
 ## The cache first, `--no-cache`
 With a network too, the cache comes first:
 

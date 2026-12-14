@@ -418,6 +418,11 @@ interrupted, so `devbox up` only tells you. *`offline: IMAGE … stands in`*: a 
 (*`… runs without PACKAGES`*: there was none, so the base image runs without them). `devbox
 upgrade` then brings everything up to date at once.
 
+*`devbox: warning: no PACKAGE_CACHE: IMAGE isn't kept for offline runs`* and *`devbox-conda: warning: no
+writable package cache`*. The build or download worked, but there is no folder to keep it in, so an
+offline run can't have it again. `PACKAGE_CACHE=DIR` in `~/.config/devbox/default.conf` keeps them
+([package-cache.md](package-cache.md)); `devbox cache seed` copies what your containers already downloaded.
+
 *`devbox: warning: devbox-claude:latest was built from older files than DIR has, and stays`* (doctor:
 `… and the package cache keeps it`). With `PACKAGE_CACHE` the image comes from the cache first, so a
 devbox update isn't built on `up`/`restart`: `devbox up --no-cache` (or `devbox upgrade`) builds it

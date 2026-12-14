@@ -180,6 +180,11 @@ tar="$C/docker/devbox-claude-$inputs.tar"
 [ -f "$tar" ] && ok "build: image saved" || fail "build: image saved: $(ls "$C/docker")"
 [ ! -e "$C/docker/devbox-claude-0123456789abcdef.tar" ] && ok "build: the earlier one gone" || fail "build: the earlier one gone"
 [ -e "$C/docker/devbox-claude-other_0123456789ab.tar" ] && ok "build: a project's image stays" || fail "build: a project's image stays"
+eq "build with a cache: no warning" "$(grep -c "isn't kept for offline runs" <<<"$out" || true)" 0
+conf "" OFFLINE=off
+out="$("$DEVBOX" build 2>&1)" || fail "build without a cache: $out"
+has "build without a cache: says it isn't kept" "$out" "warning: no PACKAGE_CACHE: devbox-claude:latest isn't kept for offline runs"
+conf "PACKAGE_CACHE=$C" "OFFLINE=off"
 has "build: logged" "$(cat "$C/installs.log")" "image devbox-claude:latest saved as devbox-claude-$inputs.tar"
 
 # No image here, one in the cache: loaded, not built.
@@ -332,4 +337,7 @@ again; out="$(DEVBOX_OFFLINE=1 dc install)" && fail "offline, changed installer:
 rm -f "$C/conda/installers/"*
 again; out="$(DEVBOX_OFFLINE=1 dc install)" && fail "offline, no installer: ran" || ok "offline, no installer: stops"
 has "offline, no installer: why" "$out" "offline, and no Miniforge installer in $C/conda/installers"
+eq "with a cache: no warning about it" "$(grep -c 'no writable package cache' <<<"$out" || true)" 0
+again; out="$(C="" dc install)" || fail "conda.sh without a cache: $out"
+has "without a cache: downloads, says nothing is kept" "$out" "warning: no writable package cache (PACKAGE_CACHE on the host)"
 done_

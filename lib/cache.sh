@@ -85,7 +85,11 @@ image_tar() { echo "$PACKAGE_CACHE/docker/$(printf '%s' "$1" | tr '/:' '__').tar
 base_tar_name() { echo "$IMAGE_REPO-$(image_inputs)"; }   # the image built from this checkout's files
 # image_save REF NAME [OLD_GLOB]: REF as NAME's tar; then the tars matching OLD_GLOB (earlier ones) go.
 image_save() {
-  cache_writable || return 0
+  if ! cache_writable; then
+    if [ -z "$PACKAGE_CACHE" ]; then warn "no PACKAGE_CACHE: $1 isn't kept for offline runs; PACKAGE_CACHE=DIR in ${GLOBAL_CONF/#$HOME/\~} keeps it (docs/package-cache.md)"
+    else warn "$PACKAGE_CACHE (PACKAGE_CACHE) isn't there or writable for $(id -un): $1 isn't kept for offline runs"; fi
+    return 0
+  fi
   local f old; f="$(image_tar "$2")"
   mkdir -p "${f%/*}"
   echo "devbox: saving $1 to $f: a missing image then loads from it instead of rebuilding, offline too" >&2

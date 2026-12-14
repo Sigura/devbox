@@ -105,6 +105,7 @@ miniforge() {
   fi
   # The latest release's tag from github.com's redirect, not api.github.com: the API's anonymous
   # limit (60 an hour per IP) runs out on shared addresses, and no token belongs in the container.
+  [ -n "$keep" ] || echo "devbox-conda: warning: no writable package cache (PACKAGE_CACHE on the host): the Miniforge installer and pip's wheels aren't kept for offline installs" >&2
   rel=https://github.com/conda-forge/miniforge/releases
   tag="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$rel/latest")"; tag="${tag##*/}"
   url="$rel/download/$tag/Miniforge3-$tag-Linux-$a.sh"
