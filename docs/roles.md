@@ -27,9 +27,10 @@ ROLE_TEMPLATES+=( "ml=git@github.com:smile2impress/ml2danlapko-agent-template.gi
 
 ## Roles
 - `ROLE` is the kind of project: `devbox up --role NAME` (or `--role=NAME`; `devbox attach` takes
-  it too, for the `up` it does first) / `ROLE=NAME` in `.devbox.conf`. With neither it is `ml`, or
+  it too, for the `up` it does first) / `ROLE=NAME` in `.devbox.conf`. With neither it is `ml`;
   `web` in a folder with a `package.json` and none of Python's env files (`environment.yml`,
-  `requirements.txt`, `pyproject.toml`, `setup.py`). `--role none` adds no template and no conda. A container keeps the role it was
+  `requirements.txt`, `pyproject.toml`, `setup.py`); `android` in one with `gradlew` and
+  `settings.gradle(.kts)`, or `app/src/main/AndroidManifest.xml`, and neither of those. `--role none` adds no template and no conda. A container keeps the role it was
   made with (label `devbox.role`): a later `up`, `attach` or `restart` without `--role` doesn't
   switch it back to the settings' role; another `--role` makes it again with that one.
 - Role `ml` gets conda: the first start installs Miniforge and the project env in the container,
@@ -39,7 +40,8 @@ ROLE_TEMPLATES+=( "ml=git@github.com:smile2impress/ml2danlapko-agent-template.gi
   to Claude's prompt after `devbox-rules.md` (not with `CLAUDE_RULES=none`): the package manager of
   the lockfile through `corepack`, servers in the background on `0.0.0.0` for `PORTS`, Playwright
   screenshots sent to the user. A `roles/NAME.md` in devbox does the same for a role `NAME`; ports,
-  apt packages and allowed domains stay in the project's `.devbox.conf`. The samples question comes only with `--data`,
+  apt packages and allowed domains stay in the project's `.devbox.conf`, except role `android`'s
+  defaults below. The samples question comes only with `--data`,
   whatever the role.
 
 ## A web project: role `web`
@@ -64,3 +66,42 @@ devbox up --role web    # or ROLE=web in .devbox.conf; not needed when the folde
   the screenshot (in Telegram when the session has it). The project's `CLAUDE.md` takes precedence.
 - **Changing an existing container's role:** `devbox restart --role web` (or `devbox attach --role
   web` for a stopped one) makes it again with the role; without `--role` it keeps the one it has.
+
+## An Android project: role `android`
+For a Kotlin/Gradle Android app:
+```bash
+cd ~/my-app
+devbox up --role android    # or ROLE=android in .devbox.conf; not needed when the folder has gradlew and settings.gradle(.kts)
+```
+On top of the project's own settings (never written into `.devbox.conf`), the role gives every
+container of the project, jobs and services too:
+- **A JDK:** `openjdk-17-jdk-headless` in the project's image ([APT_PACKAGES](design.md)). JDK 17 is
+  what AGP 8 and 9 require at least, and what Android projects usually target. A project that lists
+  an `openjdk-*` package in `APT_PACKAGES` gets that one instead.
+- **The host's Android SDK, read-only**, at the same path: `ANDROID_SDK=/usr/lib/android-sdk` by default,
+  so `sdk.dir` in `local.properties` holds on both sides. `ANDROID_HOME` and `ANDROID_SDK_ROOT` point to
+  it, and `platform-tools` (`adb`) and `cmdline-tools/latest/bin` (`sdkmanager`) are on PATH. AGP can't
+  download a missing platform or build-tools there: you install it on the host with `sdkmanager`
+  ([FAQ](faq.md#android-role-android)). `ANDROID_SDK=""`: no SDK.
+- **Gradle's caches:** `GRADLE_CACHE=~/.gradle` by default, the host's own, read-write at the same path.
+  Dependencies are downloaded once for the host's Android Studio and every container, and `--offline`
+  builds work from the first start, also with no network (`OFFLINE`). The trade-off: Gradle on the
+  host and in containers write to the same caches. Gradle locks them per file, so builds side by side
+  are fine, but a killed build can leave a stale lock (`Timeout waiting to lock …`) until its daemon
+  is gone. Another path gets `GRADLE_USER_HOME`; `GRADLE_CACHE=""` keeps the caches in the container,
+  so every new container downloads several GB again.
+- **The hosts Gradle and AGP download from** in `ALLOW_DOMAINS`: `services.gradle.org`,
+  `downloads.gradle.org`, `plugins.gradle.org`, `dl.google.com`, `maven.google.com`,
+  `repo.maven.apache.org`, `repo1.maven.org`. Others the project needs (its own tools' GitHub
+  releases, say) go into its `ALLOW_DOMAINS`.
+- A folder already in `RO_MOUNTS`/`RW_MOUNTS` keeps the mode given there.
+- **Memory:** `org.gradle.jvmargs=-Xmx8192m` plus the Kotlin daemon needs about 10 GB. devbox sets no
+  limit unless `MEMORY` does; a lower one gets the daemon killed ([FAQ](faq.md#android-role-android)).
+- **No device:** the container has no USB, adb server or emulator. Claude builds the APK and gives you
+  `adb install -r <path>` for the host.
+- **What Claude is told** (`roles/android.md`, after `devbox-rules.md`): the project's
+  `scripts/check.sh`, else `./gradlew :app:compileDebugKotlin`, then unit tests, lint, and
+  `assembleDebug` only for an APK, `--offline` once cached; builds over about 10 minutes go to
+  `devbox job`; a missing SDK package or JDK is named with the host command, never worked around; no
+  claims about UI it can't run; keystores and signing settings are never read. The project's
+  `CLAUDE.md` takes precedence.

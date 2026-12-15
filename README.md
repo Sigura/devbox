@@ -314,7 +314,7 @@ only; your config files stay unchanged) and `devbox restart`.
 - [Project env](docs/env.md): conda or uv, built in a container
 - [Package cache and working offline](docs/package-cache.md) (`PACKAGE_CACHE`, `OFFLINE`): one folder for the image, conda, pip, uv and pnpm downloads of every project; builds and installs without a network
 - [Jobs, samples and patient data](docs/jobs.md)
-- [Roles](docs/roles.md): agent templates for new projects; `ml` (conda) and `web` (Node)
+- [Roles](docs/roles.md): agent templates for new projects; `ml` (conda), `web` (Node) and `android` (Kotlin/Gradle)
 - [Docker versions](docs/docker-versions.md): workstation and laptop
 - [Windows and WSL2](docs/wsl.md)
 - [FAQ](docs/faq.md): symptoms from real setups, why they happen and the fix

@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# ROLE=ml's conda, and docker volumes. Sourced by devbox.
+# ROLE=ml's conda, ROLE=android's SDK and Gradle, and docker volumes. Sourced by devbox.
 
 # ROLE=ml: conda, installed by Claude's container itself on its first start (devbox-conda, session.sh)
 # into a docker volume of the project's own, mounted at ~/.devbox/conda: writable in Claude's
@@ -23,6 +23,35 @@ conda_need() {
 conda_changed() {
   [ -s "$(conda_stamp)" ] || return 0
   (cd "$PROJECT" && sha256sum -c --quiet --ignore-missing "$(conda_stamp)" 2>/dev/null | sed -n 's/: FAILED$//p')
+}
+# ROLE=android: what a Kotlin/Gradle build needs, on top of the project's own settings and never
+# written into them: a JDK in the project's image, the host's SDK read-only and Gradle's caches
+# read-write at the same paths, and the hosts Gradle and AGP download from (docs/roles.md).
+ANDROID_JDK=openjdk-17-jdk-headless
+ANDROID_DOMAINS="services.gradle.org downloads.gradle.org plugins.gradle.org dl.google.com maven.google.com repo.maven.apache.org repo1.maven.org"
+# APT_PACKAGES, plus the role's JDK unless the project names a JDK of its own.
+box_packages() {
+  local p jdk=0
+  for p in ${APT_PACKAGES[@]+"${APT_PACKAGES[@]}"}; do printf '%s\n' "$p"; [[ $p != openjdk-* ]] || jdk=1; done
+  [ "$ROLE" != android ] || [ $jdk = 1 ] || echo "$ANDROID_JDK"
+}
+in_mounts() { local m; for m in "${RO_MOUNTS[@]}" "${RW_MOUNTS[@]}"; do [ "${m%/}" != "${1%/}" ] || return 0; done; return 1; }
+# Appends to box_args' a; $1 = its kind. A folder RO_MOUNTS/RW_MOUNTS already has keeps its mode there.
+android_args() {
+  [ "$ROLE" = android ] || return 0
+  local d
+  for d in $ANDROID_DOMAINS; do [[ " $ALLOW_DOMAINS " == *" $d "* ]] || ALLOW_DOMAINS+="${ALLOW_DOMAINS:+ }$d"; done
+  if [ -z "$ANDROID_SDK" ]; then :
+  elif [ -d "$ANDROID_SDK" ]; then
+    in_mounts "$ANDROID_SDK" || a+=(-v "$ANDROID_SDK:$ANDROID_SDK:ro")
+    a+=(-e ANDROID_HOME="$ANDROID_SDK" -e ANDROID_SDK_ROOT="$ANDROID_SDK")
+  else
+    warn "no Android SDK at $ANDROID_SDK (ANDROID_SDK): ${2:-the container} starts without one; install it on the host or set ANDROID_SDK in .devbox.conf, then devbox restart"
+  fi
+  [ -n "$GRADLE_CACHE" ] || return 0
+  mkdir -p "$GRADLE_CACHE"
+  in_mounts "$GRADLE_CACHE" || a+=(-v "$GRADLE_CACHE:$GRADLE_CACHE")
+  [ "$GRADLE_CACHE" = "$HOME/.gradle" ] || a+=(-e GRADLE_USER_HOME="$GRADLE_CACHE")
 }
 vol_exists() { docker volume inspect "$1" >/dev/null 2>&1; }
 # A new volume belongs to you (docker makes it root's).

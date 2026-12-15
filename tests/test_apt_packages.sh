@@ -96,6 +96,14 @@ eq "own IMAGE: nothing built" "$(builds)" 0
 has "own IMAGE: doctor says the packages are ignored" "$("$DEVBOX" doctor 2>&1 || true)" "APT_PACKAGES/.devbox/Dockerfile.extra are ignored: IMAGE=devbox-claude:20261001-0800 is your own"
 sed -i '$d' .devbox.conf
 
+# ROLE=android: a JDK in the project's image, unless the project names one.
+printf 'ROLE=android\nANDROID_SDK=""\nGRADLE_CACHE=""\n' > .devbox.conf; rm -f .devbox/Dockerfile.extra
+up >/dev/null
+has "android: JDK 17 built in" "$(cat "$T/images.dockerfile")" "--no-install-recommends openjdk-17-jdk-headless "
+printf 'ROLE=android\nANDROID_SDK=""\nGRADLE_CACHE=""\nAPT_PACKAGES=( openjdk-21-jdk-headless espeak-ng )\n' > .devbox.conf
+up >/dev/null
+has "android: the project's JDK instead" "$(cat "$T/images.dockerfile")" "--no-install-recommends openjdk-21-jdk-headless espeak-ng &&"
+
 # A running container on the derived image: current while its base is the current one.
 eq "ls: derived on the current base is current" "$(STUB_BOX_IMAGE="$third" "$DEVBOX" ls | grep boxed | awk '{print $3}')" current
 eq "ls: derived on an older base is OUTDATED" "$(STUB_BOX_IMAGE="$third" STUB_BASE_ID=sha:base9 "$DEVBOX" ls | grep boxed | awk '{print $3}')" OUTDATED

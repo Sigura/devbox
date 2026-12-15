@@ -514,3 +514,25 @@ A path built from a variable (`source $ZSH_CUSTOM/x`) still needs a `DOTFILES` e
 *My conda env is active on the host; is it used in the container?* No. Your own conda is never
 mounted or run. Role `ml` projects get their own conda, installed by the container into a Docker
 volume ([Project env](env.md)); other roles use the image's Python.
+
+## Android (role `android`)
+
+*Gradle fails with `Failed to find target with hash string 'android-37'`, `Failed to install the
+following SDK components`, or that the SDK folder is not writable.* The container mounts the host's
+SDK (`ANDROID_SDK`, default `/usr/lib/android-sdk`) read-only, so AGP can't download what's missing.
+Install the package the error names on the host, e.g. `sdkmanager "platforms;android-37"` or
+`sdkmanager "build-tools;36.0.0"`; the container sees it at once. `devbox up` warns
+`no Android SDK at …` when the folder is missing: install the SDK there or set `ANDROID_SDK` in
+`.devbox.conf`, then `devbox restart`.
+
+*The Gradle build stops with `Gradle build daemon disappeared unexpectedly`, `Killed` or exit code
+137.* The kernel killed the Gradle daemon for memory. The daemon's heap (`org.gradle.jvmargs=-Xmx…` in
+`gradle.properties`) plus the Kotlin daemon has to fit in the container's limit: with `-Xmx8192m`,
+about 10 GB. devbox sets no limit unless `MEMORY` does (`devbox config | grep MEMORY`): raise it or
+remove it in `.devbox.conf` and `devbox restart`, or lower `-Xmx`. `dmesg | grep -i oom` on the host
+confirms it.
+
+*Claude can't install the APK or check the UI on a phone.* The container has no USB device, no adb
+connection and no emulator (no KVM, no display). Claude builds the APK and gives you
+`adb install -r <path>` to run on the host; what only a device shows is marked "verify on a device".
+JVM screenshot tests (Roborazzi, Paparazzi) do run in the container.

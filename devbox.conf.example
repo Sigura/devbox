@@ -98,7 +98,10 @@ ALLOW_DOMAINS="s3.eu-west-1.amazonaws.com ml2datasets.s3.eu-west-1.amazonaws.com
 # GIT_SIGNING=off               # your git config signs commits: turn signing off in containers only
 #                               # (keys never enter them); default host = your config as is
 # ROLE=none                     # no env built without asking (--role on up). No ROLE line: ml, or web (no conda, rules for
-#                               # a Node project) in a folder with a package.json and no Python env files
+#                               # a Node project) in a folder with a package.json and no Python env files, or
+#                               # android (Kotlin/Gradle: JDK, SDK, Gradle cache, domains) with gradlew + settings.gradle(.kts)
+# ANDROID_SDK=/opt/android-sdk  # ROLE=android: the host's SDK, read-only at the same path (default /usr/lib/android-sdk; "" none)
+# GRADLE_CACHE=""               # ROLE=android: Gradle's caches in the container only (default ~/.gradle, the host's, read-write)
 # ROLE_TEMPLATES+=( "ml=git@github.com:smile2impress/ml2danlapko-agent-template.git" )   # role → template (repo or folder), added on an empty folder's first `up`; none by default
 # BASH_MAX_OUTPUT=30000         # command output Claude reads inline, in characters (default 10000; empty: Claude Code's own)
 # CLAUDE_RULES=none             # drop devbox-rules.md, or CLAUDE_RULES=/path/to/rules.md

@@ -39,6 +39,8 @@
 #                                                   ROLE_TEMPLATES has one (none by default). ROLE=ml: the
 #                                                   first start installs conda and the project env in the
 #                                                   container (devbox-conda; doctor says when deps change)
+#                                                   ROLE=android: a JDK, the host's ANDROID_SDK (ro) and
+#                                                   ~/.gradle (rw), Gradle's domains (docs/roles.md)
 #   devbox samples DIR[:N] [SAMPLE OPTS]            only (re)fill the samples, no container
 #     SAMPLE OPTS: --samples DIR[:N] (repeatable)   all entries of DIR (N given: N random ones) -> inputs/samples/<DIR name>
 #                  --samples-n N  --samples-glob '*.txp'  --samples-seed S  --samples-copy  --samples-refresh
@@ -498,8 +500,14 @@ GIT_SIGNING=host         # host: your git config as is (signed commits fail in c
 DOTFILES=()              # your shell/editor config, read-only at the same path: paths relative to ~ (or absolute),
                          # e.g. (.bashrc .inputrc .tmux.conf .oh-my-zsh); missing ones are skipped
 ROLE=""                  # kind of project: ml gets conda and a project env in a docker volume (--role overrides); none
-                         # and any other role get no conda; web also gets devbox's rules for a Node project (roles/web.md).
-                         # Empty: ml, or web in a folder with a package.json and no Python env files
+                         # and any other role get no conda; web also gets devbox's rules for a Node project (roles/web.md),
+                         # android those for a Kotlin/Gradle one (roles/android.md) and the JDK, SDK, Gradle cache and
+                         # domains below. Empty: ml; web in a folder with a package.json and no Python env files; android
+                         # with gradlew and settings.gradle(.kts), or app/src/main/AndroidManifest.xml, and neither
+ANDROID_SDK=/usr/lib/android-sdk   # ROLE=android: the host's Android SDK, read-only at the same path, as ANDROID_HOME;
+                         # empty: none. Missing packages are installed on the host (sdkmanager)
+GRADLE_CACHE="$HOME/.gradle"       # ROLE=android: Gradle's caches, read-write at the same path, shared with the host's
+                         # Gradle and Android Studio; empty: the container's own, gone when it is made again
 ROLE_TEMPLATES=()        # ROLE=template (git URL or folder): an empty folder of that role gets it on its first `up`.
                          # Its claude/ goes to .claude/, templates/settings.json to .claude/settings.json.
                          # None by default; devbox template adds one to any project
@@ -512,14 +520,17 @@ done
 [ "${PROJECTS_MCP_PROJECTS[*]-}" = "${machine_projects[*]-}" ] \
   || echo "devbox: PROJECTS_MCP_PROJECTS in $PROJECT/.devbox.conf is ignored: it is machine-wide ($GLOBAL_CONF)" >&2
 PROJECTS_MCP_PROJECTS=(${machine_projects[@]+"${machine_projects[@]}"})
-# The role of a project whose settings name none: web for a Node project without Python's files, else ml.
+# The role of a project whose settings name none: ml with Python's files, else web for a Node project,
+# android for a Gradle/Android one, else ml.
 role_default() {
   local f
-  [ -f "$PROJECT/package.json" ] || { echo ml; return 0; }
   for f in environment.yml environment.yaml requirements-dev.txt requirements.txt pyproject.toml setup.py; do
     [ ! -f "$PROJECT/$f" ] || { echo ml; return 0; }
   done
-  echo web
+  if [ -f "$PROJECT/package.json" ]; then echo web
+  elif { [ -f "$PROJECT/gradlew" ] && { [ -f "$PROJECT/settings.gradle" ] || [ -f "$PROJECT/settings.gradle.kts" ]; }; } \
+    || [ -f "$PROJECT/app/src/main/AndroidManifest.xml" ]; then echo android
+  else echo ml; fi
 }
 [ -n "$ROLE" ] || ROLE="$(role_default)"
 # LLM_PROVIDER: its file gives the servers and the default models; what the project set itself stays.
@@ -895,5 +906,5 @@ case "$cmd" in
   config)
     # shellcheck disable=SC2090  # names, not expansions
     declare -p NAME CONTAINER_NAME PROJECT IMAGE BASE CONDA_ROOT GPUS FIREWALL TG_BOT TG_DAEMON TG_NAME CLAUDE_RULES CLAUDE_HOME \
-             CLAUDE_ARGS BASH_MAX_OUTPUT ALLOW_DOMAINS IDE_EXTENSIONS IDE_AGENT JOB_NOTIFY APPROVALS LOGIN_SHELL DOTFILES ROLE ROLE_TEMPLATES RO_MOUNTS RW_MOUNTS PACKAGE_CACHE OFFLINE PORTS APT_PACKAGES SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
+             CLAUDE_ARGS BASH_MAX_OUTPUT ALLOW_DOMAINS IDE_EXTENSIONS IDE_AGENT JOB_NOTIFY APPROVALS LOGIN_SHELL DOTFILES ROLE ROLE_TEMPLATES ANDROID_SDK GRADLE_CACHE RO_MOUNTS RW_MOUNTS PACKAGE_CACHE OFFLINE PORTS APT_PACKAGES SAMPLES SAMPLES_N SAMPLES_GLOB SAMPLES_DEST SAMPLES_ANONYMIZE 2>/dev/null ;;
 esac

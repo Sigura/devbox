@@ -99,7 +99,7 @@ need_image() {
 # base, named per project and tagged from a hash of the base's ID and that spec: a new base or a
 # changed spec is a tag that doesn't exist yet, so it gets built. An IMAGE of your own is left alone.
 EXTRA_DOCKERFILE=.devbox/Dockerfile.extra
-derived_on() { [ "$IMAGE" = "$IMAGE_REPO:latest" ] && { [ ${#APT_PACKAGES[@]} -gt 0 ] || [ -s "$PROJECT/$EXTRA_DOCKERFILE" ]; }; }
+derived_on() { [ "$IMAGE" = "$IMAGE_REPO:latest" ] && { [ -n "$(box_packages)" ] || [ -s "$PROJECT/$EXTRA_DOCKERFILE" ]; }; }
 derived_repo() {
   local n="${NAME%"${SESSION:+-$SESSION}"}"
   printf '%s-%s' "$IMAGE_REPO" "$(printf '%s' "$n" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_.-' '-' | sed 's/[^a-z0-9]*$//')"
@@ -107,10 +107,11 @@ derived_repo() {
 # Dockerfile.extra first: a repo it adds is there for APT_PACKAGES. FROM the tag, not the ID: BuildKit
 # reads an image ID as a name to pull. The tag's hash covers the ID.
 derived_dockerfile() {
+  local pk; pk="$(box_packages | paste -sd' ' -)"
   echo "FROM $IMAGE"
   [ ! -s "$PROJECT/$EXTRA_DOCKERFILE" ] || cat "$PROJECT/$EXTRA_DOCKERFILE"
-  [ ${#APT_PACKAGES[@]} -eq 0 ] \
-    || echo "RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ${APT_PACKAGES[*]} && rm -rf /var/lib/apt/lists/*"
+  [ -z "$pk" ] \
+    || echo "RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $pk && rm -rf /var/lib/apt/lists/*"
 }
 # The image this project's containers run: $IMAGE or its derived one; empty while the base is missing.
 box_image() {
@@ -140,9 +141,9 @@ need_box_image() {
     return 0
   fi
   local id; id="$(docker image inspect -f '{{.Id}}' "$IMAGE")"
-  echo "devbox: building $BOX_IMAGE: $IMAGE + ${APT_PACKAGES[*]:-}$([ ! -s "$PROJECT/$EXTRA_DOCKERFILE" ] || echo " + $EXTRA_DOCKERFILE")" >&2
+  echo "devbox: building $BOX_IMAGE: $IMAGE + $(box_packages | paste -sd' ' -)$([ ! -s "$PROJECT/$EXTRA_DOCKERFILE" ] || echo " + $EXTRA_DOCKERFILE")" >&2
   local nc=(); [ "$NO_CACHE" != 1 ] || nc=(--no-cache)
-  derived_dockerfile | docker build "${nc[@]}" --label devbox.derived=1 --label devbox.base="$id" --label devbox.project="$PROJECT" -t "$BOX_IMAGE" - >&2 \
+  docker build "${nc[@]}" --label devbox.derived=1 --label devbox.base="$id" --label devbox.project="$PROJECT" -t "$BOX_IMAGE" - <<<"$(derived_dockerfile)" >&2 \
     || die "$BOX_IMAGE didn't build (output above): fix APT_PACKAGES or $EXTRA_DOCKERFILE, then devbox up again"
   image_save "$BOX_IMAGE" "$BOX_IMAGE" "$(printf '%s' "$(derived_repo)" | tr '/:' '__')_????????????.tar"
 }

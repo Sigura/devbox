@@ -19,6 +19,8 @@ fi
 if [ -d "${DEVBOX_CONDA_ENV:-/nonexistent}/conda-meta" ] && command -v conda >/dev/null; then
   conda activate "$DEVBOX_CONDA_ENV"
 fi
+# ROLE=android: the SDK's adb and sdkmanager.
+if [ -n "${ANDROID_HOME:-}" ]; then case ":$PATH:" in *":$ANDROID_HOME/platform-tools:"*) ;; *) export PATH="$PATH:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin" ;; esac; fi
 # LLM_TOOLS_DIR of the provider file: after everything else, so its commands shadow none.
 if [ -n "${DEVBOX_LLM_TOOLS:-}" ]; then case ":$PATH:" in *":$DEVBOX_LLM_TOOLS:"*) ;; *) export PATH="$PATH:$DEVBOX_LLM_TOOLS" ;; esac; fi
 [ -n "${DEVBOX_PROJECT:-}" ] && [ "$PWD" = "$HOME" ] && { cd "$DEVBOX_PROJECT" || true; }

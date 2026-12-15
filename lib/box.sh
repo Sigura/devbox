@@ -249,6 +249,7 @@ box_args() {
     --cap-add SETUID --cap-add SETGID --cap-add CHOWN --cap-add KILL -e TERM=xterm-256color -e TZ="$(cat /etc/timezone 2>/dev/null || echo UTC)"
     -e DEVBOX_PROJECT="$PROJECT"
     -v "$PROJECT:$PROJECT")
+  android_args "$kind" "$2"
   home_mount cache "$HOME/.cache"
   [ "$kind" = claude ] && cache_writable || a+=(-e CONDA_PKGS_DIRS="$HOME/.cache/conda/pkgs")
   case "$FIREWALL" in
@@ -511,7 +512,7 @@ FEATURES=(
   "JOB_MCP;GitHub and tools;Jobs MCP;the agent runs devbox jobs;JOB_MCP=restart|off;JOB_MCP=on"
   "PROJECTS_MCP;GitHub and tools;Projects MCP;the agent starts other projects;PROJECTS_MCP=off;PROJECTS_MCP=on (trusted only)"
   "FIREWALL;Network;Firewall;outbound allowlist;--network proxy|open;--network ip"
-  "ROLE;Project;Role;ml: conda and a project env;--role ml|web|none;--role ml|web|none"
+  "ROLE;Project;Role;ml: conda and a project env;--role ml|web|android|none;--role ml|web|android|none"
   "GPUS;Project;GPUs;GPUs for the containers;--gpus none;--gpus all"
   "SAMPLES;Project;Samples;data samples in $SAMPLES_DEST;SAMPLES=();--samples DIR[:N]"
   "PACKAGE_CACHE;Project;Package cache;downloads shared by projects;PACKAGE_CACHE=;PACKAGE_CACHE=DIR"
