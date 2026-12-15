@@ -27,7 +27,7 @@ devbox restart
 | `rerun_ci` | re-run the failed jobs of a PR's head-commit runs (`gh run rerun --failed`), for a failure that isn't the change's: a network flake, a runner problem |
 | `review_comments`, `reply_review_comment` | inline review comments (with ids), reviews and comments; reply to one |
 
-**Mounted repos.** A folder of `RW_MOUNTS` that is a git repo (a `.git` folder) at `devbox up` gets
+**Mounted repos.** A folder of `RW_MOUNTS` (or of `devbox mount SRC rw`) that is a git repo (a `.git` folder) at `devbox up` gets
 the same tools: Claude passes its path as `repo` (`push` with `repo: /data/other-repo`), commits in
 that folder, and the PRs go to that folder's own GitHub `origin`, with the same rules (`GH_PUSH_BRANCHES`,
 the default branch protected, `GH_FORCE_PUSH`). Without `repo` a tool works on the project. Each such

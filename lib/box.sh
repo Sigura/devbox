@@ -241,6 +241,27 @@ mount_there() {  # mount_there KIND DIR
   echo "devbox: warning: no $2 (RO_MOUNTS/RW_MOUNTS in .devbox.conf): not mounted; devbox restart once it is there" >&2
   return 1
 }
+# The live mounts (devbox mount) whose bind under LIVE_DIR is still there, "MODE SRC" each: Claude's container
+# gets them at their own path when it is made, so a restart keeps them where devbox mount put them.
+live_mounts() {
+  local f b mode src
+  for f in "$LIVE_DIR"/.*.mount; do
+    [ -f "$f" ] || continue
+    b="${f##*/.}"; b="${b%.mount}"; read -r mode src < "$f" || continue
+    mountpoint -q "$LIVE_DIR/$b" 2>/dev/null && [ -d "$src" ] && printf '%s %s\n' "$mode" "$src"
+  done
+}
+# A folder RO_MOUNTS has that devbox mount made writable: rw in the container made next.
+live_rw() { live_mounts | grep -qxF "rw ${1%/}"; }
+# Live mounts Claude's container doesn't have at their own path (mounted while it was stopped).
+live_missing() {
+  local mode src have
+  have="$(docker inspect -f '{{range .Mounts}}{{println .Destination}}{{end}}' "$NAME")"
+  while read -r mode src; do
+    [ "$src" = "$PROJECT" ] || in_mounts "$src" || grep -qxF "$src" <<<"$have" || return 0
+  done < <(live_mounts)
+  return 1
+}
 box_args() {
   local kind="$1" m
   a+=(--init --label devbox.project="$PROJECT"
@@ -279,8 +300,16 @@ box_args() {
   # Signing keys never enter a container; GIT_SIGNING=off turns signing off there (git's env config).
   [ "$GIT_SIGNING" = off ] && a+=(-e GIT_CONFIG_COUNT=2 -e GIT_CONFIG_KEY_0=commit.gpgsign -e GIT_CONFIG_VALUE_0=false
     -e GIT_CONFIG_KEY_1=tag.gpgSign -e GIT_CONFIG_VALUE_1=false)
-  for m in "${RO_MOUNTS[@]}"; do mount_there "$kind" "$m" && a+=(-v "$m:$m:ro"); done
+  for m in "${RO_MOUNTS[@]}"; do
+    if [ "$kind" = claude ] && live_rw "$m"; then a+=(-v "$m:$m"); else mount_there "$kind" "$m" && a+=(-v "$m:$m:ro"); fi
+  done
   for m in "${RW_MOUNTS[@]}"; do mount_there "$kind" "$m" && a+=(-v "$m:$m"); done
+  if [ "$kind" = claude ]; then
+    local mode src
+    while read -r mode src; do
+      [ "$src" = "$PROJECT" ] || in_mounts "$src" || a+=(-v "$src:$src$([ "$mode" = rw ] || echo :ro)")
+    done < <(live_mounts)
+  fi
   cache_args "$kind"
   if [ "$PROTECT_HOST" = 1 ]; then
     # Files the container could edit that later execute on the host outside the sandbox. devbox
@@ -752,6 +781,7 @@ up() {
     elif [ "${fw:-0}" != "$FIREWALL" ]; then why="FIREWALL=${fw:-0} (now $FIREWALL)"
     elif [ "$(agent_of "$NAME")" != "$AGENT" ]; then why="AGENT=$(agent_of "$NAME") (now $AGENT)"
     elif gh_missing; then why="no devbox-gh (now GH_PR=on)"
+    elif live_missing; then why="fewer live mounts (devbox mount)"
     elif conf_stale; then why="older settings"
     elif made_offline && ! offline; then why="no network (offline), which is back now"
     elif [ "$GPUS" != none ] && [ "$(docker inspect -f '{{len .HostConfig.DeviceRequests}}' "$NAME")" != 0 ] && gpu_broken; then

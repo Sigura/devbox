@@ -202,6 +202,16 @@ run="$(grep '^docker run -d --name gamma ' "$STUB_LOG")"
 [ -f "$T/gamma/.devbox.conf" ] && ok "up: .devbox.conf made before the mount" || fail "up: .devbox.conf made before the mount"
 has "up: .devbox.conf read-only" "$run" "-v $T/gamma/.devbox.conf:$T/gamma/.devbox.conf:ro"
 has "up: settings labelled" "$run" "--label devbox.conf=$(sum "$T/gamma")"
+# Live mounts (devbox mount) whose host bind is there: the new container has them at their own path, with their mode.
+lm="$HOME/.devbox/mounts/gamma"; mkdir -p "$T/lro" "$T/lrw" "$T/lgone" "$T/mbin" "$lm"
+echo "ro $T/lro" > "$lm/.lro.mount"; echo "rw $T/lrw" > "$lm/.lrw.mount"; echo "ro $T/lgone" > "$lm/.lgone.mount"
+printf '#!/bin/sh\ncase "$2" in */lro|*/lrw) exit 0 ;; esac; exit 1\n' > "$T/mbin/mountpoint"; chmod +x "$T/mbin/mountpoint"
+: > "$STUB_LOG"; (cd "$T/gamma" && PATH="$T/mbin:$PATH" "$DEVBOX" up >/dev/null 2>&1 </dev/null || true)
+run="$(grep '^docker run -d --name gamma ' "$STUB_LOG")"
+has "up: a live mount at its own path, read-only" "$run" "-v $T/lro:$T/lro:ro "
+has "up: a live rw mount at its own path" "$run" "-v $T/lrw:$T/lrw "
+eq "up: a live mount whose host bind is gone left out" "$(grep -c -- "-v $T/lgone" <<<"$run" || true)" 0
+rm -rf "$lm" "$T/mbin"
 
 # reset: this project's containers (by label), conda volume, settings, logs and samples; nothing else.
 cd "$T/alpha" || exit 1

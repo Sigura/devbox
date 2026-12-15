@@ -22,9 +22,10 @@ gh_up() {
   fi
   gh_running "$NAME" && return 0
   mkdir -p "$d" "$(dirname "$(gh_mirror "$NAME")")" "$PROJECT/.devbox/logs"; chmod 700 "$d"
-  # RW_MOUNTS that are git repos: their PRs too, each tool's repo argument picks one.
-  local m repos=()
-  for m in "${RW_MOUNTS[@]}"; do [ ! -f "${m%/}/.git/config" ] || repos+=(--repo "${m%/}"); done
+  # RW_MOUNTS and rw live mounts that are git repos: their PRs too, each tool's repo argument picks one.
+  local m repos=() live
+  mapfile -t live < <(live_mounts | sed -n 's/^rw //p' | while read -r m; do in_mounts "$m" || echo "$m"; done)
+  for m in "${RW_MOUNTS[@]}" ${live[@]+"${live[@]}"}; do [ ! -f "${m%/}/.git/config" ] || repos+=(--repo "${m%/}"); done
   # A watchdog loop starts the server again if it dies; the bridge in the container reconnects.
   (cd "$PROJECT" || exit; setsid bash -c 'while :; do python3 -I "$0" serve --project "$1" --sock "$2" --branches "$3" --mirror "$4" --force "$5" "${@:6}"
     echo "$(date -Is) devbox-gh exited ($?), starting it again"; sleep 2; done' \
