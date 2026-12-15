@@ -203,7 +203,8 @@
 #           it); TG_DAEMON=off no daemon; JOB_NOTIFY=off no message when a job ends. More: telegram/README.md
 # Pull requests (GH_PR=on by default, docs/gh.md): Claude pushes feature branches (GH_PUSH_BRANCHES) and opens,
 #         updates and watches PRs of the project's GitHub origin through devbox-gh, an MCP server on
-#         the host with your gh login (gh-mcp.py; devbox up starts it, down stops it, doctor checks it)
+#         the host with your gh login (gh-mcp.py; devbox up starts it, down stops it, doctor checks it);
+#         git repos among RW_MOUNTS too (a tool's repo argument)
 # Network (FIREWALL=proxy): one egress proxy container, hostname allowlist per container, request log
 #         devbox net allow HOST...     add to this project's ALLOW_DOMAINS (applies at once with the proxy)
 #         devbox net denied            hosts the proxy refused for this project's containers

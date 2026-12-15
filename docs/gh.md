@@ -11,7 +11,7 @@ echo 'GH_PR=off' >> .devbox.conf   # this project; or in ~/.config/devbox/defaul
 devbox restart
 ```
 
-**What Claude can do**, always on the project's `origin` repo on GitHub:
+**What Claude can do**, on the project's `origin` repo on GitHub (or a mounted repo's, below):
 
 | Tool | Does |
 |---|---|
@@ -26,6 +26,14 @@ devbox restart
 | `ci_logs` | the CI runs of a PR's head commit, with the last 150 lines of failed steps and error lines (FAIL, error, Traceback) above them |
 | `rerun_ci` | re-run the failed jobs of a PR's head-commit runs (`gh run rerun --failed`), for a failure that isn't the change's: a network flake, a runner problem |
 | `review_comments`, `reply_review_comment` | inline review comments (with ids), reviews and comments; reply to one |
+
+**Mounted repos.** A folder of `RW_MOUNTS` that is a git repo (a `.git` folder) at `devbox up` gets
+the same tools: Claude passes its path as `repo` (`push` with `repo: /data/other-repo`), commits in
+that folder, and the PRs go to that folder's own GitHub `origin`, with the same rules (`GH_PUSH_BRANCHES`,
+the default branch protected, `GH_FORCE_PUSH`). Without `repo` a tool works on the project. Each such
+repo has a bare copy of its own beside the project's, in `~/.devbox/gh-mirror/<container>.repos/`. A
+repo mounted or made later (`devbox mount SRC rw`, a `git init` in a mount) needs `devbox restart`;
+`RO_MOUNTS` never get the tools.
 
 No merge, close or other repo. A typical run: Claude commits, `push`, `create_pr`
 (number 12), then `pr_status 12` until CI ends, `ci_logs 12` when it fails, fixes (or `rerun_ci 12` when the failure is a flake), commits, `push`

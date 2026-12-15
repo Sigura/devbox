@@ -2,9 +2,10 @@
 """Pull requests for one project, from inside its devbox container, without credentials in it.
 
   gh-mcp.py serve --project DIR --sock PATH --mirror GITDIR [--branches 'feat/* fix/* claude/*']
-                  [--force on|off]
+                  [--force on|off] [--repo MOUNT]...
                      on the host: an MCP server on a unix socket that runs git push and gh with
-                     your own login, for the repo of DIR's origin only
+                     your own login, for the repo of DIR's origin only, and each --repo's (an RW
+                     mount; the tools' repo argument picks it)
   gh-mcp.py serve-jobs --project DIR --sock PATH --devbox DEVBOX [--session NAME] [--mode restart|on]
                      on the host: devbox-jobs, the project's `devbox job`s as MCP tools (JOB_MCP)
   gh-mcp.py serve-projects --root DIR --sock PATH --devbox DEVBOX [--own PROJECT]
@@ -19,7 +20,7 @@
 Each tool is a fixed git/gh command with checked arguments: pushes go only to branches matching
 --branches, never to master, main or the repo's default branch, and forced only when asked (never with --force off), with a
 lease on the remote branch as the container last fetched it; delete_branch takes only such branches,
-with the same lease and none that an open PR comes from; there is no merge, close or other repo.
+with the same lease and none that an open PR comes from; there is no merge, close or repo but DIR's and --repo's.
 
 The host never runs git in DIR: the container can write all of DIR/.git, and git takes its config
 (core.sshCommand, the remote, ...) from there, via a .git/commondir or a .git it swapped in, too.
@@ -32,6 +33,7 @@ import argparse
 import base64
 import fcntl
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -383,8 +385,47 @@ class Project:
         return f"replied to comment {cid} on PR #{n}"
 
 
+class Repos:
+    """The project and the git repos among its RW_MOUNTS, each a Project with a mirror of its own; a tool's
+    `repo` argument picks one (default: the project). Only the folders devbox up passed, never another."""
+    name = Project.name
+
+    def __init__(self, path, others, branches, mirror, log=print, force=True):
+        self.path = path
+        self.main = Project(path, branches, mirror, log, force)
+        base = mirror[:-4] if mirror.endswith(".git") else mirror
+        self.others = {}
+        for o in others:
+            h = hashlib.sha1(o.encode()).hexdigest()[:10]
+            self.others[o] = Project(o, branches, os.path.join(f"{base}.repos", f"{os.path.basename(o)}-{h}.git"),
+                                     log, force)
+        self.tools = self.main.tools
+        self.instructions = self.main.instructions
+        if self.others:
+            self.tools = {n: (d, {**p, "repo": REPO}, r) for n, (d, p, r) in self.main.tools.items()}
+            self.instructions += (" For a mounted repo (" + ", ".join(self.others) + "), pass its path as repo, "
+                                  "and run git for it in that folder.")
+
+    def pick(self, a):
+        r = a.get("repo")
+        if r in (None, ""):
+            return self.main
+        if isinstance(r, str) and self.path in (os.path.normpath(r), os.path.realpath(r)):
+            return self.main
+        if isinstance(r, str) and os.path.normpath(r) in self.others:
+            return self.others[os.path.normpath(r)]
+        raise ToolError(f"repo: not one devbox-gh serves: {r!r} (it has {self.path}"
+                        + "".join(f", {o}" for o in self.others) + "; a repo among RW_MOUNTS needs devbox restart)")
+
+    def __getattr__(self, tool):
+        if tool not in TOOLS:
+            raise AttributeError(tool)
+        return lambda a: getattr(self.pick(a), tool)(a)
+
+
 S, I, B = {"type": "string"}, {"type": "integer"}, {"type": "boolean"}
 BRANCH = {"type": "string", "description": "branch name; default: the checked-out branch"}
+REPO = {"type": "string", "description": "a mounted repo's path; default: the project"}
 TOOLS = {
     "push": ("Push a local branch to the project's origin on GitHub (never master, main or the default "
              "branch; only branches matching the allowed patterns).",
@@ -707,9 +748,9 @@ def serve(args):
         project = Projects(os.path.realpath(args.root), args.devbox, args.own and os.path.realpath(args.own), log)
         what = "projects"
     else:
-        project = Project(os.path.realpath(args.project), args.branches, os.path.realpath(args.mirror),
-                          log, force=args.force == "on")
-        what = f"pushes to: {args.branches}, forced: {args.force}"
+        project = Repos(os.path.realpath(args.project), [os.path.normpath(r) for r in args.repo], args.branches,
+                        os.path.realpath(args.mirror), log, force=args.force == "on")
+        what = f"pushes to: {args.branches}, forced: {args.force}" + "".join(f", repo {r}" for r in project.others)
 
     class Handler(socketserver.StreamRequestHandler):
         def handle(self):
@@ -754,64 +795,75 @@ def ping(args):
         return 1
 
 
-def local_git(*args, data=False):
-    p = subprocess.run(["git", *args], capture_output=True, text=not data)
+def local_git(*args, data=False, cwd=None):
+    p = subprocess.run(["git", *args], capture_output=True, text=not data, cwd=cwd)
     if p.returncode != 0:
         raise ToolError(f"git {' '.join(args[:2])} failed: {(p.stderr.decode() if data else p.stderr).strip()[-1000:]}")
     return p.stdout
 
 
-def checked_out():
-    b = local_git("rev-parse", "--abbrev-ref", "HEAD").strip()
+def checked_out(cwd=None):
+    b = local_git("rev-parse", "--abbrev-ref", "HEAD", cwd=cwd).strip()
     if b == "HEAD":
         raise ToolError("no branch checked out (detached HEAD): give the branch")
     return b
 
 
-def origin_tips():
-    return local_git("for-each-ref", "--format=%(objectname)", "refs/remotes/origin/").split()
+def origin_tips(cwd=None):
+    return local_git("for-each-ref", "--format=%(objectname)", "refs/remotes/origin/", cwd=cwd).split()
 
 
-def origin_tip(b):
+def origin_tip(b, cwd=None):
     """origin/b's commit as this repo last fetched it, the lease of a forced push or a delete; None without one."""
     p = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{b}^{{commit}}"],
-                       capture_output=True, text=True) if isinstance(b, str) else None
+                       capture_output=True, text=True, cwd=cwd) if isinstance(b, str) else None
     return p.stdout.strip() if p and p.returncode == 0 else None
 
 
-def bundle_of(rev):
+def bundle_of(rev, cwd=None):
     """A bundle of rev's commits that origin/* don't have, base64; None when there are none."""
-    if local_git("rev-list", "--count", rev, "--not", "--remotes=origin", "--").strip() == "0":
+    if local_git("rev-list", "--count", rev, "--not", "--remotes=origin", "--", cwd=cwd).strip() == "0":
         return None
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "b.bundle")
-        local_git("bundle", "create", "-q", path, rev, "--not", "--remotes=origin")
+        local_git("bundle", "create", "-q", path, rev, "--not", "--remotes=origin", cwd=cwd)
         with open(path, "rb") as f:
             return base64.b64encode(f.read()).decode()
+
+
+def repo_dir(a):
+    """Where the bridge runs git: the repo argument's folder, else where Claude runs (the project)."""
+    r = a.get("repo")
+    if r in (None, ""):
+        return None
+    if not isinstance(r, str) or not os.path.isdir(r):
+        raise ToolError(f"repo: no folder {r!r} here")
+    return r
 
 
 def prepare(name, a):
     """The bridge's part of push, create_pr, fetch and delete_branch: what only the container's own repo knows."""
     a = dict(a)
+    cwd = repo_dir(a)
     if name in ("push", "create_pr") and not a.get("branch"):
-        a["branch"] = checked_out()
+        a["branch"] = checked_out(cwd)
     if name == "push":
         b = a["branch"]
         p = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{b}^{{commit}}"],
-                           capture_output=True, text=True) if isinstance(b, str) else None
+                           capture_output=True, text=True, cwd=cwd) if isinstance(b, str) else None
         a["sha"] = p.stdout.strip() if p and p.returncode == 0 else None
         if a["sha"]:
-            a["bundle"] = bundle_of(f"refs/heads/{b}")
+            a["bundle"] = bundle_of(f"refs/heads/{b}", cwd)
         if a["sha"] and a.get("force"):
-            a["lease"] = origin_tip(b)
+            a["lease"] = origin_tip(b, cwd)
     if name == "delete_branch":
-        a["lease"] = origin_tip(a.get("branch"))
+        a["lease"] = origin_tip(a.get("branch"), cwd)
     if name == "fetch":
-        a["have"] = origin_tips()
+        a["have"] = origin_tips(cwd)
     return a
 
 
-def apply_fetch(extra):
+def apply_fetch(extra, cwd=None):
     """origin/* in the container's repo := the host's, from the bundle the server sent."""
     refs = extra.get("refs") or {}
     if extra.get("bundle"):
@@ -819,12 +871,13 @@ def apply_fetch(extra):
             path = os.path.join(d, "f.bundle")
             with open(path, "wb") as f:
                 f.write(base64.b64decode(extra["bundle"]))
-            local_git("bundle", "unbundle", path)
+            local_git("bundle", "unbundle", path, cwd=cwd)
     cmds = [f"update {r} {c}" for r, c in refs.items()
             if r.startswith("refs/remotes/origin/") and SHA.fullmatch(c) and "\n" not in r]
-    cmds += [f"delete {r}" for r in local_git("for-each-ref", "--format=%(refname)", "refs/remotes/origin/").split()
+    cmds += [f"delete {r}" for r in local_git("for-each-ref", "--format=%(refname)", "refs/remotes/origin/", cwd=cwd).split()
              if r not in refs and r != "refs/remotes/origin/HEAD"]
-    p = subprocess.run(["git", "update-ref", "--stdin"], input="\n".join(cmds) + "\n", capture_output=True, text=True)
+    p = subprocess.run(["git", "update-ref", "--stdin"], input="\n".join(cmds) + "\n", capture_output=True, text=True,
+                       cwd=cwd)
     if p.returncode != 0:
         raise ToolError(f"updating origin/* failed: {p.stderr.strip()[-1000:]}")
 
@@ -952,13 +1005,14 @@ def bridge(args):
         name = p.get("name")
         if name == "delete_branch" and isinstance(reply.get("result"), dict) and not reply["result"].get("isError"):
             try:
-                local_git("update-ref", "-d", f"refs/remotes/origin/{p['arguments']['branch']}")
+                local_git("update-ref", "-d", f"refs/remotes/origin/{p['arguments']['branch']}",
+                          cwd=repo_dir(p["arguments"]))
             except ToolError as e:
                 return tool_result(mid, f"deleted on GitHub, but origin/* here wasn't updated (fetch): {e}")
         extra = (reply.get("result") or {}).pop("devbox", None)
         if extra is not None and not reply["result"].get("isError"):
             try:
-                apply_fetch(extra)
+                apply_fetch(extra, repo_dir(p["arguments"]))
             except (ToolError, ValueError) as e:
                 return tool_result(mid, f"fetched on the host, but: {e}")
         return reply
@@ -1017,6 +1071,7 @@ def main():
     p.add_argument("--origin", default="")
     p.add_argument("--branches", default="feat/* fix/* claude/*")
     p.add_argument("--force", choices=["on", "off"], default="on")
+    p.add_argument("--repo", action="append", default=[], help="a git repo among RW_MOUNTS: its PRs, too")
     p = sub.add_parser("serve-jobs")
     p.add_argument("--project", required=True)
     p.add_argument("--sock", required=True)

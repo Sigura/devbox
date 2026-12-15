@@ -29,6 +29,7 @@ case "$*" in
   "run view 11"*) { echo "  FAIL early test"; seq 1 300 | sed 's/^/log line /'; } ;;
   "run view"*) echo "wrong run" ;;
   "api --paginate repos/o/r/labels"*) printf 'bug\nagent-authored\n' ;;
+  "api --paginate repos/o/m/labels"*) printf 'agent-authored\n' ;;
   "api repos/o/r/pulls?state=open&head=o:feat/open "*) echo 9 ;;
 esac
 EOF
@@ -192,6 +193,33 @@ has "a changed origin refused" "$(sock="$s3" call list_prs '{}')" "ERROR: the pr
 eq "the mirror keeps its origin" "$(git --git-dir="$T/mirror/late.git" config remote.origin.url)" https://github.com/o/r.git
 kill "$late"; wait "$late" 2>/dev/null || true
 
+# --repo (RW_MOUNTS that are git repos): the tools take repo, its path; the bridge runs git there, not in the project.
+git init -q --bare "$T/morigin.git"; m="$T/mnt"; git init -q -b master "$m"
+git -C "$m" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+git -C "$m" remote add origin https://github.com/o/m.git; git config --global url."$T/morigin.git".insteadOf https://github.com/o/m.git
+git -C "$m" push -q origin master 2>/dev/null
+git -C "$m" checkout -q -b feat/m; git -C "$m" -c user.name=t -c user.email=t@t commit -q --allow-empty -m m
+s4="$T/s/sock4"
+python3 -I "$GHMCP" serve --project "$p" --sock "$s4" --branches 'feat/*' --mirror "$T/mirror/r4.git" --repo "$m/" >>"$T/serve.log" 2>&1 &
+rsrv=$!; for _ in $(seq 50); do python3 -I "$GHMCP" ping "$s4" && break; sleep 0.1; done
+out="$(sock="$s4" mcp '{"jsonrpc":"2.0","id":1,"method":"tools/list"}')"
+eq "repo: every tool takes it" "$(sed -n 2p <<<"$out" | python3 -c 'import json,sys; print(sorted({"repo" in t["inputSchema"]["properties"] for t in json.load(sys.stdin)["result"]["tools"]}))')" "[True]"
+has "repo: named in the instructions" "$(sed -n 1p <<<"$out")" "$m"
+has "repo: push of its checked-out branch" "$(sock="$s4" call push "{\"repo\":\"$m\"}")" "pushed feat/m to o/m"
+eq "repo: on its origin" "$(git --git-dir="$T/morigin.git" rev-parse feat/m)" "$(git -C "$m" rev-parse feat/m)"
+[ -d "$T/mirror/r4.repos" ] && ok "repo: a mirror of its own" || fail "repo: a mirror of its own"
+has "repo: fetch" "$(sock="$s4" call fetch "{\"repo\":\"$m\"}")" "fetched o/m"
+eq "repo: fetch updates its origin/*" "$(git -C "$m" rev-parse origin/feat/m)" "$(git -C "$m" rev-parse feat/m)"
+git rev-parse -q --verify origin/feat/m >/dev/null && fail "repo: fetch leaves the project's origin/*" || ok "repo: fetch leaves the project's origin/*"
+: > "$GH_LOG"; sock="$s4" call create_pr "{\"repo\":\"$m\",\"title\":\"T\"}" >/dev/null
+has "repo: create_pr on its GitHub repo" "$(cat "$GH_LOG")" "pr create -R o/m --head feat/m --base master"
+: > "$GH_LOG"; sock="$s4" call add_labels "{\"repo\":\"$m\",\"number\":7,\"labels\":[\"agent-authored\"]}" >/dev/null
+has "repo: add_labels on its GitHub repo" "$(cat "$GH_LOG")" "api -X POST repos/o/m/issues/7/labels"
+has "repo: default the project" "$(sock="$s4" call push '{"branch":"feat/x"}')" "pushed feat/x to o/r"
+has "repo: another folder refused" "$(sock="$s4" call list_prs "{\"repo\":\"$T/late\"}")" "ERROR: repo: not one devbox-gh serves"
+has "repo: without --repo refused" "$(call list_prs "{\"repo\":\"$m\"}")" "ERROR: repo: not one devbox-gh serves"
+kill "$rsrv"; wait "$rsrv" 2>/dev/null || true
+
 has "bridge without a server" "$(python3 -I "$GHMCP" bridge "$T/s/none" </dev/null 2>&1 || true)" "no server on $T/s/none"
 
 # --env VAR (VS Code's shared mcp.json): the socket from the container's env; unset: a server without tools.
@@ -239,7 +267,7 @@ STUB
 chmod +x "$T/dbin/docker"; export STUB_LOG="$T/docker.log"
 mkdir -p "$T/box"; cd "$T/box" || exit 1; git init -q; touch README.md
 git remote add origin https://github.com/o/r.git
-printf 'GPUS=none\nGH_PR=on\n' > .devbox.conf
+mkdir -p "$T/plain"; printf 'GPUS=none\nGH_PR=on\nRW_MOUNTS=("%s" "%s")\n' "$m" "$T/plain" > .devbox.conf
 "$DEVBOX" up >/dev/null 2>&1 || fail "up with GH_PR=on"
 d="$HOME/.devbox/gh/box"
 run="$(grep -- '--name box ' "$STUB_LOG" || true)"
@@ -247,7 +275,8 @@ has "up: socket path for Claude" "$run" "DEVBOX_GH_SOCK=$d/sock"
 has "up: only the socket's folder mounted" "$run" "-v $d:$d "
 python3 -I "$GHMCP" ping "$d/sock" && ok "up: server running" || fail "up: server running"
 has "up: its repo copy outside what's mounted" "$(pgrep -af -- "--sock $d/sock" | grep -v bash)" \
-  "--mirror $HOME/.devbox/gh-mirror/box.git --force on"
+  "--mirror $HOME/.devbox/gh-mirror/box.git --force on --repo $m"
+case "$(pgrep -af -- "--sock $d/sock" | grep -v bash)" in *"--repo $T/plain"*) fail "up: an RW mount without .git isn't a repo" ;; *) ok "up: an RW mount without .git isn't a repo" ;; esac
 eq "up: folder yours only" "$(stat -c %a "$d")" 700
 pid="$(cat "$d/pid")"
 pkill -f -- "--sock $d/sock"

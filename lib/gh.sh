@@ -22,10 +22,13 @@ gh_up() {
   fi
   gh_running "$NAME" && return 0
   mkdir -p "$d" "$(dirname "$(gh_mirror "$NAME")")" "$PROJECT/.devbox/logs"; chmod 700 "$d"
+  # RW_MOUNTS that are git repos: their PRs too, each tool's repo argument picks one.
+  local m repos=()
+  for m in "${RW_MOUNTS[@]}"; do [ ! -f "${m%/}/.git/config" ] || repos+=(--repo "${m%/}"); done
   # A watchdog loop starts the server again if it dies; the bridge in the container reconnects.
-  (cd "$PROJECT" || exit; setsid bash -c 'while :; do python3 -I "$0" serve --project "$1" --sock "$2" --branches "$3" --mirror "$4" --force "$5"
+  (cd "$PROJECT" || exit; setsid bash -c 'while :; do python3 -I "$0" serve --project "$1" --sock "$2" --branches "$3" --mirror "$4" --force "$5" "${@:6}"
     echo "$(date -Is) devbox-gh exited ($?), starting it again"; sleep 2; done' \
-    "$DEVBOX_DIR/gh-mcp.py" "$PROJECT" "$d/sock" "$GH_PUSH_BRANCHES" "$(gh_mirror "$NAME")" "$GH_FORCE_PUSH" </dev/null >>"$PROJECT/.devbox/logs/gh.log" 2>&1 & echo $! > "$d/pid")
+    "$DEVBOX_DIR/gh-mcp.py" "$PROJECT" "$d/sock" "$GH_PUSH_BRANCHES" "$(gh_mirror "$NAME")" "$GH_FORCE_PUSH" "${repos[@]}" </dev/null >>"$PROJECT/.devbox/logs/gh.log" 2>&1 & echo $! > "$d/pid")
   local _; for _ in $(seq 20); do gh_running "$NAME" && return 0; sleep 0.1; done
   echo "devbox: devbox-gh didn't start: $PROJECT/.devbox/logs/gh.log" >&2
 }
