@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Pull requests for one project, from inside its devbox container, without credentials in it.
 
-  gh-mcp.py serve --project DIR --sock PATH --mirror GITDIR [--branches 'feat/* fix/* claude/*']
+  gh-mcp.py serve --project DIR --sock PATH --mirror GITDIR [--branches '*']
                   [--force on|off] [--repo MOUNT]...
                      on the host: an MCP server on a unix socket that runs git push and gh with
                      your own login, for the repo of DIR's origin only, and each --repo's (an RW
@@ -1069,7 +1069,7 @@ def main():
     p.add_argument("--mirror", required=True)
     # Unused: a watchdog started by an older devbox still passes it when it restarts the server.
     p.add_argument("--origin", default="")
-    p.add_argument("--branches", default="feat/* fix/* claude/*")
+    p.add_argument("--branches", default="*")
     p.add_argument("--force", choices=["on", "off"], default="on")
     p.add_argument("--repo", action="append", default=[], help="a git repo among RW_MOUNTS: its PRs, too")
     p = sub.add_parser("serve-jobs")

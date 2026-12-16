@@ -15,7 +15,7 @@ devbox restart
 
 | Tool | Does |
 |---|---|
-| `push` | push a branch (default: the checked-out one); only `GH_PUSH_BRANCHES` (`feat/* fix/* claude/*`), never `master`, `main` or the default branch. `force: true` replaces the remote branch after a rebase, with `--force-with-lease` on `origin/<branch>` as the container last fetched it; `GH_FORCE_PUSH=off` (`.devbox.conf`, then `devbox restart`) turns that off |
+| `push` | push a branch (default: the checked-out one); only `GH_PUSH_BRANCHES` (default `*`: any branch; narrow it with e.g. `"feat/* fix/* claude/*"`), never `master`, `main` or the default branch. `force: true` replaces the remote branch after a rebase, with `--force-with-lease` on `origin/<branch>` as the container last fetched it; `GH_FORCE_PUSH=off` (`.devbox.conf`, then `devbox restart`) turns that off |
 | `fetch` | `git fetch origin` on the host (the container can't), into the container's `origin/*`, so Claude can rebase onto the remote branch |
 | `delete_branch` | delete a branch on GitHub that is no longer needed (merged, abandoned): only `GH_PUSH_BRANCHES`, never `master`, `main` or the default branch, not while a PR from it is open, and only as `origin/<branch>` was at the container's last fetch (`--force-with-lease`) |
 | `create_pr` | open a PR from a pushed branch (draft if asked); returns its number and URL |
@@ -57,8 +57,8 @@ same way. Delete the copy when it gets in the way (the origin changed, say); the
 it again.
 
 **What remains.** Whoever steers Claude, a prompt injection included, can push branches matching
-`GH_PUSH_BRANCHES` (forced too, unless `GH_FORCE_PUSH=off`: their commits on GitHub can be replaced), open, edit and comment on PRs and re-run their failed CI jobs in this one repo. Protect the default branch
-on GitHub too. More in [the design doc](design.md#4-security-model-and-what-you-may-have-missed).
+`GH_PUSH_BRANCHES`, by default every branch but the default one (forced too, unless `GH_FORCE_PUSH=off`: their commits on GitHub can be replaced), open, edit and comment on PRs and re-run their failed CI jobs in this one repo. Protect the default branch
+on GitHub too, and narrow `GH_PUSH_BRANCHES` when the repo has shared branches (`develop`, `release/*`). More in [the design doc](design.md#4-security-model-and-what-you-may-have-missed).
 
 **Troubleshooting**
 - The server restarting (an update, `devbox restart`, a crash its watchdog restarts) needs nothing:

@@ -247,11 +247,13 @@ coproc BR { python3 -I "$GHMCP" bridge "$sock" 2>"$T/bridge.err"; }
 ask() { echo "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":\"tools/list\"}" >&"${BR[1]}"; read -r -t 20 reply <&"${BR[0]}"; echo "$reply"; }
 has "bridge: before the restart" "$(ask 1)" '"id": 1, "result"'
 kill "$srv"; wait "$srv" 2>/dev/null || [ $? = 143 ]   # SIGTERM
-python3 -I "$GHMCP" serve --project "$p" --sock "$sock" --branches 'feat/*' --mirror "$mirror" --force off >>"$T/serve.log" 2>&1 &
+python3 -I "$GHMCP" serve --project "$p" --sock "$sock" --mirror "$mirror" --force off >>"$T/serve.log" 2>&1 &
 srv=$!
 has "bridge: after the restart, same session" "$(ask 2)" '"id": 2, "result"'
 br_pid="$BR_PID" br_in="${BR[1]}"; exec {br_in}>&-; rc=0; wait "$br_pid" || rc=$?
 eq "bridge: exits when Claude closes it" "$rc" 0
+has "push default branches: master still refused" "$(cd "$p" && call push '{"branch":"master"}')" "ERROR: master is protected"
+has "push default branches: any other name allowed" "$(cd "$p" && call push '{"branch":"ML-1/x"}')" "ERROR: no local branch ML-1/x"
 has "push force: refused by a server with --force off" "$(cd "$p" && call push '{"branch":"feat/x","force":true}')" "ERROR: forced pushes are turned off for this project (GH_FORCE_PUSH=off)"
 # devbox wiring (stub docker): up starts the server and mounts only its folder; down stops it.
 mkdir -p "$T/dbin"; export PATH="$T/dbin:$PATH"

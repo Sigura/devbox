@@ -201,7 +201,7 @@
 #           for Claude, docs/jobs.md)
 #           Settings (.devbox.conf): TG_BOT=NAME a bot of its own for this project (then tg setup in
 #           it); TG_DAEMON=off no daemon; JOB_NOTIFY=off no message when a job ends. More: telegram/README.md
-# Pull requests (GH_PR=on by default, docs/gh.md): Claude pushes feature branches (GH_PUSH_BRANCHES) and opens,
+# Pull requests (GH_PR=on by default, docs/gh.md): Claude pushes branches (GH_PUSH_BRANCHES) and opens,
 #         updates and watches PRs of the project's GitHub origin through devbox-gh, an MCP server on
 #         the host with your gh login (gh-mcp.py; devbox up starts it, down stops it, doctor checks it);
 #         git repos among RW_MOUNTS too (a tool's repo argument)
@@ -459,7 +459,7 @@ OFFLINE_PROBE=pypi.org:443   # host:port whose answer means the network is there
 GH_PR=on                 # on: Claude pushes branches and opens/updates PRs of the project's GitHub origin
                          # through devbox-gh, an MCP server on the host using your gh login and git
                          # credentials (gh-mcp.py); none of them enter the container. off: no devbox-gh
-GH_PUSH_BRANCHES="feat/* fix/* claude/*"   # branches devbox-gh may push (never master, main, the default branch)
+GH_PUSH_BRANCHES="*"     # branches devbox-gh may push (never master, main, the default branch)
 GH_FORCE_PUSH=on         # on: its push may replace such a branch after a rebase (--force-with-lease on the branch as
                          # the container last fetched it). off: never forced
 BASH_MAX_OUTPUT=10000    # characters of a command's output Claude reads inline; beyond it, a preview and a file to
