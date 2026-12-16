@@ -97,8 +97,8 @@ TS
   has "unchanged edit: nothing; unknown message or chat: too late" "$out" "same {} unknown 🤷 other chat 🤷"
   eq "edit of a queued message: only the new text is typed" "$typed" \
     '^[[200~<channel source="plugin:telegram:telegram" chat_id="42">^Mzero^M</channel>^[[201~^M^[[200~<channel source="plugin:telegram:telegram" chat_id="42" message_id="1">^MONE +file^M</channel>^[[201~^M'
-  # The status in a private chat is a draft with ⏹, which interrupts Claude (Esc in its pane) and ends
-  # the turn; the final line comes as a silent message. A group's status stays a message, edited.
+  # The status in a private chat is a draft, ⏹ off (STOP_BUTTON); its update still interrupts Claude (Esc in
+  # its pane) and ends the turn; the final line comes as a silent message. A group's status stays a message, edited.
   cat > "$T/draft.ts" <<TS
 import { readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
@@ -143,11 +143,11 @@ TS
     bash -c 'exec -a claude bash -c "bun \"\$1\"; :" sh "$1" --channels plugin:telegram@claude-plugins-official' sh "$T/draft.ts" 2>"$T/draft.err")"
   wait_for '[ -s "$T/draft.bin" ]' || true
   pressed="$(cat -v "$T/draft.bin")"; tmux -L tgtest kill-session -t d 2>/dev/null || true
-  eq "status draft: ⏹, one stop, the final lines, a group's message" "$out" "$(cat <<'EOT'
-draft 42 ⚙️ Bash: List files true
+  eq "status draft: ⏹ off, one stop, the final lines, a group's message" "$out" "$(cat <<'EOT'
+draft 42 ⚙️ Bash: List files false
 wrong draft id
 send 42 "⏹ Stopped after 0:00 · 0 tools" silent
-draft 42 ⚙️ Bash: List files true
+draft 42 ⚙️ Bash: List files false
 send 42 "✅ Done in 0:00 · 1 tool" silent
 group
 send -100 "⚙️ Bash: List files" silent
@@ -857,6 +857,13 @@ eq "read-only access.json: not written" "$(cat "$T/roacc/access.json"; ls "$T/ro
   echo "assertAllowedChat(args.chat_id as string); console.log('allowed', typeof args.chat_id)"
 } > "$T/numeric.ts"
 eq "numeric chat_id (OpenCode's models): passes the allowlist" "$(bun "$T/numeric.ts" "$T/roacc" 2>&1)" "allowed string"
+# ⏹ (can_stop), when on, only in a plain chat: with topics Telegram shows it in every one of them.
+{ echo "const threads = new Map<string, number>([['77', 5]])"
+  echo "const call = async (m: string, p: Record<string, unknown>) => console.log(p.chat_id, 'can_stop' in p)"
+  echo "const io = {"; sed -n '/^  draft: async (chat_id, draft_id, text, stoppable) => {/,/^  },/p' "$OURS"; echo "}"
+  echo "await io.draft('55', 1, 's', true); await io.draft('77', 1, 's', true); await io.draft('55', 1, 's', false)"
+} > "$T/stop.ts"
+eq "draft: ⏹ in a plain chat only, not in one with topics" "$(bun "$T/stop.ts" 2>&1)" $'55 true\n77 false\n55 false'
 # /projects: devbox-projects closing the connection without a reply is an error, not a wait forever.
 { echo "import { createServer, connect } from 'net'"
   echo "const PROJECTS_SOCK = process.argv[2]"

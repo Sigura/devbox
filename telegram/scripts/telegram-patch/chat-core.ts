@@ -384,7 +384,7 @@ async function sendStatus(t: Turn): Promise<void> {
   t.sending = true
   try {
     if (t.draftId != null) {
-      await io.draft!(t.chat_id, t.draftId, text, canInterrupt())
+      await io.draft!(t.chat_id, t.draftId, text, STOP_BUTTON && canInterrupt())
       t.drafted = true
       t.ticker ??= setInterval(() => scheduleStatus(t), STATUS_TICK_MS)
     } else if (t.msgId == null) {
@@ -1014,6 +1014,10 @@ function onHook(d: HookEvent): void {
 // What the server tells the module about its chat.
 // ⏹ under the status draft: Claude is interrupted as Esc in its terminal would, which skips the Stop
 // hook, so the turn ends here.
+// Off for now: Claude takes a message sent mid-turn, and Telegram's ⏹ takes the send button's place, so it
+// mostly invites a stray tap. Worth turning on once Telegram shows ⏹ and send together (stopTurn and the
+// daemon's routing still work).
+const STOP_BUTTON = false
 function canInterrupt(): boolean {
   return cli !== 'opencode' && !!process.env.TMUX_PANE
 }

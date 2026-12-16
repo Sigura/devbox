@@ -370,8 +370,10 @@ Containers share `~/.claude` but each has its own pid namespace and loopback:
   update in `allowed_updates`, routed by chat and topic). In a private chat the status is a draft
   under one random `draft_id` per turn, refreshed at least every 15 s (a draft lasts 30 s), so no
   status message is left behind; the turn's last line ("✅ Done in …") comes as a silent message,
-  or in the summary when Claude didn't reply. With Claude Code in tmux the draft has ⏹ (`can_stop`):
-  it sends Esc to Claude's pane, which skips the Stop hook, so the turn ends there with "⏹ Stopped
+  or in the summary when Claude didn't reply. The draft's ⏹ (`can_stop`) is off (`STOP_BUTTON` in
+  `chat-core.ts`): Claude takes a message sent mid-turn, so it mostly invited a stray tap. Turned on, it
+  comes with Claude Code in tmux and never in a chat with topics, where Telegram shows it in every
+  topic (`ours.ts`: `draft`). It sends Esc to Claude's pane, which skips the Stop hook, so the turn ends there with "⏹ Stopped
   after …". Groups keep the edited status message. `TG_STATUS_DELAY_MS` (tests) shortens the 8 s
   before the first status.
 - **Command menu and topic links** (`tg-daemon.ts`: `setCommands`, `topicLink`, `startLink`;

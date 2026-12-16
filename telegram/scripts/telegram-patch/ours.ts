@@ -164,8 +164,10 @@ init({
   isTyping: chat_id => typingTimers.has(chat_id),
   // Drafts are for private chats, whose ids are positive.
   draftable: chat_id => !chat_id.startsWith('-'),
+  // No ⏹ in a chat with topics: Telegram shows it in every topic, and it would stop this session from any of them.
   draft: async (chat_id, draft_id, text, stoppable) => {
-    await call('sendMessageDraft', { chat_id: Number(chat_id), draft_id, text, ...(stoppable ? { can_stop: true } : {}) })
+    const stop = stoppable && !threads.has(chat_id)
+    await call('sendMessageDraft', { chat_id: Number(chat_id), draft_id, text, ...(stop ? { can_stop: true } : {}) })
   },
   allowed: chat_id => {
     const access = loadAccess()
