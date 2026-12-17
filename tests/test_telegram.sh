@@ -97,8 +97,8 @@ TS
   has "unchanged edit: nothing; unknown message or chat: too late" "$out" "same {} unknown 🤷 other chat 🤷"
   eq "edit of a queued message: only the new text is typed" "$typed" \
     '^[[200~<channel source="plugin:telegram:telegram" chat_id="42">^Mzero^M</channel>^[[201~^M^[[200~<channel source="plugin:telegram:telegram" chat_id="42" message_id="1">^MONE +file^M</channel>^[[201~^M'
-  # The status in a private chat is a draft, ⏹ off (STOP_BUTTON); its update still interrupts Claude (Esc in
-  # its pane) and ends the turn; the final line comes as a silent message. A group's status stays a message, edited.
+  # No status drafts (DRAFT_STATUS): they take the send button's place. A private chat's status is an
+  # edited message, like a group's, and a stray ⏹ update interrupts nothing.
   cat > "$T/draft.ts" <<TS
 import { readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
@@ -143,19 +143,17 @@ TS
     bash -c 'exec -a claude bash -c "bun \"\$1\"; :" sh "$1" --channels plugin:telegram@claude-plugins-official' sh "$T/draft.ts" 2>"$T/draft.err")"
   wait_for '[ -s "$T/draft.bin" ]' || true
   pressed="$(cat -v "$T/draft.bin")"; tmux -L tgtest kill-session -t d 2>/dev/null || true
-  eq "status draft: ⏹ off, one stop, the final lines, a group's message" "$out" "$(cat <<'EOT'
-draft 42 ⚙️ Bash: List files false
+  eq "status: a message in a private chat too, no draft, no stop" "$out" "$(cat <<'EOT'
+send 42 "⚙️ Bash: List files" silent
 wrong draft id
-send 42 "⏹ Stopped after 0:00 · 0 tools" silent
-draft 42 ⚙️ Bash: List files false
-send 42 "✅ Done in 0:00 · 1 tool" silent
+edit 42
 group
 send -100 "⚙️ Bash: List files" silent
 edit -100
 send -100 "✅ Done in 0:00 · 0 tools"
 EOT
 )"
-  eq "status draft: ⏹ is Esc in Claude's pane, once" "$pressed" '^['
+  eq "status: no ⏹, nothing pressed in Claude's pane" "$pressed" ''
   # Claude Code 2.1.316 hides the refusal line ("1 more notice hidden"); the server's MCP log says it.
   { echo "import { init, channelSession, typePrompt, type ChatIO } from '$ROOT/telegram/scripts/telegram-patch/chat-core.ts'"
     echo "init({} as ChatIO, { name: 'telegram', label: 'Telegram', stateDir: '$T', restartFile: '$T/restart' })"
@@ -857,7 +855,7 @@ eq "read-only access.json: not written" "$(cat "$T/roacc/access.json"; ls "$T/ro
   echo "assertAllowedChat(args.chat_id as string); console.log('allowed', typeof args.chat_id)"
 } > "$T/numeric.ts"
 eq "numeric chat_id (OpenCode's models): passes the allowlist" "$(bun "$T/numeric.ts" "$T/roacc" 2>&1)" "allowed string"
-# ⏹ (can_stop), when on, only in a plain chat: with topics Telegram shows it in every one of them.
+# ⏹ (can_stop) only in a plain chat: with topics Telegram shows it in every one of them.
 { echo "const threads = new Map<string, number>([['77', 5]])"
   echo "const call = async (m: string, p: Record<string, unknown>) => console.log(p.chat_id, 'can_stop' in p)"
   echo "const io = {"; sed -n '/^  draft: async (chat_id, draft_id, text, stoppable) => {/,/^  },/p' "$OURS"; echo "}"

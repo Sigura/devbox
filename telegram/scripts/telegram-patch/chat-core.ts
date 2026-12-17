@@ -220,7 +220,7 @@ function startTurn(chat_id: string, auto = false): void {
   turn = {
     chat_id, started: Date.now(), tools: 0, failed: 0, running: new Map(), finished: new Set(), files: new Set(),
     auto, replied: false, stale: false, queued: 0, sentAt: 0, sending: false, base: gitSnapshot(),
-    draftId: io.draft && io.draftable?.(chat_id) ? randomInt(1, 2 ** 31 - 1) : undefined, drafted: false, finalized: false,
+    draftId: DRAFT_STATUS && io.draft && io.draftable?.(chat_id) ? randomInt(1, 2 ** 31 - 1) : undefined, drafted: false, finalized: false,
   }
 }
 
@@ -384,7 +384,7 @@ async function sendStatus(t: Turn): Promise<void> {
   t.sending = true
   try {
     if (t.draftId != null) {
-      await io.draft!(t.chat_id, t.draftId, text, STOP_BUTTON && canInterrupt())
+      await io.draft!(t.chat_id, t.draftId, text, canInterrupt())
       t.drafted = true
       t.ticker ??= setInterval(() => scheduleStatus(t), STATUS_TICK_MS)
     } else if (t.msgId == null) {
@@ -1012,12 +1012,11 @@ function onHook(d: HookEvent): void {
 }
 
 // What the server tells the module about its chat.
+// Off: while a bot's draft streams, Telegram puts its "•••" in the send button's place in every topic of
+// the chat, so the user can't send. The status is then an edited message, as in groups.
+const DRAFT_STATUS = false
 // ⏹ under the status draft: Claude is interrupted as Esc in its terminal would, which skips the Stop
 // hook, so the turn ends here.
-// Off for now: Claude takes a message sent mid-turn, and Telegram's ⏹ takes the send button's place, so it
-// mostly invites a stray tap. Worth turning on once Telegram shows ⏹ and send together (stopTurn and the
-// daemon's routing still work).
-const STOP_BUTTON = false
 function canInterrupt(): boolean {
   return cli !== 'opencode' && !!process.env.TMUX_PANE
 }
